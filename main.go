@@ -15,6 +15,9 @@ func main() {
 	state := app.New()
 	mygo.App.WhenReady(func() {
 		shell.NewMainWindow(state)
+		// The window is up: connect to the active context in the background,
+		// so the window shows "connecting" rather than appearing late.
+		state.Start()
 	})
 	if err := mygo.App.Run(); err != nil {
 		log.Fatal(err)

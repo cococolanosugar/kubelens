@@ -67,8 +67,8 @@
 
 ```
 main.go                 入口：建窗口、启动数据面
-internal/shell/         唯一允许 import mygo 的地方（窗口、菜单、托盘、对话框、主题）
-internal/app/           根状态、路由、pages/ 各页面视图
+internal/shell/         唯一允许 import mygo 根包的地方（窗口、菜单、托盘、对话框、主题）
+internal/app/           根状态、路由、pages/ 各页面视图（用 ui 画界面）
 internal/kube/          纯数据层：kubeconfig、informer 缓存池、日志/exec/port-forward/apply
 internal/model/         纯数据结构（Row 等），无 UI 依赖
 internal/store/         本地持久化（SQLite）：偏好、最近集群、热键栏
@@ -77,7 +77,8 @@ docs/DESIGN.md          架构事实来源
 
 规则：
 
-- `internal/kube` **不得** import `mygo` 或 `ui`。它必须能在没有窗口的情况下单测。
+- `internal/kube` 与 `internal/model` **不得** import `mygo` 或 `ui`。它们必须能在没有窗口的情况下单测。
+- `internal/app` 用 `ui` 画视图，但只经 `internal/shell` 接触窗口级能力（`mygo.NewWindow`、菜单、托盘、对话框）。
 - `internal/app/pages` 只读状态、触发动作；不做 IO、不建连接。
 - 跨层传递用 `internal/model` 的结构体，不要互相引用内部类型。
 - 需要新的 mygo 能力时，在 `internal/shell` 加一层封装，页面不直接调框架。
@@ -98,7 +99,13 @@ docs/DESIGN.md          架构事实来源
 - `ui.View(fn)` 的 fn **在主线程每帧执行**。里面禁止：IO、锁竞争、排序/过滤大数据、创建持久对象、起 goroutine。
 - 持久对象（router、`ui.ListState`、`editor.Buffer`、`terminal.Terminal`）放在应用状态里，**不能在 view 里 new**。`just vet`（`mygo vet`）会检查这个。
 - 后台 goroutine 改状态必须：`win.Update(func(){ ... })`（要重绘）或 `mygo.RunOnMain` + `Invalidate`（只改值）。
-- **informer / 日志 / port-forward 的事件必须进 pending 队列，由 flusher 每帧合并应用**（DESIGN §4.2）。严禁逐条 `Update`——集群抖动时会把 UI 打死。
+- **本项目的做法**：后台只把结果送进 `State.results` 通道、并 `wake()` 请求一帧（`internal/shell` 把 wake 接到 `win.Invalidate`）；`View` 开头 `flush()` 排空通道和 informer 的 pending 行，**所有状态写入都发生在主线程的这一处**。没有任何互斥锁，也没有后台直接改 state。
+- **informer / 日志 / port-forward 的事件必须进 pending 队列，由 flusher 每帧合并应用**（DESIGN §4.2）。严禁逐条 `Update`——集群抖动时会把 UI 打死。`kube.Connection.Take` 是这一层的实现：事件只置位，帧里取一次。
+
+### 列表点击（M0 的坑，已修正）
+
+- `ui.List`/`ui.Table` 会吃掉行上的 `OnClick`。**正确做法是行内容调 `RowClicked()` / `RowDoubleClicked()`**：它把点击留给列表（列表继续管选中和键盘），只把"点到了"报给行；`OnClick` 则会把点击抢走。
+- 行上还要响应键盘移动选中时，配合检测 `*Selected` 变化（`internal/app/view.go` 的 clusters 列表两种都接了）。
 
 ### 数据层
 
@@ -161,6 +168,12 @@ docs/DESIGN.md          架构事实来源
 
 - 架构：v0.2 native-first（commit `6a45ce7`）；界面与功能范围见 `docs/UI.md`。
 - **M0 已完成**：mygo 原生骨架 + 三个包——`internal/shell`（唯一接触 mygo 的一层）、`internal/kube`（kubeconfig 读取，可注入脚本测试）、`internal/app`（根状态、上下文列表、占位 Pod 表格、状态栏）。`just test`、`just vet`、`just fmt-check` 全过；`go tool mygo build` 产出 `Kubelens.exe` 14.7 MB 与安装包 4.7 MB。
-- 交互约定：`ui.List`/`ui.Table` 自己消费点击并写入 `ListState.Selected`，**不要**在行上另挂 `OnClick`（会被吃掉）；视图里检测选择变化再触发动作，参考 `internal/app/view.go` 的 sidebar。
-- 下一步 M1：接 client-go informer，把占位行换成真实 Pod 列表；加命名空间切换与详情抽屉。
-- 本机已有 `~/.kube/config` 可用于联调，注意不要提交。
+- **M1a 已完成（真实数据）**：
+  - `internal/kube/connection.go`：`Connect` 用 kubeconfig 建 client，读命名空间，按命名空间起 pod informer；`Take()` 把一帧里积压的事件合成一次重建；`podListWatch` 显式关闭 client-go 0.37 默认开启的 watch-list 协议（老集群不认识它），走 list+watch。
+  - `internal/kube/pods.go`：`podSource`（事件只置位）+ kubectl 口径的行（Ready/Restarts/Status 优先取 waiting reason/Age 用 `duration.HumanDuration`）。
+  - `internal/app`：后台拨号 + `flush()` 主线程合并；命名空间下拉、名称过滤、点表头排序、连接中/失败/未同步/空态四类空态；状态栏 live/reconnecting 语义。
+  - 连接语义：命名空间列表 403/401 → 仍然连上（走全命名空间）并解释原因；连不上（connection refused/TLS/超时 8s）→ 显示 "Could not reach"，带重试按钮。
+- **测试**：`internal/app/live_test.go` 起一个假 API server，把 `kubeconfig 文件 → client-go HTTP → informer → 行 → 表格` 整条链真跑一遍（离线、无需集群）；`KUBELENS_SHOT=<file.png>` 时把窗口渲染成 PNG（`ui.Render`），不用显示器也能看界面。
+- 交互约定：列表行的点击用 `RowClicked()` / `RowDoubleClicked()`（见 §6）。
+- 下一步 M1b：右侧详情抽屉（Overview + 只读 YAML）、Hotbar、表格列设置。
+- 本机 `~/.kube/config` 里只有 `docker-desktop`（127.0.0.1:52327，Docker Desktop 没起时连不上），联调时注意；不要提交。
