@@ -146,6 +146,9 @@ KUBELENS_CLUSTER=1 KUBELENS_SHOT=build/real-act.png mise exec -- go test ./inter
 KUBELENS_CLUSTER=1 KUBELENS_SHOT=build/real-apply.png mise exec -- go test ./internal/app -run TestRealClusterApply -v
 # 活体 + 截图：模板对话框建 Namespace（集群级）与 Pod（带 namespace），dry run → diff → 写，表格跟着出现
 KUBELENS_CLUSTER=1 KUBELENS_SHOT=build/real-create.png mise exec -- go test ./internal/app -run TestRealClusterCreate -v
+# 活体 + 截图：装一个带 additionalPrinterColumns 的 CRD → 侧栏自动出现该 kind → 列与 kubectl 对齐 →
+# 动态对象详情/YAML → dry run → apply（结束删掉 CRD 与命名空间）
+KUBELENS_CLUSTER=1 KUBELENS_SHOT=build/real-crd.png mise exec -- go test ./internal/app -run TestRealClusterDiscovery -v
 ```
 
 - 终端测试要先有 libghostty-vt：`go tool mygo build` 会把它下载到 `build/windows-amd64/ghostty-vt.dll`，测试时 `MYGO_GHOSTTY_VT` 指过去即可（`go test` 的临时目录里没有它，不会自己去下载）。
@@ -220,7 +223,11 @@ KUBELENS_CLUSTER=1 KUBELENS_SHOT=build/real-create.png mise exec -- go test ./in
   - 列定义在 `internal/app/state.go` 的 `columnsByKind`，每种资源一套；列设置按 kind 分别记忆（仍在内存里）。
   - 详情面板是通用的：`model.Detail` = 头部（kind/状态/年龄）+ `Fields`（每种资源自己给的标签值）+ 容器/条件（Pod 专有）+ 标签 + YAML。
   - 排序是通用的：数字、"ready/total" 比例按数值排，`age`/`lastseen` 按创建（事件是最后发生）时间排，其余按文本。
-- 下一步：M2（日志 tail / 终端 / port-forward / 写操作 / YAML apply→diff）与把 Hotbar、列设置接进 `internal/store`。
-- **实测**（M2 后）：`go tool mygo build` → `Kubelens.exe` **36.7 MB** + 安装包 9.5 MB（另有 2.1 MB `ghostty-vt.dll` 随包）；窗口启动后工作集 **95 MB**（DESIGN §10 的目标是包体 <30 MB、空闲内存 <100 MB）。包体超了 6.7 MB（client-go + 反射解码 + libghostty-vt），M4 打包阶段一起处理：减依赖、`-ldflags` 裁剪、或安装包层面压缩。
+- **M2 已完成**：日志 Dock（多容器 / previous / 过滤 / 暂停 / 10 万行环形缓冲）、内嵌终端（libghostty-vt + `remotecommand` SPDY + resize）、port-forward 会话、删除 / 扩缩容 / 滚动重启（都带确认）、YAML 编辑 → dry run → `editor.DiffView` → server-side apply、9 种新建模板。细节见 DESIGN §8 与 §12。
+- **M3a 已完成（通用资源）**：`internal/kube/dynamic.go` —— discovery + dynamic client 把 **CRD 定义的资源**接进侧栏，一个 API group 一个分区；列取 `additionalPrinterColumns`（JSONPath 支持下标与等值过滤，`priority>0` 默认隐藏、可经 `Columns` 打开，无声明时退化为 Name/Age）；行、详情、YAML、apply、delete 全走 unstructured。只有 CRD 定义的资源会加进来（Secret 排除，见 DESIGN §9）。
+  - discovery 在**拨号 goroutine 里同步做完**，第一帧就有完整目录；启动后一次 `debug.FreeOSMemory()`。这两条是内存纪律，见 DESIGN §10，别改回去。
+  - 侧栏目录现在整体在 `ui.Scroll` 里，装多少 CRD 都不会把 Hotbar 顶掉。
+- 下一步：M3b（informer 缓存池 + LRU）、M3c（多标签页 / 托盘 / 快捷键）、M3d（事件页 + 指标图），以及把 Hotbar、列设置接进 `internal/store`。
+- **实测**（M3a 后）：`go tool mygo build` → `Kubelens.exe` **36.8 MB** + 安装包 9.6 MB（另有 2.1 MB `ghostty-vt.dll` 随包）；连上 `docker-desktop` 后工作集 **95–96 MB**（DESIGN §10 目标 <100 MB；M2 收尾时 94.7–95.0 MB）。包体超了 6.8 MB（client-go + 反射解码 + libghostty-vt），M4 打包阶段一起处理。
 - 本机 `~/.kube/config` 里只有 `docker-desktop`（127.0.0.1:52327，Docker Desktop 没起时连不上），联调时注意；不要提交。
 

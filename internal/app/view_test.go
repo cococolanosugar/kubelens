@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 
 	"github.com/xushc/kubelens/internal/kube"
 	"github.com/xushc/kubelens/internal/model"
@@ -23,7 +24,11 @@ type fakeSource struct {
 	ns         string
 	kind       string
 	closed     bool
+	kinds      []kube.Kind // the kinds the cluster defines, for discovery
 }
+
+// Kinds answers with the kinds the test's cluster defines.
+func (f *fakeSource) Kinds() []kube.Kind { return f.kinds }
 
 func (f *fakeSource) Take() ([]model.Row, bool) {
 	if f.sent {
@@ -75,6 +80,7 @@ type dialer struct {
 	names   []string
 	sources []*fakeSource
 	err     error
+	kinds   []kube.Kind
 }
 
 func (d *dialer) connect(_ context.Context, name string) (Source, error) {
@@ -87,6 +93,7 @@ func (d *dialer) connect(_ context.Context, name string) (Source, error) {
 	src := &fakeSource{
 		rows:       testPods(),
 		namespaces: []string{"default", "kube-system"},
+		kinds:      d.kinds,
 	}
 	d.sources = append(d.sources, src)
 	return src, nil
@@ -460,5 +467,66 @@ func TestDetailPanelShowsAnotherKindsFields(t *testing.T) {
 		if !tt.HasText(want) {
 			t.Errorf("detail panel has no %q; texts %q", want, tt.Texts())
 		}
+	}
+}
+
+// gatewayKind is a kind a cluster defines, as discovery brings it in.
+func gatewayKind() kube.Kind {
+	return kube.Kind{
+		Name:     "Gateways",
+		Group:    "gateway.solo.io",
+		Dynamic:  true,
+		Resource: schema.GroupVersionResource{Group: "gateway.solo.io", Version: "v1", Resource: "gateways"},
+		Columns: []kube.Column{
+			{Name: "Name", Type: kube.ColumnString, JSONPath: ".metadata.name"},
+			{Name: "Status", Type: kube.ColumnString, JSONPath: ".status.status"},
+			{Name: "Listeners", Type: kube.ColumnInteger, JSONPath: ".spec.listeners", Priority: 1},
+		},
+	}
+}
+
+func TestDiscoveryAddsTheClustersOwnKinds(t *testing.T) {
+	d := &dialer{kinds: []kube.Kind{gatewayKind()}}
+	s := newState(func() ([]kube.Context, string, error) {
+		return []kube.Context{{Name: "dev", Current: true}}, "dev", nil
+	}, d.connect)
+	s.Start()
+	waitLive(t, s)
+	if _, ok := s.kindInfo("Gateways"); !ok {
+		t.Fatalf("the catalog has no Gateways: %v", kindNames(s))
+	}
+	found := false
+	for _, group := range s.groups {
+		if group.name == "gateway.solo.io" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("no heading for the cluster's API group: %+v", s.groups)
+	}
+
+	// The kind browses: its table is the one the cluster declares, and the
+	// column it marks as extra starts hidden.
+	s.setKind("Gateways")
+	if got := s.src.(*fakeSource).kind; got != "Gateways" {
+		t.Fatalf("the watch was pointed at %q", got)
+	}
+	ids := make([]string, 0, 4)
+	for _, column := range s.columns() {
+		ids = append(ids, column.ID)
+	}
+	if !slices.Contains(ids, model.KeyName) || !slices.Contains(ids, model.KeyStatus) || !slices.Contains(ids, model.KeyAge) {
+		t.Fatalf("gateway columns: %v", ids)
+	}
+	if slices.Contains(ids, "col:listeners") {
+		t.Fatalf("a wide-only column shows by default: %v", ids)
+	}
+	s.toggleColumn("col:listeners")
+	shown := make([]string, 0, 5)
+	for _, column := range s.columns() {
+		shown = append(shown, column.ID)
+	}
+	if !slices.Contains(shown, "col:listeners") {
+		t.Fatalf("the column menu cannot show a wide column: %v", shown)
 	}
 }

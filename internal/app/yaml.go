@@ -47,7 +47,7 @@ func (s *State) cancelEdit() {
 // as it would write it, and the diff the user is about to confirm shows both
 // sides, with what the cluster refused on it.
 func (s *State) previewEdit() {
-	resource, ok := kube.KindResource(s.kind)
+	resource, ok := s.resourceOf(s.kind)
 	if !ok {
 		s.yamlErr = "the window cannot write " + s.kind
 		return

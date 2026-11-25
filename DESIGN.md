@@ -339,9 +339,15 @@ type Row struct {
 
 ### 7.5 通用资源（CRD）
 
-- `discovery` 拿全部 `APIResourceList`，过滤 subresource
-- CRD 的 `additionalPrinterColumns` 转成 `ui.TableColumn`，列名与取值服务端声明 → **装个 CRD 不用改代码就能浏览**
-- 详情/编辑统一走 `dynamic.Interface`
+已实现（`internal/kube/dynamic.go`）：
+
+- **发现**：`discovery.ServerPreferredResources()` 拿全部 `APIResourceList`，过滤 subresource、不支持 list/watch 的、以及 Kubelens 已有 typed kind 的资源；再用 dynamic client 列一遍 `customresourcedefinitions`（`apiextensions.k8s.io/v1`），**只收 CRD 定义过的资源**——API server 自带的其余资源留给我们自己的分区，不靠 discovery 顺手加，避免侧栏被几十个内部 group 淹掉。
+- **列**：`additionalPrinterColumns` → `Kind.Columns`（`Name`/`Type`/`JSONPath`/`Priority`）。取值支持简单 JSONPath：点分字段、`[n]` 下标、`[?(@.field=="v")]` 过滤（kubectl 用的也就这些）。`priority > 0` 默认隐藏在 `Columns` 菜单里可打开；声明里重复的 Name/Age 去重。没有任何列时退化成 Name + Age。
+- **行/详情**：`unstructured` → `model.Row`（只存展示字符串）；详情字段来自同一批列，YAML 由 `yamlOf` 输出并去 `metadata.managedFields`。
+- **watch**：`Kind.Dynamic` 标记的 kind 用 `dynamic.Interface` 建 `ListWatch`，仍走 `listWatchOf`（显式关掉 watch-list 协议）。
+- **写**：`Connection.Resource(kind)` 给出 GVR，apply 与 delete 都按它走 dynamic client，所以 CRD 对象也能 YAML 编辑 → dry run → diff → apply、也能删除。
+- **时机**：discovery 在拨号（后台 goroutine）里做，连接成功时目录已经完整——第一帧就能画出整个侧栏，不必在窗口还没起来时再请求一帧（那样会多分配一整块后备缓冲，见 §10）。
+- **约束**：Secret 不进通用表（值需要专门的安全视图，见 §9）。
 
 ---
 
@@ -496,6 +502,11 @@ YAML 标签「Edit」 ─► 可编辑 Buffer（内容 = 详情里那份 YAML，
 
 纪律：视图里不做重活；列表只存行模型；日志用环形缓冲；informer 用 LRU。
 
+**启动内存（M3a 实测，M3 起每步都要量）**：空窗口连上 `docker-desktop` 后工作集 **95–96 MB**（M2 收尾时 94.7–95.0 MB）。两个坑，已处理：
+
+1. **启动后要一次性 `debug.FreeOSMemory()`**（拨号 goroutine 里发完结果后）。discovery 会读全部的 APIResourceList 与 CRD 定义，临时堆活下来后 Go 的 GC 目标（GOGC=100）会把常驻堆抬到两倍，空闲工作集就从 95 涨到 105–125 MB。把这段突发用完的页还给系统后回到 95–96 MB。
+2. **不要在第一帧之前 `Invalidate`**。窗口刚起来时从后台请求一帧会多分配一整块后备缓冲（1440×900@2x ≈ 20 MB），之后不回收。所以 discovery 放在拨号里同步做完，而不是连上后再异步补一帧。
+
 ---
 
 ## 11. 打包与分发
@@ -536,11 +547,12 @@ YAML 标签「Edit」 ─► 可编辑 Buffer（内容 = 详情里那份 YAML，
 - **验收**：排障闭环（看 Pod → 日志 → 进容器 → 转发端口）全在应用内完成 ✅（真集群 docker-desktop 上逐项跑过）
 
 ### M3 · 通用化（2 周）
-- [ ] discovery + dynamic client 支持任意 CRD
-- [ ] `additionalPrinterColumns` 动态列
+- [x] discovery + dynamic client 支持任意 CRD
+- [x] `additionalPrinterColumns` 动态列
 - [ ] 事件页 + 指标图表（`ui/chart` + Prometheus）
 - [ ] 多标签页、系统托盘、快捷键
-- **验收**：装个 CRD 不改代码就能浏览；指标图有数据
+- [ ] informer 缓存池 + LRU（按 (kind, namespace) 缓存，切回不再重新 list）
+- **验收**：装个 CRD 不改代码就能浏览（`widgets.kubelens.test` 实测）✅；指标图有数据 ⏳
 
 ### M4 · 可发布（1–2 周）
 - [ ] 安装包、自动更新、崩溃日志

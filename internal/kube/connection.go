@@ -9,6 +9,8 @@ import (
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/client-go/discovery"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
@@ -34,11 +36,16 @@ type Connection struct {
 	// that open a stream of their own: exec and port-forward.
 	rest *rest.Config
 	// dyn writes objects by their resource, which is what server-side apply
-	// needs: any kind, without a typed client per kind.
-	dyn        dynamic.Interface
+	// needs: any kind, without a typed client per kind. It also watches the
+	// kinds the cluster defines.
+	dyn dynamic.Interface
+	// disco lists the resources the cluster serves, so its own kinds can join
+	// the catalog.
+	disco      discovery.DiscoveryInterface
 	ctx        context.Context
 	wake       func() // set before the first watch starts
 	signalled  atomic.Bool
+	kinds      []Kind // the catalog: the shipped kinds and the cluster's own
 	kind       Kind
 	src        *resourceSource
 	informer   cache.SharedIndexInformer
@@ -70,6 +77,11 @@ func Connect(ctx context.Context, contextName string) (*Connection, error) {
 			conn.Close()
 			return nil, fmt.Errorf("context %q: %w", contextName, err)
 		}
+		conn.disco, err = discovery.NewDiscoveryClientForConfig(cfg)
+		if err != nil {
+			conn.Close()
+			return nil, fmt.Errorf("context %q: %w", contextName, err)
+		}
 	}
 	if err != nil {
 		return nil, fmt.Errorf("context %q: %w", contextName, err)
@@ -80,7 +92,8 @@ func Connect(ctx context.Context, contextName string) (*Connection, error) {
 // newConnection wraps a client and reads its namespaces, so tests can pass a
 // fake one.
 func newConnection(ctx context.Context, client kubernetes.Interface) (*Connection, error) {
-	c := &Connection{client: client, ctx: ctx, kind: kinds[0]}
+	c := &Connection{client: client, ctx: ctx, kinds: Kinds()}
+	c.kind = c.kinds[0]
 	names, err := listNamespaces(ctx, client)
 	switch {
 	case err == nil:
@@ -153,12 +166,59 @@ func (c *Connection) SetKind(name string) {
 	if c.kind.Name == name {
 		return
 	}
-	kind, ok := kindNamed(name)
+	kind, ok := c.kindNamed(name)
 	if !ok {
 		return
 	}
 	c.kind = kind
 	c.restart()
+}
+
+// kindNamed finds a kind of this connection's catalog by the name the sidebar
+// shows.
+func (c *Connection) kindNamed(name string) (Kind, bool) {
+	for _, kind := range c.kinds {
+		if kind.Name == name {
+			return kind, true
+		}
+	}
+	return Kind{}, false
+}
+
+// Resource is where the API serves a kind of this connection's catalog, for the
+// calls that take a resource rather than a kind name: apply and delete.
+func (c *Connection) Resource(name string) (schema.GroupVersionResource, bool) {
+	kind, ok := c.kindNamed(name)
+	if !ok {
+		return schema.GroupVersionResource{}, false
+	}
+	return kind.Resource, true
+}
+
+// Kinds lists the catalog the connection can show: the kinds Kubelens ships,
+// then the ones the cluster defines.
+func (c *Connection) Kinds() []Kind { return append([]Kind(nil), c.kinds...) }
+
+// Discover lists the resource kinds the cluster defines beyond the ones
+// Kubelens ships, and adds them to this connection's catalog: a CRD installed
+// tomorrow is browsable without a new build.
+func (c *Connection) Discover(ctx context.Context) ([]Kind, error) {
+	if c.disco == nil || c.dyn == nil {
+		return nil, nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, discoverTimeout)
+	defer cancel()
+	found, err := Discover(ctx, c.disco, c.dyn)
+	if err != nil {
+		return nil, err
+	}
+	for _, kind := range found {
+		if _, ok := c.kindNamed(kind.Name); ok {
+			continue
+		}
+		c.kinds = append(c.kinds, kind)
+	}
+	return found, nil
 }
 
 // SetNamespace watches one namespace, or every namespace when ns is empty.
@@ -188,7 +248,7 @@ func (c *Connection) restart() {
 	c.stop = stop
 
 	informer := cache.NewSharedIndexInformer(
-		c.kind.Watch(watchCtx, c.client, namespace),
+		c.kind.listerWatcher(watchCtx, c.client, c.dyn, namespace),
 		c.kind.Object,
 		0, // no resync: the watch keeps the cache current
 		cache.Indexers{cache.NamespaceIndex: cache.MetaNamespaceIndexFunc},

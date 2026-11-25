@@ -43,6 +43,13 @@ type Kind struct {
 	// Resource is where the API serves the kind, for the calls that are not
 	// typed: server-side apply reads and writes almost anything by it.
 	Resource schema.GroupVersionResource
+	// Dynamic marks a kind the cluster defines rather than one Kubelens ships:
+	// its watch, its rows and its detail run on unstructured objects through
+	// the dynamic client.
+	Dynamic bool
+	// Columns are the columns a cluster-defined kind declares. The kinds
+	// Kubelens ships name theirs in the window (internal/app).
+	Columns []Column
 }
 
 // Sidebar headings, in the order the catalog shows them.

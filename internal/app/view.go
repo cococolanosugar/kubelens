@@ -116,7 +116,12 @@ func (s *State) sidebar(c *ui.Context) {
 			}
 		}
 		ui.Divider(c)
-		s.catalog(c)
+		// The catalog scrolls: a cluster that installs a few operators adds a
+		// heading and several kinds for each, and the hotbar under it has to
+		// stay reachable.
+		ui.Scroll(c).Grow(1).Children(func() {
+			s.catalog(c)
+		})
 		ui.Divider(c)
 		s.hotbar(c)
 	})
@@ -282,7 +287,7 @@ func (s *State) columnsMenu(c *ui.Context) {
 				s.toggleColumn(model.KeyNamespace)
 			}
 		}
-		for _, def := range columnsByKind[s.kind] {
+		for _, def := range s.columnDefs() {
 			item := m.Item(def.Title).Checked(!s.hiddenFor(s.kind)[def.Key])
 			if def.Required {
 				item.Disabled(true)

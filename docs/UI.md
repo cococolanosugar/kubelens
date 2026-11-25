@@ -80,8 +80,12 @@ Clusters                          ← 集群列表（侧栏顶部）
    ├─ STORAGE      PVs · PVCs · StorageClasses
    ├─ ACCESS       ServiceAccounts · Roles · RoleBindings · ClusterRoles · ClusterRoleBindings
    ├─ CLUSTER      Nodes · Namespaces · Events · CRDs · API Resources
-   └─ CUSTOM RES.  <group>/<kind>（discovery 动态生成）
+   └─ <api group>  该 group 下由 CRD 定义的资源（discovery 动态生成，一个 API group 一个分区）
 ```
+
+- 分区标题用 API group 原名（`gateway.solo.io`），不另起 "CUSTOM RES." 汇总层：一个 group 一个分区，扫起来比 `<group>/<kind>` 的长条短标签快。
+- 下方分区随集群变化（装/删 CRD 后重连即变），侧栏整体可滚动，Hotbar 始终在底部可见。
+- 只有 CRD 定义的资源会进侧栏；API server 自带的其余资源（ConfigMaps、Secrets 等）仍走各自规划中的分区，不靠 discovery 顺手加。
 
 **Hotbar（Lens 的标志性功能）**：
 - 每条是"快捷入口"：资源类型、命名空间、甚至单个对象
@@ -170,9 +174,13 @@ Clusters                          ← 集群列表（侧栏顶部）
 - 重启 = 给 Pod 模板打 `kubectl.kubernetes.io/restartedAt`，不解散 Deployment
 
 ### 4.11 自定义资源
-- CRD 列表 → 实例列表（列来自 `additionalPrinterColumns`）
-- 无 printer columns 时退化 Name / Age / Namespace
-- 详情与核心资源一致
+- 侧栏按 API group 分区，CRD 定义的资源自动出现；连上集群时用 discovery + CRD 定义生成，装个 CRD 不用改代码
+- 列来自 `additionalPrinterColumns`：名字取 `name`、对齐与类型取 `type`（integer/number 右对齐）、取值按 `jsonPath`（支持 `[n]` 下标与 `[?(@.field=="v")]` 过滤）
+- `priority > 0` 的列按 kubectl 的 `-o wide` 口径默认隐藏，在 `Columns` 菜单里可打开
+- 无 printer columns 时退化 Name / Age（Namespace 列在"全部命名空间"时自动出现），和 `kubectl get` 一致
+- `additionalPrinterColumns` 里重复声明的 Name / Age 只保留一份（kubectl 会打成 `NAME NAME`，这里不重复）
+- 详情与核心资源一致：字段来自同一批列，YAML 走 dynamic client，`metadata.managedFields` 同样去掉
+- 删除、YAML 编辑 → dry run → diff → apply 也走 dynamic client；Secret 不进通用表（值需要专门的安全视图）
 
 ### 4.12 指标（需 Prometheus）
 - 对象级图表：CPU 使用/请求/限制、内存使用/请求/限制、网络收发包

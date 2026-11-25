@@ -7,6 +7,7 @@ import (
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/dynamic"
 )
 
 // The window changes the cluster in three ways besides applying YAML: it
@@ -51,7 +52,17 @@ func (c *Connection) delete(ctx context.Context, kind, namespace, name string) e
 	case KindIngresses:
 		err = c.client.NetworkingV1().Ingresses(namespace).Delete(ctx, name, metav1.DeleteOptions{})
 	default:
-		err = fmt.Errorf("no way to delete %s", kind)
+		// A kind the cluster defines deletes through the dynamic client, by
+		// the resource its definition names.
+		dynamicKind, ok := c.kindNamed(kind)
+		if !ok || !dynamicKind.Dynamic || c.dyn == nil {
+			return fmt.Errorf("no way to delete %s", kind)
+		}
+		var target dynamic.ResourceInterface = c.dyn.Resource(dynamicKind.Resource)
+		if namespace != "" {
+			target = c.dyn.Resource(dynamicKind.Resource).Namespace(namespace)
+		}
+		err = target.Delete(ctx, name, metav1.DeleteOptions{})
 	}
 	return err
 }

@@ -5,6 +5,7 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"runtime/debug"
 	"slices"
 	"sort"
 	"strconv"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 
 	"github.com/xushc/kubelens/internal/kube"
 	"github.com/xushc/kubelens/internal/model"
@@ -68,6 +70,14 @@ type dialResult struct {
 	err error
 }
 
+// discoveredKinds is what a cluster answered when asked which resource kinds of
+// its own it serves.
+type discoveredKinds struct {
+	gen   int
+	kinds []kube.Kind
+	err   string
+}
+
 // State is everything the main window shows: its view is a function of it.
 // Only the main thread writes it: background work reports through results,
 // which the view takes once per frame.
@@ -81,16 +91,17 @@ type State struct {
 	lastContext int
 
 	// The connection, dialled in the background so the window never blocks.
-	ctx       context.Context
-	cancel    context.CancelFunc
-	dial      Fetcher
-	wake      func() // asks for a frame; set by the shell
-	results   chan dialResult
-	gen       int
-	src       Source
-	phase     phase
-	connErr   string
-	nsWarning string
+	ctx        context.Context
+	cancel     context.CancelFunc
+	dial       Fetcher
+	wake       func() // asks for a frame; set by the shell
+	results    chan dialResult
+	discovered chan discoveredKinds
+	gen        int
+	src        Source
+	phase      phase
+	connErr    string
+	nsWarning  string
 	// connectedAt is when the cluster answered, so the window can tell a
 	// cluster that is still listing from one that never will.
 	connectedAt time.Time
@@ -218,12 +229,18 @@ func New() *State {
 	return s
 }
 
-// dialCluster opens a context through client-go.
+// dialCluster opens a context through client-go, and asks the cluster which
+// kinds of its own it serves before handing the window a connection: the first
+// live frame then already draws the whole catalog, instead of asking for a
+// frame of its own while the window is barely up.
 func dialCluster(ctx context.Context, name string) (Source, error) {
 	conn, err := kube.Connect(ctx, name)
 	if err != nil {
 		return nil, err
 	}
+	// A cluster that will not say what it serves still browses what Kubelens
+	// ships: discovery is a bonus, not a condition of connecting.
+	conn.Discover(ctx)
 	return conn, nil
 }
 
@@ -335,6 +352,20 @@ func (s *State) kindInfo(name string) (kube.Kind, bool) {
 	return kube.Kind{}, false
 }
 
+// resourceOf is where the API serves a kind of the catalog: the connection
+// knows the kinds its cluster defines, and the shipped ones are in the package
+// table a test can read without a cluster.
+func (s *State) resourceOf(name string) (schema.GroupVersionResource, bool) {
+	if src, ok := s.src.(interface {
+		Resource(string) (schema.GroupVersionResource, bool)
+	}); ok {
+		if resource, found := src.Resource(name); found {
+			return resource, true
+		}
+	}
+	return kube.KindResource(name)
+}
+
 // kindShown is the kind the table shows now.
 func (s *State) kindShown() kube.Kind {
 	kind, _ := s.kindInfo(s.kind)
@@ -427,6 +458,15 @@ func (s *State) connect(name string) {
 	s.closeDetail()
 	// The logs of the cluster left behind are not the new one's logs.
 	s.closeAllTabs()
+	// Nor are its own resource kinds part of the next cluster's catalog.
+	s.kinds = kube.Kinds()
+	s.groups = kindGroups(s.kinds)
+	if _, ok := s.kindInfo(s.kind); !ok {
+		s.kind = ""
+		s.setKind(kube.KindPods)
+	} else {
+		s.markKindChosen(s.kind)
+	}
 	s.status = "connecting to " + name + "…"
 	ctx, dial := s.ctx, s.dial
 	go func() {
@@ -435,6 +475,9 @@ func (s *State) connect(name string) {
 		if wake := s.wake; wake != nil {
 			wake()
 		}
+		// The burst of starting up is over: hand its pages back to the system, so an
+		// idle window costs what it shows rather than what it read on the way.
+		debug.FreeOSMemory()
 	}()
 }
 
@@ -471,6 +514,37 @@ func (s *State) applyDial(r dialResult) {
 	}
 	s.watchNamespace(true)
 	s.status = ""
+	// The kinds the cluster defines joined its catalog while it answered;
+	// they join the window's catalog here, in the same frame as the rows.
+	if lister, ok := r.src.(interface{ Kinds() []kube.Kind }); ok {
+		s.addKinds(lister.Kinds())
+	}
+}
+
+// addKinds adds the kinds a cluster defined to the catalog. A kind whose
+// columns the cluster marks as extra starts with them hidden, as kubectl shows
+// them only under -o wide.
+func (s *State) addKinds(kinds []kube.Kind) {
+	added := 0
+	for _, kind := range kinds {
+		if _, ok := s.kindInfo(kind.Name); ok {
+			continue
+		}
+		s.kinds = append(s.kinds, kind)
+		added++
+		hidden := s.hiddenFor(kind.Name)
+		for _, column := range kind.Columns {
+			if column.Priority > 0 {
+				hidden[column.Key()] = true
+			}
+		}
+	}
+	if added == 0 {
+		return
+	}
+	s.groups = kindGroups(s.kinds)
+	s.markKindChosen(s.kind)
+	s.status = fmt.Sprintf("found %d more resource kinds", added)
 }
 
 // watchNamespace points the watch at the namespace the filter chose. force
@@ -856,6 +930,64 @@ var columnsByKind = map[string][]columnDef{
 	},
 }
 
+// columnDefs lists the columns of the kind shown: the ones Kubelens names for
+// its own kinds, or the ones the cluster declares for its kinds.
+func (s *State) columnDefs() []columnDef {
+	if defs, ok := columnsByKind[s.kind]; ok {
+		return defs
+	}
+	return s.dynamicColumns()
+}
+
+// dynamicColumns is the table of a kind the cluster defines: its name, what it
+// declares, and the age every kind ends with.
+func (s *State) dynamicColumns() []columnDef {
+	kind, ok := s.kindInfo(s.kind)
+	if !ok {
+		return []columnDef{nameColumn, ageColumn}
+	}
+	defs := make([]columnDef, 0, len(kind.Columns)+2)
+	defs = append(defs, nameColumn)
+	for _, column := range kind.Columns {
+		switch column.Key() {
+		case model.KeyName, model.KeyAge:
+			continue
+		}
+		defs = append(defs, columnDef{
+			Key:   column.Key(),
+			Title: column.Name,
+			Width: dynamicWidth(column),
+			Align: dynamicAlign(column),
+		})
+	}
+	return append(defs, ageColumn)
+}
+
+// dynamicWidth estimates the room a declared column's values take.
+func dynamicWidth(column kube.Column) float32 {
+	switch column.Type {
+	case kube.ColumnInteger, kube.ColumnNumber:
+		return 90
+	case kube.ColumnBoolean:
+		return 80
+	case kube.ColumnDate:
+		return 96
+	}
+	if len(column.Name) > 10 {
+		return 170
+	}
+	return 130
+}
+
+// dynamicAlign lines a declared column's values up as its type says.
+func dynamicAlign(column kube.Column) ui.Align {
+	switch column.Type {
+	case kube.ColumnInteger, kube.ColumnNumber:
+		return ui.End
+	}
+	return ui.Start
+}
+
 // hiddenFor lists the columns the column menu hid for a kind.
 func (s *State) hiddenFor(kind string) map[string]bool {
 	if s.hidden == nil {
@@ -873,7 +1005,7 @@ func (s *State) hiddenFor(kind string) map[string]bool {
 // hidden, with the namespace while the watch covers every namespace of a kind
 // that has one.
 func (s *State) columns() []ui.TableColumn {
-	defs := columnsByKind[s.kind]
+	defs := s.columnDefs()
 	hidden := s.hiddenFor(s.kind)
 	columns := make([]ui.TableColumn, 0, len(defs)+1)
 	if s.showNamespaceColumn() {
