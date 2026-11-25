@@ -368,6 +368,7 @@ func (s *State) flushStreams() {
 		}
 	}
 	s.flushTerminals()
+	s.flushForwards()
 }
 
 // drain applies what one stream read since the last frame. A paused tab drops

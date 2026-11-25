@@ -398,7 +398,20 @@ Session（io.ReadWriteCloser）─► terminal.Options{Conn: session, ResizeByCo
 
 ### 8.4 Port-forward
 
-`PortForward.Start` → `client-go/tools/portforward` + `spdy` → 本地 `127.0.0.1:<port>` → 前端展示会话；`Stop` 关闭监听并清理。
+```
+dock「Port forwards」标签 ─► kube.Forward(ctx, {ns, pod, remote, local})
+        │                    ├─ 先探测本地端口占用（占用 → 直接报 "local port N is already in use"）
+        │                    └─ client-go tools/portforward + spdy → 绑定 127.0.0.1 与 ::1
+        ▼
+Forwarder：LocalPort() / Stop() / Done() / Err()
+        └─► 标签里一行：目标 :远端 → 127.0.0.1:本地、状态、时长、Stop
+```
+
+- 绑定**两个回环**（本机实测 kubectl 与 Docker Desktop 都绑 IPv4+IPv6），地址以裸 IP 传给 portforward，由它加方括号
+- 本地端口留空 = 系统分配；填了就先 `net.Listen` 探测，占用时给明确错误，不让用户猜
+- Pod 没起来 / 集群拒绝：`ready` 之前 `ForwardPorts` 就返回，把 portforward 自己打印的原因（如 `lost connection to pod`）显示在表单和行里，可重试
+- 关闭标签 / 切集群 → `Stop` → 监听关闭、SPDY 流断开
+- 未做：Service 转发、右键菜单入口（M3 的菜单一起做）
 
 ### 8.5 YAML 编辑 → apply
 

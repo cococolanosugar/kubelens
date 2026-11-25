@@ -1,0 +1,400 @@
+package app
+
+import (
+	"context"
+	"fmt"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+
+	"github.com/xushc/kubelens/internal/kube"
+)
+
+// ForwardSource is a Source that forwards a port of a pod to this machine. The
+// window takes the connection as one when it answers this call, so a test
+// source without it has no port forwards.
+type ForwardSource interface {
+	Forward(ctx context.Context, o kube.ForwardOptions) (kube.Forwarder, error)
+}
+
+// forwardTab is the dock's port forwards: the ones running and the form that
+// starts another. There is one such tab, as there is one list of forwards.
+type forwardTab struct {
+	sessions []*forwardSession
+	list     ui.ListState
+
+	// The form: what to forward, and where to listen. Empty means "the pod
+	// chosen in the table", and a local port of zero "any free one".
+	pod    string
+	remote string
+	local  string
+	err    string
+}
+
+// forwardSession is one forward the dock keeps: what it reaches, where it
+// listens, and how it ended.
+type forwardSession struct {
+	namespace string
+	pod       string
+	remote    int
+	local     int
+	started   time.Time
+
+	forward kube.Forwarder
+	cancel  context.CancelFunc
+	err     string
+	ended   bool
+	stopped bool
+}
+
+// forwardOpened is a forward the background opened, waiting for the main thread.
+type forwardOpened struct {
+	gen     int
+	tab     *forwardTab
+	session *forwardSession
+	forward kube.Forwarder
+	err     error
+}
+
+// tabLabel names the tab and counts what it holds, as the dock does.
+func (t *forwardTab) tabLabel() string {
+	live := 0
+	for _, session := range t.sessions {
+		if !session.ended && !session.stopped {
+			live++
+		}
+	}
+	if live == 0 {
+		return "Port forwards"
+	}
+	return fmt.Sprintf("Port forwards %d", live)
+}
+
+// stop ends every forward the tab holds, as closing it does.
+func (t *forwardTab) stop() {
+	for _, session := range t.sessions {
+		if session.stopped {
+			continue
+		}
+		if session.forward != nil {
+			session.forward.Stop()
+		} else if session.cancel != nil {
+			session.cancel()
+		}
+		session.stopped = true
+	}
+}
+
+// draw fills the dock with the form over the forwards running.
+func (t *forwardTab) draw(c *ui.Context, s *State) {
+	t.controls(c, s)
+	ui.Divider(c)
+	switch {
+	case len(t.sessions) == 0:
+		s.note(c, "No port forwarded yet",
+			"Choose a pod in the table, type its port, and Start: the pod's port is then on this machine's loopback.")
+	default:
+		ui.List(c, &t.list, len(t.sessions), func(i int) { t.row(c, s, i) })
+	}
+}
+
+// controls is the form: the pod to reach, its port, the local port and Start.
+func (t *forwardTab) controls(c *ui.Context, s *State) {
+	theme := c.Theme()
+	ui.Row(c).Padding(5, 10).Gap(8).AlignItems(ui.Center).Children(func() {
+		ui.TextInput(c, &t.pod).Width(200).Label("Pod")
+		ui.TextInput(c, &t.remote).Width(90).Label("Port").Placeholder("8080")
+		ui.TextInput(c, &t.local).Width(90).Label("Local port").Placeholder("any")
+		if ui.Button(c, "Start").Tooltip("Forward the pod's port to this machine").Clicked() {
+			s.startForwardFromForm(t)
+		}
+		if len(t.sessions) > 0 {
+			if ui.Button(c, "Stop all").Clicked() {
+				t.stop()
+				s.status = "port forwards stopped"
+			}
+		}
+		ui.Spacer(c)
+		ui.Text(c, t.summary()).FontSize(11).TextColor(theme.TextMuted).SingleLine()
+	})
+	if t.err != "" {
+		ui.Text(c, t.err).FontSize(11).TextColor(theme.Danger).Padding(0, 10, 4, 10).SingleLine()
+	}
+}
+
+// summary says how the tab stands.
+func (t *forwardTab) summary() string {
+	live := 0
+	for _, session := range t.sessions {
+		if !session.ended && !session.stopped {
+			live++
+		}
+	}
+	if live == 0 {
+		return "none running"
+	}
+	return fmt.Sprintf("%d listening", live)
+}
+
+// row shows one forward: what it reaches, where it listens, and how to stop it.
+func (t *forwardTab) row(c *ui.Context, s *State, i int) {
+	theme := c.Theme()
+	if i < 0 || i >= len(t.sessions) {
+		return
+	}
+	session := t.sessions[i]
+	ui.Column(c).Gap(2).Padding(4, 10).Children(func() {
+		ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
+			dot := theme.Success
+			switch {
+			case session.ended || session.stopped:
+				dot = theme.TextMuted
+			case session.err != "":
+				dot = theme.Danger
+			}
+			ui.Text(c, "●").FontSize(8).TextColor(dot)
+			ui.Text(c, session.target()).FontSize(12).SingleLine()
+			ui.Text(c, "→").FontSize(11).TextColor(theme.TextMuted)
+			ui.Text(c, session.localAddress()).FontSize(12).Font("monospace").SingleLine()
+			ui.Text(c, session.state()).FontSize(11).TextColor(theme.TextMuted).SingleLine()
+			ui.Spacer(c)
+			ui.Text(c, session.age()).FontSize(11).TextColor(theme.TextMuted)
+			if session.forward != nil && !session.stopped {
+				if ui.Button(c, "Stop").Tooltip("Close this forward").Clicked() {
+					session.forward.Stop()
+					session.stopped = true
+					s.status = "stopped forwarding " + session.target()
+				}
+			}
+		})
+		if session.err != "" {
+			ui.Text(c, session.err).FontSize(11).TextColor(theme.Danger).SingleLine()
+		}
+	})
+}
+
+// target names what a session reaches.
+func (f *forwardSession) target() string {
+	if f.namespace == "" {
+		return fmt.Sprintf("%s:%d", f.pod, f.remote)
+	}
+	return fmt.Sprintf("%s/%s:%d", f.namespace, f.pod, f.remote)
+}
+
+// localAddress is where the forward listens.
+func (f *forwardSession) localAddress() string {
+	if f.local <= 0 {
+		return "not listening"
+	}
+	return fmt.Sprintf("127.0.0.1:%d", f.local)
+}
+
+// state says how the forward stands.
+func (f *forwardSession) state() string {
+	switch {
+	case f.err != "":
+		return "failed"
+	case f.stopped:
+		return "stopped"
+	case f.ended:
+		return "ended"
+	}
+	return "listening"
+}
+
+// age says how long the forward has been up, or was.
+func (f *forwardSession) age() string {
+	return time.Since(f.started).Round(time.Second).String()
+}
+
+// openForward shows the port forwards, in the tab they have, or in a new one.
+func (s *State) openForward() *forwardTab {
+	for _, tab := range s.tabs {
+		if forward, ok := tab.(*forwardTab); ok {
+			s.tab, s.dockOpen = indexOfTab(s.tabs, tab), true
+			return forward
+		}
+	}
+	tab := &forwardTab{}
+	s.tabs = append(s.tabs, tab)
+	s.tab, s.dockOpen = len(s.tabs)-1, true
+	return tab
+}
+
+// indexOfTab finds a tab in the dock, for the forward tab that already exists.
+func indexOfTab(tabs []dockTab, tab dockTab) int {
+	for i, open := range tabs {
+		if open == tab {
+			return i
+		}
+	}
+	return 0
+}
+
+// forwardSource reports the live connection as a port forwarder, when it is
+// one.
+func (s *State) forwardSource() (ForwardSource, bool) {
+	src, ok := s.src.(ForwardSource)
+	return src, ok
+}
+
+// openForwardSelected shows the port forwards with the chosen pod filled in.
+func (s *State) openForwardSelected() {
+	if s.kind != kube.KindPods {
+		s.status = "port forwards reach pods: choose one in the catalog"
+		return
+	}
+	tab := s.openForward()
+	if s.rowIdx >= 0 && s.rowIdx < len(s.shown) {
+		row := s.shown[s.rowIdx]
+		tab.pod = row.Namespace + "/" + row.Name
+		if row.Namespace == "" {
+			tab.pod = row.Name
+		}
+	}
+	if tab.remote == "" {
+		tab.remote = "8080"
+	}
+}
+
+// startForwardFromForm reads the form and forwards what it says.
+func (s *State) startForwardFromForm(t *forwardTab) {
+	t.err = ""
+	namespace, pod := s.splitTarget(t.pod)
+	remote, err := strconv.Atoi(strings.TrimSpace(t.remote))
+	if err != nil || remote <= 0 || remote > 65535 {
+		t.err = "the pod's port is a number from 1 to 65535"
+		return
+	}
+	local := 0
+	if strings.TrimSpace(t.local) != "" {
+		local, err = strconv.Atoi(strings.TrimSpace(t.local))
+		if err != nil || local <= 0 || local > 65535 {
+			t.err = "the local port is a number from 1 to 65535, or empty for any"
+			return
+		}
+	}
+	if pod == "" {
+		t.err = "choose a pod: its namespace/name, as the table shows it"
+		return
+	}
+	s.startForward(t, namespace, pod, remote, local)
+}
+
+// splitTarget reads "namespace/pod", "pod" (the namespace shown) or "" (the pod
+// chosen in the table).
+func (s *State) splitTarget(target string) (namespace, pod string) {
+	target = strings.TrimSpace(target)
+	if target == "" {
+		if s.rowIdx >= 0 && s.rowIdx < len(s.shown) {
+			row := s.shown[s.rowIdx]
+			return row.Namespace, row.Name
+		}
+		return "", ""
+	}
+	if before, after, ok := strings.Cut(target, "/"); ok {
+		return before, after
+	}
+	if s.ns != "" {
+		return s.ns, target
+	}
+	if s.rowIdx >= 0 && s.rowIdx < len(s.shown) {
+		if row := s.shown[s.rowIdx]; row.Name == target {
+			return row.Namespace, target
+		}
+	}
+	return "", target
+}
+
+// startForward opens a forward in the background: the dock goes on drawing
+// while the cluster answers.
+func (s *State) startForward(t *forwardTab, namespace, pod string, remote, local int) {
+	src, ok := s.forwardSource()
+	if !ok {
+		t.err = "port forwards need a live cluster"
+		return
+	}
+	session := &forwardSession{
+		namespace: namespace,
+		pod:       pod,
+		remote:    remote,
+		local:     local,
+		started:   time.Now(),
+	}
+	t.sessions = append(t.sessions, session)
+	// The context outlives this call until the forward answers: a Stop while it
+	// opens cancels it rather than wait for a session that never was.
+	ctx, cancel := context.WithCancel(s.ctx)
+	session.cancel = cancel
+	gen := s.gen
+	go func() {
+		forward, err := src.Forward(ctx, kube.ForwardOptions{
+			Namespace:  namespace,
+			Pod:        pod,
+			RemotePort: remote,
+			LocalPort:  local,
+		})
+		s.forwards <- forwardOpened{gen: gen, tab: t, session: session, forward: forward, err: err}
+		if wake := s.wake; wake != nil {
+			wake()
+		}
+	}()
+}
+
+// applyForwardOpened takes a forward the background opened. One that arrives
+// for another cluster, or for a tab that was closed meanwhile, is stopped here.
+func (s *State) applyForwardOpened(o forwardOpened) {
+	stale := o.gen != s.gen || !s.hasTab(o.tab)
+	if o.forward != nil && stale {
+		o.forward.Stop()
+		o.forward = nil
+	}
+	if stale {
+		return
+	}
+	if o.err != nil {
+		o.session.err = o.err.Error()
+		o.session.ended = true
+		o.tab.err = o.err.Error()
+		return
+	}
+	o.session.forward = o.forward
+	o.session.local = o.forward.LocalPort()
+	o.tab.err = ""
+	s.status = "forwarding " + o.session.target()
+}
+
+// flushForwards takes the forwards the background opened and notes the ones
+// that ended on their own, so the dock says so rather than showing them
+// listening.
+func (s *State) flushForwards() {
+	for drained := false; !drained; {
+		select {
+		case o := <-s.forwards:
+			s.applyForwardOpened(o)
+		default:
+			drained = true
+		}
+	}
+	for _, tab := range s.tabs {
+		forward, ok := tab.(*forwardTab)
+		if !ok {
+			continue
+		}
+		for _, session := range forward.sessions {
+			if session.forward == nil || session.ended || session.stopped {
+				continue
+			}
+			select {
+			case <-session.forward.Done():
+				session.ended = true
+				if err := session.forward.Err(); err != nil {
+					session.err = err.Error()
+				}
+			default:
+			}
+		}
+	}
+}

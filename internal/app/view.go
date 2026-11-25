@@ -252,6 +252,9 @@ func (s *State) filterBar(c *ui.Context) {
 			if ui.Button(c, "Terminal").Tooltip("Run a command in the chosen pod").Clicked() {
 				s.openTerminalSelected()
 			}
+			if ui.Button(c, "Forward").Tooltip("Forward a port of the chosen pod to this machine").Clicked() {
+				s.openForwardSelected()
+			}
 		}
 		ui.Spacer(c)
 		if s.phase == phaseLive {

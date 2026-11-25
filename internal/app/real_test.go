@@ -100,6 +100,44 @@ func startTalker(t *testing.T, client kubernetes.Interface) (namespace, pod stri
 	return namespace, pod
 }
 
+// startHTTP puts a pod in a namespace of its own that serves one file over
+// HTTP, and returns the namespace and the pod's name: the port-forward test
+// reads through it.
+func startHTTP(t *testing.T, client kubernetes.Interface) (namespace, pod string) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
+	namespace = fmt.Sprintf("kubelens-http-%d", time.Now().UnixNano()%1000000)
+	if _, err := client.CoreV1().Namespaces().Create(ctx, &corev1.Namespace{
+		ObjectMeta: metav1.ObjectMeta{Name: namespace},
+	}, metav1.CreateOptions{}); err != nil {
+		t.Fatalf("create namespace: %v", err)
+	}
+	t.Cleanup(func() {
+		police := metav1.DeletePropagationForeground
+		if err := client.CoreV1().Namespaces().Delete(context.Background(), namespace,
+			metav1.DeleteOptions{PropagationPolicy: &police}); err != nil {
+			t.Logf("remove namespace %s: %v", namespace, err)
+		}
+	})
+	pod = "web"
+	if _, err := client.CoreV1().Pods(namespace).Create(ctx, &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{Name: pod, Namespace: namespace},
+		Spec: corev1.PodSpec{
+			RestartPolicy: corev1.RestartPolicyNever,
+			Containers: []corev1.Container{{
+				Name:    "web",
+				Image:   "busybox:1.36",
+				Command: []string{"sh", "-c", "mkdir -p /www && echo kubelens-forward > /www/hello.txt && httpd -f -p 8080 -h /www"},
+			}},
+		},
+	}, metav1.CreateOptions{}); err != nil {
+		t.Fatalf("create pod: %v", err)
+	}
+	waitPodRunning(t, client, namespace, pod, 90*time.Second)
+	return namespace, pod
+}
+
 // waitSynced drives the state until its connection has listed what it watches
 // and the table has rows to show, or fails after timeout.
 func waitSynced(t *testing.T, s *State, timeout time.Duration) {

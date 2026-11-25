@@ -152,6 +152,7 @@ type State struct {
 	// sessions a terminal runs in.
 	openings chan logOpened
 	execs    chan termOpened
+	forwards chan forwardOpened
 }
 
 // kindGroup is one heading of the sidebar's catalog, with the kinds under it.
@@ -195,6 +196,7 @@ func newState(load func() ([]kube.Context, string, error), dial Fetcher) *State 
 		results:   make(chan dialResult, 4),
 		openings:  make(chan logOpened, 4),
 		execs:     make(chan termOpened, 4),
+		forwards:  make(chan forwardOpened, 4),
 		nsOptions: []string{allNamespaces},
 		nsValue:   allNamespaces,
 		drawer:    360,

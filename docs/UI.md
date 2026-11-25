@@ -149,9 +149,11 @@ Clusters                          ← 集群列表（侧栏顶部）
 - M4 再做：本地终端标签、会话分离为新窗口、Attach
 
 ### 4.9 端口转发
-- Dock 标签：对象、远端端口、本地地址（可复制）、启动时间、停止
-- 新建：右键 Pod/Service → 转发端口，预填常见端口
-- 失败原因直说：端口占用 / Pod 未运行 / 无权限
+- 一个「Port forwards N」标签：表单（pod、远端端口、本地端口留空=自动）+ 会话列表
+- 每行：目标 `ns/pod:远端 → 127.0.0.1:本地`、状态（listening/stopped/failed/ended）、时长、Stop；标签标题带运行中数量
+- 同时绑 `127.0.0.1` 与 `::1`（实测，与 kubectl 一致）
+- 失败原因直说：`local port N is already in use` / `lost connection to pod` / Pod 未运行；可重试
+- M3 再做：右键 Pod/Service 入口（与右键菜单一起）、Service 转发、本地地址可复制
 
 ### 4.10 自定义资源
 - CRD 列表 → 实例列表（列来自 `additionalPrinterColumns`）
