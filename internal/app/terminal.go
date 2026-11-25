@@ -7,6 +7,7 @@ import (
 	"github.com/egoist/mygo/plugins/terminal"
 	"github.com/egoist/mygo/ui"
 
+	"github.com/xushc/kubelens/internal/crashlog"
 	"github.com/xushc/kubelens/internal/kube"
 )
 
@@ -328,6 +329,7 @@ func (s *State) applyTermOpened(o termOpened) {
 	}
 	if o.err != nil {
 		tab.err = o.err.Error()
+		crashlog.Errorf("terminal of %s/%s: %v", tab.namespace, tab.pod, o.err)
 		return
 	}
 	if len(tab.containers) > 0 {
@@ -341,6 +343,7 @@ func (s *State) applyTermOpened(o termOpened) {
 	screen, err := newTerminalScreen(o.session)
 	if err != nil {
 		tab.err = err.Error()
+		crashlog.Errorf("terminal screen of %s/%s: %v", tab.namespace, tab.pod, err)
 		o.session.Close()
 		tab.session = nil
 		return
@@ -380,6 +383,9 @@ func (s *State) flushTerminals() {
 			term.ended = true
 			if err := term.session.Err(); err != nil {
 				term.err = err.Error()
+				// A program that ended with an error, an exit code or a dropped
+				// stream: the dock says so, and the log keeps it.
+				crashlog.Errorf("exec in %s/%s: %v", term.namespace, term.pod, err)
 			}
 		default:
 		}

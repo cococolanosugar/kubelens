@@ -8,6 +8,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"github.com/xushc/kubelens/internal/crashlog"
 	"github.com/xushc/kubelens/internal/kube"
 	"github.com/xushc/kubelens/internal/model"
 )
@@ -273,6 +274,9 @@ func (s *State) applyAction(r actionResult) {
 	}
 	if r.err != nil {
 		s.actionErr = r.err.Error()
+		// A change the cluster refused: the dialog says so, and the log keeps
+		// the cluster's own words for later.
+		crashlog.Errorf("%s: %v", r.what, r.err)
 		return
 	}
 	s.closeDialog()

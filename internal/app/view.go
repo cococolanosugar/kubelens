@@ -16,6 +16,13 @@ import (
 // that outlives the frame. What the background brought is applied here, at the
 // top, so the frame shows it at once.
 func (s *State) View(c *ui.Context) {
+	// A frame that panicked is a page, not a dead window: the report is on
+	// disk and the window says where (crash.go).
+	if s.crashShown {
+		s.crashPage(c)
+		return
+	}
+	defer s.recoverFrame()
 	s.flush()
 	// What a context menu chose runs here, between the frame that built the menu
 	// and the one this is: a menu item that closed a tab or opened a dialog asks

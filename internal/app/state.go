@@ -16,6 +16,7 @@ import (
 	"github.com/egoist/mygo/ui/editor"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 
+	"github.com/xushc/kubelens/internal/crashlog"
 	"github.com/xushc/kubelens/internal/kube"
 	"github.com/xushc/kubelens/internal/metrics"
 	"github.com/xushc/kubelens/internal/model"
@@ -175,6 +176,17 @@ type State struct {
 	metricGen int
 
 	status string
+
+	// The frame that could not be drawn, and how many have failed: the window
+	// shows the report rather than dying, and stops offering to draw again
+	// after crashLimit failures. crashShown stays set even when the report could
+	// not be written, so a window that cannot log still shows the page.
+	// openFolder is how the shell shows a directory in the desktop's file
+	// manager.
+	crashShown  bool
+	crashReport string
+	crashFrames int
+	openFolder  func(path string)
 
 	// focusFilter and focusCatalog ask the next frame to put the keyboard in
 	// the filter field or in the catalog, which Ctrl+F and Ctrl+T set.
@@ -551,6 +563,7 @@ func (s *State) applyDial(r dialResult) {
 	if r.err != nil {
 		s.phase, s.connErr = phaseError, r.err.Error()
 		s.status = "connection failed"
+		s.logError("connecting to the cluster", r.err)
 		return
 	}
 	s.src = r.src
@@ -561,6 +574,11 @@ func (s *State) applyDial(r dialResult) {
 	// filter keeps "all namespaces" and the empty state says why (DESIGN §8).
 	if nsErr, ok := r.src.(interface{ NamespaceError() string }); ok {
 		s.nsWarning = nsErr.NamespaceError()
+		if s.nsWarning != "" {
+			// The cluster's credentials may not list namespaces: the window
+			// keeps working, and the reason it shows goes to the log too.
+			crashlog.Errorf("listing namespaces: %s", s.nsWarning)
+		}
 	}
 	s.nsOptions = append([]string{allNamespaces}, r.src.Namespaces()...)
 	if !slices.Contains(s.nsOptions, s.nsValue) {

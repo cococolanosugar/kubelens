@@ -9,6 +9,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"github.com/xushc/kubelens/internal/crashlog"
 	"github.com/xushc/kubelens/internal/kube"
 )
 
@@ -358,6 +359,7 @@ func (s *State) applyForwardOpened(o forwardOpened) {
 		o.session.err = o.err.Error()
 		o.session.ended = true
 		o.tab.err = o.err.Error()
+		crashlog.Errorf("port forward of %s: %v", o.session.target(), o.err)
 		return
 	}
 	o.session.forward = o.forward
@@ -392,6 +394,7 @@ func (s *State) flushForwards() {
 				session.ended = true
 				if err := session.forward.Err(); err != nil {
 					session.err = err.Error()
+					crashlog.Errorf("port forward of %s: %v", session.target(), err)
 				}
 			default:
 			}

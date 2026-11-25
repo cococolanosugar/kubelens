@@ -9,6 +9,7 @@ import (
 	"github.com/egoist/mygo/ui/editor"
 	"sigs.k8s.io/yaml"
 
+	"github.com/xushc/kubelens/internal/crashlog"
 	"github.com/xushc/kubelens/internal/kube"
 )
 
@@ -133,6 +134,10 @@ func (s *State) applyInBackground(o kube.ApplyOptions, verb string) {
 		outcome := applyOutcome{gen: gen, dry: o.DryRun, what: pastTense(verb) + " " + s.pendingWho}
 		if err != nil {
 			outcome.error = err.Error()
+			// A write the cluster refused is worth reading later, whether or
+			// not the page showed it: a conflict, a field it will not take, the
+			// credentials of this context.
+			crashlog.Errorf("%s: %v", outcome.what, err)
 		}
 		s.applies <- outcome
 		if wake := s.wake; wake != nil {

@@ -13,6 +13,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"github.com/xushc/kubelens/internal/crashlog"
 	"github.com/xushc/kubelens/internal/kube"
 )
 
@@ -235,6 +236,7 @@ func (s *State) applyOpened(o logOpened) {
 	}
 	if o.err != nil {
 		tab.err = o.err.Error()
+		crashlog.Errorf("logs of %s/%s: %v", tab.namespace, tab.pod, o.err)
 		return
 	}
 	if tab.container == "" || !s.hasContainer(tab, tab.container) {
@@ -318,6 +320,7 @@ func (s *State) readLogs(tab *logTab, stream io.ReadCloser, chunks chan logBatch
 		end := logBatch{end: true, dropped: dropped}
 		if readErr != nil {
 			end.err = readErr.Error()
+			crashlog.Errorf("reading the logs of %s/%s: %v", tab.namespace, tab.pod, readErr)
 		}
 		// The end is the one batch worth waiting for: a window that is behind
 		// must still learn that the stream stopped.

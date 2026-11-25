@@ -1,0 +1,54 @@
+package shell
+
+import (
+	"os/exec"
+	"runtime"
+
+	"github.com/egoist/mygo"
+
+	"github.com/xushc/kubelens/internal/app"
+	"github.com/xushc/kubelens/internal/crashlog"
+)
+
+// openFolder shows a directory in the desktop's file manager. Nothing waits for
+// it: the file manager outlives the call, and one that is not there costs the
+// window nothing.
+func openFolder(dir string) {
+	cmd := openFolderCmd(runtime.GOOS, dir)
+	if cmd == nil {
+		return
+	}
+	_ = cmd.Start()
+}
+
+// openFolderCmd is the command that opens dir on goos. It is separate from
+// openFolder so a test can name the desktop it asks about.
+func openFolderCmd(goos, dir string) *exec.Cmd {
+	switch goos {
+	case "windows":
+		return exec.Command("explorer", dir)
+	case "darwin":
+		return exec.Command("open", dir)
+	case "linux", "freebsd", "openbsd", "netbsd":
+		return exec.Command("xdg-open", dir)
+	}
+	return nil
+}
+
+// announceCrash tells the person about a crash that was written down: where the
+// report is, which is what makes it worth sending. A notification survives a
+// window that is hidden to the tray; the window's own page says the same when
+// it can still draw.
+func announceCrash(path string) {
+	_ = mygo.NewNotification(mygo.NotificationOptions{
+		Title: "Kubelens hit an error",
+		Body:  "The report is at " + path,
+	}).Show()
+}
+
+// wireDesktop hands the window the two things only the shell can do for it:
+// show a folder, and say that a crash went to the log.
+func wireDesktop(state *app.State) {
+	state.SetOpenFolder(openFolder)
+	crashlog.SetNotify(announceCrash)
+}

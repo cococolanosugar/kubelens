@@ -25,6 +25,9 @@ func NewMainWindow(state *app.State) *mygo.Window {
 	// Watch events come from a goroutine of its own: the request for a frame
 	// hops to the main thread, where the frame will take the rows.
 	state.SetWake(func() { mygo.RunOnMain(win.Invalidate) })
+	// The log folder and the crash notification are the desktop's business,
+	// which is this package's.
+	wireDesktop(state)
 
 	tray := newWindowTray(win, state)
 	state.SetQuit(func() { tray.quit(state) })

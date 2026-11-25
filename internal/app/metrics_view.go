@@ -10,6 +10,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/chart"
 
+	"github.com/xushc/kubelens/internal/crashlog"
 	"github.com/xushc/kubelens/internal/metrics"
 )
 
@@ -148,6 +149,7 @@ func (s *State) applyMetrics(answer metricAnswer) {
 	if answer.err != nil {
 		s.metrics.err = answer.err.Error()
 		s.metrics.cpu, s.metrics.memory = nil, nil
+		crashlog.Errorf("metrics of %s: %v", answer.key, answer.err)
 		return
 	}
 	s.metrics.err, s.metrics.cpu, s.metrics.memory = "", answer.cpu, answer.memory

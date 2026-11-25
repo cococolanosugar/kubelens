@@ -6,6 +6,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"github.com/xushc/kubelens/internal/crashlog"
 	"github.com/xushc/kubelens/internal/metrics"
 )
 
@@ -21,8 +22,12 @@ type promTest struct {
 	err  error
 }
 
-// version is what the About page says this build is, as mygo.json names it.
-const version = "0.1.0"
+// BuildVersion is what this build is, as mygo.json names it: the About page and
+// a crash report both say it.
+const BuildVersion = "0.1.0"
+
+// version is what the pages say this build is.
+const version = BuildVersion
 
 // ── The settings page ────────────────────────────────────────────────────
 
@@ -87,6 +92,7 @@ func (s *State) applyPromTest(t promTest) {
 	s.promTesting = false
 	if t.err != nil {
 		s.promTestOK, s.promTestMsg = false, t.err.Error()
+		crashlog.Errorf("asking the Prometheus at %s: %v", t.addr, t.err)
 		return
 	}
 	s.promTestOK, s.promTestMsg = true, "answered a query: "+t.addr+" is a Prometheus the window can read"
@@ -201,6 +207,33 @@ func (s *State) settingsBody(c *ui.Context) {
 	})
 	ui.Text(c, "KUBELENS_CONFIG names another file, and KUBELENS_PROMETHEUS another Prometheus, for one run.").
 		FontSize(11).TextColor(t.TextMuted).MaxWidth(480)
+
+	ui.Divider(c)
+	s.pageSection(c, "LOGS")
+	logDir, logErr := crashlog.Dir()
+	if logErr != nil {
+		ui.Text(c, "There is no log directory: "+logErr.Error()).FontSize(11).TextColor(t.Danger).MaxWidth(480)
+	} else {
+		ui.Text(c, logDir).FontSize(11).TextColor(t.TextMuted).SingleLine().MaxWidth(480)
+		ui.Text(c, "kubelens.log keeps the errors this window showed, and a crash-<time>.log is written each time "+
+			"a frame fails. A report worth sending is that file.").
+			FontSize(11).TextColor(t.TextMuted).MaxWidth(480)
+	}
+	ui.Row(c).Gap(8).Children(func() {
+		open := ui.Button(c, "Open the log folder")
+		if logErr != nil {
+			open.Disabled(true)
+		}
+		if open.Clicked() {
+			s.openLogFolder()
+		}
+		if logDir != "" {
+			if ui.Button(c, "Copy the path").Clicked() {
+				c.WriteClipboard(logDir)
+				s.status = "copied the log path"
+			}
+		}
+	})
 
 	ui.Divider(c)
 	s.pageSection(c, "KEYS")
