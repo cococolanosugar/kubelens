@@ -1,0 +1,162 @@
+# AGENTS.md — Kubelens 开发约定
+
+本文件是给 AI Agent 和人类协作者的共同约定。**架构的唯一事实来源是 [DESIGN.md](DESIGN.md)**：想法与代码冲突时以设计文档为准；要改架构，先改设计文档并单独提交。
+
+---
+
+## 1. 这是什么项目
+
+用 Go + mygo **原生 UI** 构建的 Kubernetes 管理客户端，对标 Lens / OpenLens。单进程、单二进制，client-go 在进程内直连集群。
+
+- **没有 webview，没有前端构建链，没有 IPC 层。** 不要引入 React / Vite / Node / `package.json`。
+- 桌面框架是 mygo v0.10.0，只使用其原生 UI 一侧。
+
+---
+
+## 2. 技术栈与版本
+
+| 组件 | 版本 | 由谁管理 |
+|---|---|---|
+| Go | **1.27.4** | `mise.toml` |
+| mygo | **v0.10.0** | `go.mod`（`require` + `tool` 指令） |
+| mygo CLI | 随 go.mod 的 `tool github.com/egoist/mygo/cmd/mygo` | 同上，**不要全局安装 mygo-cli** |
+| just | 1.57.0 | `mise.toml` |
+| make / sh | 系统提供（Windows 上 sh 来自 cygwin） | 操作系统 |
+| client-go | 按需引入（`k8s.io/client-go`） | `go.mod` |
+
+**不要在仓库里出现第二个版本来源。** 换 Go 版本 = 改 `mise.toml` + `go.mod` 的 `go` 指令，两处一起改。
+
+---
+
+## 3. 工具链规则
+
+1. `mise.toml` 是版本唯一来源。新工具先加进 `[tools]`，再 `mise install`，不要手工装到 PATH。
+2. 项目要 Go 1.27.4；全局 mise 配置里的 Go 版本更旧，**在仓库目录内工作**才会生效（`mise ls --current` 确认）。
+3. `just` 和 `make` 是等价的，任选其一；CI 用 `make`（GNU make 到处都有）。
+4. Windows 上 `sh.exe` 来自 cygwin，justfile/Makefile 的配方按 POSIX sh 写，**不要写 PowerShell 专有语法**。
+5. 不要 `go install` 全局工具来解决依赖问题——加 `tool` 指令或走 mise。
+6. 长会话里 PATH 可能固定着旧的 mise 安装（`go version` 显示 1.26.5）。这时用 `mise exec -- go ...`，或重开终端。`GOTOOLCHAIN=auto` 也会自动补到 1.27.x，只是多一次下载。
+
+---
+
+## 4. 常用命令
+
+| 目的 | just | make |
+|---|---|---|
+| 列出任务 | `just` | `make` |
+| 装工具链 | `just toolchain` | `make toolchain` |
+| 首次初始化骨架 | `just bootstrap` | `make bootstrap` |
+| 开发（热重启） | `just dev` | `make dev` |
+| 直接运行 | `just run` | `make run` |
+| 构建安装包（→ `build/`） | `just build` | `make build` |
+| 环境自检 | `just doctor` | `make doctor` |
+| 测试 | `just test` | `make test` |
+| 静态检查 | `just vet` | `make vet` |
+| 格式化 + 整理依赖 | `just fmt` | `make fmt` |
+| 仅检查格式（CI） | `just fmt-check` | `make fmt-check` |
+| 提交前全量 | `just ci` | `make ci` |
+| 清理产物 | `just clean` | `make clean` |
+
+**新仓库第一次进来：先 `just bootstrap`**（等价 `make bootstrap`），它会跑 `mygo init -template native .` 并把 module 改成 `github.com/xushc/kubelens`。之后 `just dev` / `just build` 才可用。
+
+---
+
+## 5. 目录与分层（硬性约束）
+
+```
+main.go                 入口：建窗口、启动数据面
+internal/shell/         唯一允许 import mygo 的地方（窗口、菜单、托盘、对话框、主题）
+internal/app/           根状态、路由、pages/ 各页面视图
+internal/kube/          纯数据层：kubeconfig、informer 缓存池、日志/exec/port-forward/apply
+internal/model/         纯数据结构（Row 等），无 UI 依赖
+internal/store/         本地持久化（SQLite）：偏好、最近集群、热键栏
+docs/DESIGN.md          架构事实来源
+```
+
+规则：
+
+- `internal/kube` **不得** import `mygo` 或 `ui`。它必须能在没有窗口的情况下单测。
+- `internal/app/pages` 只读状态、触发动作；不做 IO、不建连接。
+- 跨层传递用 `internal/model` 的结构体，不要互相引用内部类型。
+- 需要新的 mygo 能力时，在 `internal/shell` 加一层封装，页面不直接调框架。
+
+---
+
+## 6. 编码规则
+
+### 基本
+
+- 一律 `gofmt`；提交前 `just ci` 必须通过。
+- 错误返回，不 `panic`（`main` 启动失败除外）。错误信息要能定位：带资源种类/命名空间/名字。
+- 所有阻塞操作带 `ctx`，由窗口关闭或页面切换取消。
+- 用 `context.WithTimeout` 给外部调用兜底，别让 UI 线程等。
+
+### 主线程与视图（最容易犯错的地方）
+
+- `ui.View(fn)` 的 fn **在主线程每帧执行**。里面禁止：IO、锁竞争、排序/过滤大数据、创建持久对象、起 goroutine。
+- 持久对象（router、`ui.ListState`、`editor.Buffer`、`terminal.Terminal`）放在应用状态里，**不能在 view 里 new**。`just vet`（`mygo vet`）会检查这个。
+- 后台 goroutine 改状态必须：`win.Update(func(){ ... })`（要重绘）或 `mygo.RunOnMain` + `Invalidate`（只改值）。
+- **informer / 日志 / port-forward 的事件必须进 pending 队列，由 flusher 每帧合并应用**（DESIGN §4.2）。严禁逐条 `Update`——集群抖动时会把 UI 打死。
+
+### 数据层
+
+- 列表只存 `model.Row`（展示字段），完整对象不要长期持有。
+- informer 按需启动 + LRU 回收 + 命名空间过滤（DESIGN §7.2）。
+- 写操作用 server-side apply（`types.ApplyPatchType`，`fieldManager: kubelens`），不要全量 `Update`。
+
+---
+
+## 7. 测试
+
+- **视图**：用 `ui.Tester` 无窗口渲染并断言（空态、有数据、错误态各一个）。
+- **数据层**：`fake.Clientset` / `fake dynamic`，覆盖 informer 增量合并、LRU 回收、apply 的 dry-run 分支。
+- 每个页面上线时至少带一个视图测试。
+- 本地跑 `just test`；提交前 `just ci`。
+
+---
+
+## 8. Git 规范
+
+- Conventional Commits：`feat:` `fix:` `docs:` `refactor:` `test:` `chore:`。
+- 一个提交只做一件事；架构变更必须同时更新 `DESIGN.md`。
+- 提交信息中英不限，但同一个仓库保持一致。
+- **不要提交**：`build/`、`.mygo/`、`*.syso`、`kubeconfig`、任何 token/证书、个人 IDE 配置。
+
+---
+
+## 9. 安全
+
+- 凭据（token、client 证书、exec 插件凭据）只存在于内存的 `rest.Config`，**不写日志、不进错误提示、不落盘**。
+- 本地 SQLite 只存偏好、最近集群、热键栏。
+- 容器终端命令用**参数数组**传给 `kubectl`，不拼 shell 字符串；ns/pod 名先做合法性校验。
+- 写操作（apply/delete/scale/restart）记本地操作日志：谁、何时、哪个对象、fieldManager。
+- Secret 详情默认只列 key，值需显式展开。
+
+---
+
+## 10. 框架资料（改 mygo 用法前必读）
+
+- 源码与文档：`D:\work\github\mygo\docs\`
+  - 原生 UI 总览 `docs/ui/README.md`
+  - 视图与主线程 `docs/ui/views.md`（`Window.Update` / `RunOnMain`）
+  - 表格 `docs/ui/table.md`｜编辑器 `docs/ui/code-editor.md`｜Diff `docs/ui/diff-viewer.md`｜图表 `docs/ui/chart.md`｜标签页 `docs/ui/tabs.md`
+  - 终端插件 `docs/plugins/terminal.md`
+  - 性能基准 `docs/ui/performance.md`
+- `bootstrap` 会生成 `.agents/skills/`（`mygo-maintenance`、`mygo-native-modules`），涉及框架内部或原生模块时先读。
+
+---
+
+## 11. 升级 mygo 的流程
+
+1. 改 `go.mod` 里的 mygo 版本（必要时同步 `mise.toml` 的 Go 版本）。
+2. **只改 `internal/shell`**——页面层不应感知框架版本。
+3. 跑 `just ci`，再手工验收三项：表格滚动、YAML 编辑器光标/折叠、终端输入。
+4. 在 `DESIGN.md` §3 和本文件 §2 记录新版本，单独提交。
+
+---
+
+## 12. 当前状态
+
+- 架构：v0.2 native-first，已定稿（commit `6a45ce7`）。
+- M0 未开始：仓库目前只有设计和工具链文件。下一步是 `just bootstrap` 生成骨架，再做根状态 + 路由 + 一张假数据表验证手感。
+- 本机已有 `~/.kube/config` 可用于联调，注意不要提交。

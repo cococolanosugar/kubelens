@@ -1,0 +1,54 @@
+# Kubelens 任务入口（make）—— 与 justfile 等价
+#   make            # 列出目标
+#   make bootstrap  # 首次：初始化 mygo 原生项目骨架
+#   make dev        # 开发模式（热重启）
+
+SHELL := sh
+.DEFAULT_GOAL := help
+
+.PHONY: help toolchain bootstrap dev run build doctor test vet fmt fmt-check ci clean
+
+help: ## 列出所有目标
+	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-12s %s\n", $$1, $$2}'
+
+toolchain: ## 安装 mise 管理的工具链（Go / just）
+	mise install
+	mise ls --current
+
+bootstrap: ## 首次初始化 mygo 原生项目骨架（已初始化则跳过）
+	@if [ -f go.mod ]; then echo "go.mod 已存在，跳过 bootstrap"; exit 0; fi; \
+	go run github.com/egoist/mygo/cmd/mygo@latest init -template native . && \
+	go mod edit -module github.com/xushc/kubelens && \
+	echo "✓ 骨架完成；请检查 mygo.json 的 name / identifier / version"
+
+dev: ## 开发模式（热重启）
+	go tool mygo dev
+
+run: ## 直接运行
+	go run .
+
+build: ## 构建安装包（产物在 build/）
+	go tool mygo build
+
+doctor: ## 检查本机开发环境
+	go tool mygo doctor
+
+test: ## 跑全部测试
+	go test ./...
+
+vet: ## 静态检查（go vet + mygo vet）
+	go vet ./...
+	go tool mygo vet
+
+fmt: ## 格式化并整理依赖
+	gofmt -w .
+	go mod tidy
+
+fmt-check: ## 只检查不改文件（CI 用）
+	@files=$$(gofmt -l .); if [ -n "$$files" ]; then echo "需要 gofmt："; echo "$$files"; exit 1; fi
+	@echo "gofmt 通过"
+
+ci: fmt-check vet test ## CI 全量检查
+
+clean: ## 清理构建产物
+	rm -rf build .mygo

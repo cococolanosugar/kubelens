@@ -1,0 +1,13 @@
+# Kubelens 开发工具链 —— 版本以此文件为唯一事实来源
+#
+#   mise install          # 安装下表工具
+#   mise ls --current     # 查看当前目录生效的版本
+#
+# 说明：
+#   - Go 版本跟随 mygo v0.10.0 的要求（go.mod 的 go 指令为 1.27.4）
+#   - just 是任务运行器；make / sh 由操作系统提供，不由 mise 管理
+#   - 本项目是纯原生 UI，不需要 node / bun / 前端构建链
+
+[tools]
+go = "1.27.4"
+just = "1.57.0"
