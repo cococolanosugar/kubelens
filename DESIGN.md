@@ -449,6 +449,8 @@ main() ─► shell.NewWindow(Content: ui.View(app.view))
 - [ ] 核心资源表格（Pod/Deploy/STS/DS/Job/CronJob/Service/Ingress/Node/Event）
 - [ ] informer 缓存池 + 更新合并 + 搜索过滤 + 排序
 - [ ] 详情页 + 只读 YAML（`ui/editor` 只读模式）
+- [ ] Hotbar（固定资源/命名空间，可自定义图标与颜色，拖拽排序）
+- [ ] 表格列设置（按资源类型记忆）
 - **验收**：真实集群下 Pod 列表秒级刷新，1 万行滚动不卡
 
 ### M2 · 操作与流（2 周）
@@ -457,6 +459,7 @@ main() ─► shell.NewWindow(Content: ui.View(app.view))
 - [ ] Port-forward 会话管理
 - [ ] 删除 / 扩缩容 / 滚动重启（含确认对话框）
 - [ ] YAML 编辑 → dry-run → DiffView 确认 → server-side apply
+- [ ] 新建资源（9 种模板 + dry-run 校验）
 - **验收**：排障闭环（看 Pod → 日志 → 进容器 → 转发端口）全在应用内完成
 
 ### M3 · 通用化（2 周）
@@ -464,6 +467,7 @@ main() ─► shell.NewWindow(Content: ui.View(app.view))
 - [ ] `additionalPrinterColumns` 动态列
 - [ ] 事件页 + 指标图表（`ui/chart` + Prometheus）
 - [ ] 多标签页、系统托盘、快捷键
+- [ ] 分屏（并排两组标签）
 - **验收**：装个 CRD 不改代码就能浏览；指标图有数据
 
 ### M4 · 可发布（1–2 周）
@@ -473,7 +477,7 @@ main() ─► shell.NewWindow(Content: ui.View(app.view))
 - [ ] 视图测试补齐（`ui.Tester`）+ `mygo vet` 进 CI
 - **验收**：可发给同事日常使用
 
-**合计：约 7–10 周**产出可用 v1（比 web 方案略短：省掉前端基建，但 UI API 学习曲线要还）。
+**合计：约 9–13 周**产出可用 v1（比原 7–10 周多约 2 周：按 `docs/UI.md` §5 对齐 Lens 开源核心，新增 Hotbar、表格列设置、新建资源、状态栏、分屏与指标页）。
 
 ---
 

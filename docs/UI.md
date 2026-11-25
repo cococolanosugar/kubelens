@@ -1,227 +1,203 @@
 # Kubelens 界面规格
 
 > 配套文档：[DESIGN.md](../DESIGN.md) 管架构，本文件管界面与功能范围。
-> 版本：v0.1 · 2026-11-25
+> 版本：**v0.2（Lens 对齐 + 视觉升级）** · 2026-11-25
+>
+> v0.1 采用"够用的排障工具"定位；v0.2 按用户要求**尽量对齐 Lens 的工作流**，并在视觉上做得更克制、更精致。
 
 ---
 
 ## 1. 设计原则
 
-1. **信息密度优先**：这是排障工具，不是消费级应用。行高 28–32px，一屏尽量多放信息。
-2. **键盘可达**：所有高频操作有快捷键；`Ctrl+K` 命令面板跳转一切。
-3. **实时但不吵**：watch 驱动自动刷新，不设刷新按钮；用 `live / paused / degraded` 状态指示说话。
-4. **权限友好**：RBAC 拒绝不是错误弹窗，而是"你没有权限看这个"的空态 + 解释。
-5. **危险操作两步**：删除/apply/重启必须预览 + 确认，术语与 `kubectl` 对齐。
-6. **状态不只靠颜色**：状态点 + 文字 + 图标形状，色盲可用。
-7. **跟随系统**：深色/浅色、DPI、字体、输入法全部交给系统。
+1. **对齐 Lens 的工作流，不照抄它的像素**：用户从 Lens 过来应该零学习成本（Catalog、Hotbar、Dock、标签页），但视觉更干净。
+2. **信息密度优先**，但不拥挤：Lens 的问题是"什么都挤在一起"，我们用留白和层级解决，不靠缩小字号。
+3. **键盘可达**：`Ctrl+K` 命令面板；高频操作全部有快捷键。
+4. **实时但不吵**：watch 驱动，无刷新按钮；用状态栏和细指示说话。
+5. **权限友好**：RBAC 拒绝是解释性空态，不是错误弹窗。
+6. **危险操作两步**：删除/apply/重启必须预览 + 确认。
+7. **状态不只靠颜色**：胶囊 + 文字 + 图标形状。
+8. **跟随系统**：深/浅色、DPI、字体、输入法。
 
 ---
 
 ## 2. 全局布局
 
-四区：**顶部工具条 + 左侧导航 + 主区 + 右侧详情抽屉 + 底部面板**。
+五区：**左侧栏（集群 + Catalog + Hotbar）+ 主区（标签页）+ 右侧详情 + 底部 Dock + 状态栏**。
 
 ```
-┌────────────────────────────────────────────────────────────────────────────┐
-│ Kubelens   集群: prod-us-east ▾        ⌃K 搜索    ⟳ live    ⚙     🔔       │ 顶部工具条
-├──────────────┬─────────────────────────────────────────────────────────────┤
-│              │  Pods · 12      Deployments · 4      +      [⋮ 视图选项]      │ 标签页
-│ 集群          ├─────────────────────────────────────────────────────────────┤
-│  prod-us-east│  NS: all ▾   Filter: [__________]   Labels: [_________]  ⌄    │ 过滤条
-│  staging     ├─────────────────────────────────────────────────────────────┤
-│              │  ● Name           Ready  Status       Restarts  Age    IP     │
-│ ▾ Workloads  │  ● api-7d9f-2k    2/2    Running      0         2d     10….   │
-│    Pods      │  ● api-7d9f-9x    1/2    CrashLoop    7         3m     10….   │ 资源表格
-│    Deploys   │  ● worker-5c8f    1/1    Running      0         5d     10….   │
-│    STS       │  …                                                            │
-│ ▸ Config     │                                                              │
-│ ▸ Network    │                                                              │
-│ ▸ Storage    ├─────────────────────────────────────────────────────────────┤
-│ ▸ Access     │  详情 api-7d9f-9x            [Overview][YAML][Events][Logs]   │ 右侧抽屉
-│ ▸ Cluster    │  NS default · Node worker-3 · 启动于 3 分钟前                   │ (可关)
-│              │  Status  ● CrashLoopBackOff                                    │
-│ ★ 收藏       │  容器 api  restarts 7   [日志] [终端] [重启] [删除]            │
-├──────────────┴─────────────────────────────────────────────────────────────┤
-│  ▸ 终端 (2)   ▸ 日志   ▸ 端口转发 (1)                          [⤢ 展开]      │ 底部面板
-└────────────────────────────────────────────────────────────────────────────┘
+┌──────────────────────────────────────────────────────────────────────────────┐
+│ ◾ Kubelens      ⌃K 搜索      ⟳ live      ⚙       🔔                          │ 标题栏/工具条
+├───────────────┬──────────────────────────────────────────────────────────────┤
+│ 集群 ▾        │  Pods · 12   Deployments · 4   ⊞ 分屏          ＋   ⋯         │ 标签页条
+│  prod-us-east │ ═════════════════════════════════════════════════════════════  │
+│  staging      ├──────────────────────────────────────────────────────────────┤
+│               │  Namespace ▾all   🔍 Filter…   Labels…   Columns ▾   ⌘F      │ 过滤条
+│ ▾ WORKLOADS   ├──────────────────────────────────────────────────────────────┤
+│  ▸ Pods    12 │  Name            Ready  Status           Restarts  Age   Node │
+│  ▸ Deploys  4 │  ● api-7d9f-2k   2/2   ⬤ Running       0         2d    w-1  │
+│  ▸ STS      1 │  ● api-7d9f-9x   1/2   ⬤ CrashLoop     7         3m    w-3  │
+│ ▸ CONFIG      │  ● worker-5c8f   1/1   ⬤ Running       0         5d    w-2  │
+│ ▸ NETWORK     │  …                                                           │
+│ ▸ STORAGE     │                                                              │
+│ ▸ ACCESS      ├──────────────────────────────────────────────────────────────┤
+│ ▸ CLUSTER     │  api-7d9f-9x        [Overview][YAML][Events][Logs]        ✕  │ 右侧详情
+│ ▸ CUSTOM RES. │  default · worker-3 · 3 分钟前                                │ 380px
+│               │  ┌────────────────────────┐ ┌─────────────────────────────┐  │
+│ ───────────   │  │ 容器 api   7 次重启     │ │ 状态  ⬤ CrashLoopBackOff    │  │
+│ ★ HOTBAR      │  │ [日志] [终端] [重启]    │ │ 镜像  api:1.4.2             │  │
+│  [Pods]       │  └────────────────────────┘ └─────────────────────────────┘  │
+│  [Deploys]    │                                                              │
+│  [Logs]       │                                                              │
+├───────────────┴──────────────────────────────────────────────────────────────┤
+│ ▸ 日志 · api-7d9f-9x   ▸ 终端 · bash   ▸ 端口转发 2                        ⤢ │ 底部 Dock
+├──────────────────────────────────────────────────────────────────────────────┤
+│ ● 已连接 prod-us-east   ·   ns: all   ·   live   ·   12 Pods   ·   刷新 0s   │ 状态栏
+└──────────────────────────────────────────────────────────────────────────────┘
 ```
 
-尺寸与行为：
-
-| 区域 | 默认 | 行为 |
+| 区域 | 尺寸 | 行为 |
 |---|---|---|
-| 左侧导航 | 240px | 可折叠（`Ctrl+B`），记住宽度 |
-| 右侧详情抽屉 | 380px | 选中行自动出现；`Esc` 关闭；可拖宽 |
-| 底部面板 | 折叠 | 展开可拖高，占主区高度的 30–60% |
-| 标签页 | — | 每个标签独立保存滚动位置、过滤条件、订阅 |
-| 顶部工具条 | 32px | 集群切换、命令面板、live 状态、设置、事件通知 |
+| 左侧栏 | 240px（可拖 200–320） | `Ctrl+B` 折叠；分「集群列表 / Catalog / Hotbar」三段 |
+| 标签页条 | 36px | 可拖拽排序、中键关闭、右键菜单（关闭其他/全部、在新窗口打开） |
+| 主区 | 自适应 | 表格/详情页/编辑器 |
+| 右侧详情 | 380px（可拖 320–520） | 选中行出现；`Esc` 关闭；可固定 |
+| 底部 Dock | 折叠/30%/60%/全屏 | 标签式：日志、终端、端口转发、事件流 |
+| 状态栏 | 24px | 连接状态、命名空间、live、对象计数、最后刷新 |
 
-**为什么用"抽屉 + 底部面板"而不是整页跳转**：排障时要在列表/详情/日志/终端之间来回切，整页跳转会丢上下文。抽屉让"看某个 Pod 的日志"变成一次点击。
+**为什么保留 Lens 这套四区**：这已经是 k8s 工具的事实标准（Lens / k9s 用户都熟）。差异化放在视觉与细节，不在推翻布局。
 
 ---
 
-## 3. 信息架构（导航树）
+## 3. 信息架构
 
 ```
-Clusters                       ← 集群选择页（首次进入）
+Clusters                          ← 集群列表（侧栏顶部）
 └─ <cluster>
-   ├─ Overview                 ← 集群概览
-   ├─ Workloads
-   │   ├─ Pods
-   │   ├─ Deployments
-   │   ├─ StatefulSets
-   │   ├─ DaemonSets
-   │   ├─ ReplicaSets
-   │   ├─ Jobs
-   │   └─ CronJobs
-   ├─ Config
-   │   ├─ ConfigMaps
-   │   ├─ Secrets
-   │   ├─ HorizontalPodAutoscalers
-   │   ├─ ResourceQuotas
-   │   ├─ LimitRanges
-   │   └─ PodDisruptionBudgets
-   ├─ Network
-   │   ├─ Services
-   │   ├─ Endpoints
-   │   ├─ Ingresses
-   │   └─ NetworkPolicies
-   ├─ Storage
-   │   ├─ PersistentVolumes
-   │   ├─ PersistentVolumeClaims
-   │   └─ StorageClasses
-   ├─ Access
-   │   ├─ ServiceAccounts
-   │   ├─ Roles / RoleBindings
-   │   └─ ClusterRoles / ClusterRoleBindings
-   ├─ Cluster
-   │   ├─ Nodes
-   │   ├─ Namespaces
-   │   ├─ Events
-   │   ├─ CustomResourceDefinitions
-   │   └─ API Resources
-   └─ Custom Resources
-       └─ <group>/<kind>       ← 从 discovery 动态生成
+   ├─ Overview
+   ├─ WORKLOADS    Pods · Deployments · StatefulSets · DaemonSets · ReplicaSets · Jobs · CronJobs
+   ├─ CONFIG       ConfigMaps · Secrets · HPAs · ResourceQuotas · LimitRanges · PDBs
+   ├─ NETWORK      Services · Endpoints · Ingresses · NetworkPolicies
+   ├─ STORAGE      PVs · PVCs · StorageClasses
+   ├─ ACCESS       ServiceAccounts · Roles · RoleBindings · ClusterRoles · ClusterRoleBindings
+   ├─ CLUSTER      Nodes · Namespaces · Events · CRDs · API Resources
+   └─ CUSTOM RES.  <group>/<kind>（discovery 动态生成）
 ```
 
-- **MVP 只做加粗之外的核心项**（见 §5 优先级）。
-- 侧栏每项右侧显示数量（`Pods 12`），数量来自 informer，成本极低。
-- 「★ 收藏」：用户固定常用的资源类型与命名空间组合，存本地。
+**Hotbar（Lens 的标志性功能）**：
+- 每条是"快捷入口"：资源类型、命名空间、甚至单个对象
+- 可自定义：图标、颜色、名称、排序（拖拽）
+- 每行显示实时数量徽标（例如 Pods 里有多少异常）
+- 空位显示虚线占位框，点击即添加
+- 存本地 SQLite，按集群区分
 
 ---
 
 ## 4. 页面清单
 
-### 4.1 集群选择（Welcome）
-- kubeconfig 中全部 context，按最近使用排序
-- 每项：context 名、server、集群版本（连接后）、最后使用时间
-- 状态：未连接 / 连接中 / 已连接 / 认证失败（可点开看原因）
-- 操作：连接、设置为默认、重新加载 kubeconfig（watch 文件变化自动刷新）
+### 4.1 集群列表 / Welcome
+- kubeconfig 中全部 context，最近使用优先
+- 每项：名称、server、版本、状态（未连接/连接中/已连接/认证失败）
+- 操作：连接、设为默认、重新加载 kubeconfig（文件变化自动刷新）
+- 空态：没有 kubeconfig 时给出路径说明与"打开设置"
 
-### 4.2 集群概览（Overview）
-- 顶部指标卡：Nodes Ready `3/4`、Pods Running/Pending/Failed、Namespaces 数、API 版本
-- 告警事件列表（Warning 级 Events，最近 20 条，按时间倒序）
-- 资源数量表：各工作负载类型的总数与异常数（Failed Pods、CrashLoop、Pending）
-- 快捷入口：节点不健康时直达 Nodes 页
+### 4.2 集群概览
+- 指标卡：Nodes Ready `3/4`、Pods 状态分布、Namespaces、API 版本
+- 告警：最近 20 条 Warning 事件
+- 异常汇总：CrashLoop / Pending / 未就绪工作负载，点击直达列表
+- 资源计数表（对应 Catalog 各类）
 
-### 4.3 资源列表（核心页面）
-- 顶部：资源类型标题 + 数量 + 标签页
-- 过滤条：命名空间下拉、名称过滤框、Label selector、状态过滤（可选）
-- 表格列：状态点、Name、按资源类型的列（Ready / Status / Restarts / Age / IP / Node…）、Namespace（全 ns 视图时）
-- 排序：点列头；默认按 Name
-- 多选：`Ctrl/Cmd` 点选、`Shift` 连选，选中后顶部出现批量操作条
-- 行操作：双击/回车 → 详情抽屉；右键菜单
-- 状态：加载中（骨架行）、空（首次/过滤无结果，文案区分）、无权限、watch 断开（顶部黄条 + 自动重连）
+### 4.3 资源列表（核心）
+- 过滤条：命名空间下拉（多选）、名称过滤、Label selector、**列设置**
+- 表格：状态胶囊、Name、资源特有列、Namespace、Age
+- 排序：点列头；默认 Name 升序
+- 多选：`Ctrl` 点选 / `Shift` 连选 → 顶部出现批量操作条
+- 行：双击/回车开详情；中键在旁侧开新标签（P1）
+- 右键菜单（见 §6.2）
+- 加载骨架行 / 空态 / 无权限态 / watch 断开黄条
 
-### 4.4 资源详情（抽屉）
-- 头部：名称、命名空间、状态点、Age、操作按钮（日志/终端/编辑/删除/重启）
-- 标签页：
-  - **Overview**：关键字段、容器列表（名称/镜像/状态/重启次数/资源请求限制）、Conditions、所属控制器（点击跳转）、Labels/Annotations（可折叠）
-  - **YAML**：只读语法高亮；「编辑」进入编辑模式
-  - **Events**：与对象相关的 Event，按时间倒序
-  - **Logs**：仅 Pod/Job 类；内嵌预览，可"在底部面板打开"
-- 关联跳转：Owner、Node、Service、PVC 点击直达对应详情
+### 4.4 资源详情（右侧）
+- 头部：名称、命名空间、状态胶囊、Age、操作（日志/终端/编辑/删除/重启）
+- 标签页：**Overview / YAML / Events / Logs**（Pod）
+- Overview 用卡片分组：概览、容器（含重启次数与上次退出原因）、Conditions、Controller、Labels/Annotations、关联对象
+- 关联可点：Owner → 控制器；Node → 节点；PVC/Service → 对应详情
 
-### 4.5 YAML 编辑与 apply
-- 编辑器：语法高亮、折叠、查找替换、行号
-- 顶部：`dry-run 预览` / `应用` / `丢弃`
-- 应用流程：dry-run → **并排 diff**（左原文件/右试算结果，词级高亮）→ 确认 → server-side apply
-- 冲突（409）：提示"对象在编辑期间被修改"，提供"重新拉取并合并"或"放弃"
-- 校验失败：错误行内联显示，不弹窗
+### 4.5 新建资源（Lens 的 Create）
+- `＋` 打开 YAML 编辑器，带模板下拉：Pod / Deployment / Service / ConfigMap / Secret / Ingress / PVC / Job / CronJob
+- 编辑器底部：命名空间选择、`创建` / `创建并关闭`
+- 创建前做 dry-run 校验，错误内联在编辑器里
 
-### 4.6 日志
-- 容器选择（多容器时下拉）
-- 控制：跟随（follow）、暂停、行数上限、时间戳、自动换行、清屏、下载
-- 过滤：关键字（高亮）、正则开关、仅显示匹配
-- 性能：环形缓冲（上限 10 万行），暂停时丢弃而非堆积
-- 状态：容器重启（"log stream ended, waiting for restart"）、容器未就绪
+### 4.6 YAML 编辑与 apply
+- 语法高亮、折叠、查找替换、行号
+- 顶部：`预览 diff` / `应用` / `丢弃`
+- 流程：dry-run → 并排 diff（左原/右试算，词级高亮）→ 确认 → server-side apply
+- 409 冲突：提示"对象在编辑期间被修改"，给"重新拉取并合并"/"放弃"
+- **比 Lens 强的地方**：Lens 直接 apply；我们强推 diff 预览
 
-### 4.7 终端
-- 内嵌在底部面板（也可"分离为新窗口"）
-- 会话头部：`pod › container › shell`，带关闭按钮
-- 键位与 Windows Terminal 对齐（Ctrl+C/V）
-- 断开重连提示；pod 重建后提示重新进入
+### 4.7 日志
+- 容器下拉、follow、暂停、时间戳、换行、字号、下载、清屏
+- 关键字过滤 + 高亮；正则开关
+- 环形缓冲 10 万行；暂停时丢弃不堆积
+- 容器重启：插入分隔线 `--- container restarted at 23:31 ---`
 
-### 4.8 端口转发
-- 底部面板一栏：`service/pod`、远端端口、本地地址（可点复制）、启动时间、停止按钮
-- 新建：从资源右键菜单进入，预填端口
-- 状态：启动中 / 已建立 / 失败（端口占用、pod 未运行）
+### 4.8 终端
+- Dock 标签；可分离为新窗口
+- 头部：`pod › container › shell`，带关闭
+- **本地终端**也算一种终端标签（Lens 有）
+- 键位对齐 Windows Terminal（`Ctrl+C/V` 复制粘贴，`Ctrl+Shift+C` 发信号可选）
+- 会话断开提示与重连按钮
 
-### 4.9 自定义资源（CRD）
-- CRD 列表 → 某 CRD 的实例列表
-- 列来自 `additionalPrinterColumns`；无定义时退化为 Name / Age
-- 详情页与核心资源一致（Overview 显示 spec/status 摘要 + 完整 YAML）
+### 4.9 端口转发
+- Dock 标签：对象、远端端口、本地地址（可复制）、启动时间、停止
+- 新建：右键 Pod/Service → 转发端口，预填常见端口
+- 失败原因直说：端口占用 / Pod 未运行 / 无权限
 
-### 4.10 事件
-- 集群级事件页：按 Severity（Warning 优先）、Reason、对象筛选
-- 每行可直接跳到相关对象详情
+### 4.10 自定义资源
+- CRD 列表 → 实例列表（列来自 `additionalPrinterColumns`）
+- 无 printer columns 时退化 Name / Age / Namespace
+- 详情与核心资源一致
 
-### 4.11 设置
-- kubeconfig 路径（多路径）、当前 context、默认命名空间
-- 外观：跟随系统 / 深色 / 浅色；表格密度（紧凑/标准）
-- 刷新：watch 断开重连策略
-- 指标：Prometheus 地址（可选）
+### 4.11 指标（需 Prometheus）
+- 对象级图表：CPU 使用/请求/限制、内存使用/请求/限制、网络收发包
+- 时间窗：15m / 1h / 6h / 24h
+- 集群级：Nodes 容量与使用、Pod 数趋势
+- **未配置 Prometheus 时**：显示配置引导，不报错，不影响其他功能
+
+### 4.12 设置
+- kubeconfig 路径（多路径）、默认 context、默认命名空间
+- 外观：跟随系统/深/浅、密度（紧凑/标准）、是否启用半透明
+- 指标：Prometheus 地址与超时
+- 行为：watch 重连策略、确认对话框开关（危险操作始终确认）
 - 关于：版本、更新检查
 
 ---
 
-## 5. 功能优先级
+## 5. Lens 对齐矩阵
 
-### P0 — MVP 必须有
-| 功能 | 说明 |
-|---|---|
-| 多集群连接 | kubeconfig 解析、context 切换、连接状态 |
-| 资源列表 | Pods / Deployments / StatefulSets / DaemonSets / Services / Ingresses / ConfigMaps / Nodes / Namespaces / Events |
-| 实时刷新 | informer + watch 增量，live 指示 |
-| 过滤与排序 | 命名空间、名称过滤、Label selector、列排序 |
-| 详情抽屉 | Overview / YAML / Events |
-| 日志 | 跟随、暂停、过滤、下载 |
-| 容器终端 | kubectl exec（v1 方案） |
-| 端口转发 | 启动/停止/复制地址 |
-| 写操作 | 删除（确认）、扩缩容、滚动重启 |
-| YAML 编辑 | dry-run + diff + apply |
-| 命令面板 | `Ctrl+K` 跳资源/集群/操作 |
-| 设置 | kubeconfig、默认命名空间、外观 |
+| Lens 能力 | Kubelens MVP | 说明 |
+|---|---|---|
+| Catalog 分类导航 | ✅ | 六组 + 动态 CR |
+| **Hotbar**（自定义/彩色/拖拽） | ✅ | 本地 SQLite，按集群区分 |
+| 多标签页 | ✅ | 可拖拽排序 |
+| 标签拖出为新窗口 | ✅ | mygo 多窗口原生支持 |
+| 分屏（并排两组标签） | ⏳ P1 | 需自绘分割与焦点路由，M3 |
+| 底部 Dock（终端/日志，可全屏） | ✅ | 标签式 |
+| 右键菜单（shell/logs/edit/delete/port-forward/attach） | ✅ | attach 放 P1 |
+| 表格：ns 多选、搜索、自定义列 | ✅ | 列设置 MVP 就要有 |
+| 新建资源（模板） | ✅ | 9 种常见类型 |
+| 编辑 manifest + apply | ✅ **且带 diff 预览** | 比 Lens 多一步安全 |
+| Prometheus 指标 | ⏳ P1 | 对象级/集群级图表 |
+| CRD 浏览 | ✅ | printer columns |
+| 本地终端 | ✅ | |
+| Helm 图形化 | ⏳ P1 | 先调 `helm` CLI（`helm list -o json` 等），后评估嵌 SDK |
+| 扩展市场 | ❌ | 架构性缺口（DESIGN §13 风险 5），不做 |
+| 云集群发现（EKS/AKS/GKE） | ❌ | Lens 付费功能 |
+| GitOps 面板（Flux/Argo） | ❌ | Lens 付费功能 |
+| AI 排障 / 安全扫描 / 成本 | ❌ | Lens 付费功能 |
+| Lens 自带托管集群 | ❌ | Lens 付费功能 |
 
-### P1 — MVP 之后紧接
-| 功能 | 说明 |
-|---|---|
-| 任意 CRD 浏览 | discovery + dynamic client + printer columns |
-| 指标图表 | CPU/内存（需 Prometheus） |
-| Secret 值显隐 | 默认遮蔽，点击展开 |
-| 多标签对比 | 同资源两个标签页并排看 |
-| 收藏与最近 | 常用资源/命名空间置顶 |
-| 通知 | Pod 进入 CrashLoop 等桌面通知（可选开关） |
+**结论**：Lens **开源核心**的能力 MVP 全覆盖（除分屏、指标、Helm 标为 P1），付费/扩展部分不做。
 
-### P2 — 明确延后
-| 功能 | 原因 |
-|---|---|
-| Helm 图形化 | 独立大模块，v2 再评估 |
-| 拓扑/关系图 | 视觉复杂、收益待验证 |
-| 扩展系统 | 见 DESIGN §13 风险 5 |
-| 自定义列编辑器 | 有 CRD printer columns 后优先级降低 |
-| 多集群聚合搜索 | 成本高，v1 用集群内搜索 |
-| 内置 YAML schema 校验 | 需要 OpenAPI schema 拉取与合并 |
+**对工期的影响**：Hotbar、自定义列、新建资源、状态栏、指标页约增加 2 周；合计从 7–10 周上调到 **9–13 周**（见 DESIGN.md §12）。
 
 ---
 
@@ -230,89 +206,139 @@ Clusters                       ← 集群选择页（首次进入）
 ### 6.1 键盘
 | 快捷键 | 动作 |
 |---|---|
-| `Ctrl+K` | 命令面板 |
-| `Ctrl+B` | 折叠/展开左侧导航 |
-| `Ctrl+J` | 折叠/展开底部面板 |
-| `Esc` | 关闭抽屉/对话框/面板 |
-| `↑ / ↓` | 表格行移动（焦点在表格时） |
-| `Enter` | 打开详情 |
-| `Ctrl+F` | 当前页过滤框聚焦 |
-| `F5` | 手动重连 watch（异常时） |
-| `Ctrl+Shift+L` | 打开选中 Pod 的日志 |
+| `Ctrl+K` | 命令面板（跳资源/集群/操作） |
+| `Ctrl+B` / `Ctrl+J` | 折叠侧栏 / Dock |
+| `Ctrl+F` | 聚焦过滤框 |
+| `Ctrl+Shift+K` | 命令面板（终端里也能用） |
+| `↑/↓` `Enter` | 表格行移动 / 打开详情 |
+| `Esc` | 关闭抽屉 → Dock → 标签页（逐层） |
+| `Ctrl+W` | 关闭当前标签 |
+| `Ctrl+Shift+L` | 选中 Pod 的日志 |
+| `F5` | 手动重连（异常时） |
 
-### 6.2 右键菜单（按资源类型不同）
-- 通用：查看 YAML、编辑、复制名称、删除、事件
-- Pod：日志、终端、端口转发、Exec 到容器、重启（删除重建）
-- Deployment/STS：扩缩容、滚动重启、查看关联 Pods
-- Node：详情、其上的 Pods、Cordon/Uncordon（P1）
+### 6.2 右键菜单
+- 通用：查看 YAML、编辑、复制（名称/命名空间/YAML）、删除、事件
+- Pod：日志、终端、端口转发、Attach（P1）、重启
+- Deployment/STS：扩缩容、滚动重启、查看关联 Pod
+- Service：端口转发、查看 Endpoints、查看 Pods
+- Node：其上的 Pods、Cordon（P1）、详情
+- CRD 实例：与核心资源一致
 
-### 6.3 选择与刷新语义
-- 表格选中不自动打开抽屉；双击/回车才打开（避免误触）
-- 抽屉跟随刷新：对象更新时原地更新字段，**不重置滚动位置**
-- 对象被删除：抽屉显示"已被删除"并保留最后快照，不突然消失
-- 标签页切换保留各自状态；关闭标签页才释放 informer 订阅
+### 6.3 选择与刷新
+- 单选不自动开详情，双击/回车才开（防误触）
+- 详情随对象更新原地刷新，滚动位置保持
+- 对象被删除：显示"已被删除，以下为最后快照"，不突然清空
+- 标签切换保留状态；关闭才释放订阅
 
-### 6.4 实时状态指示
-| 状态 | 显示 | 行为 |
+### 6.4 实时状态
+| 状态 | 状态栏 | 行为 |
 |---|---|---|
-| live | 绿点 + "live" | 正常 |
-| reconnecting | 黄点 + "重连中" | 指数退避，最多 30s |
-| degraded | 黄点 + "部分数据" | 某资源 watch 失败，其余正常 |
-| offline | 灰点 | 集群不可达，保留最后快照 |
+| live | 绿点 live | 正常 |
+| reconnecting | 黄点 重连中 | 指数退避，≤30s |
+| degraded | 黄点 部分数据 | 某资源 watch 失败，其余正常 |
+| offline | 灰点 离线 | 保留快照，可手动重连 |
 
 ### 6.5 权限与错误
-- 无 list 权限：表格显示"你没有 `pods` 的查看权限"+ 需要的 RBAC 提示，**不弹错**
-- 单对象无 get 权限：抽屉显示受限态
-- API 错误：顶部黄条 + 可展开详情；不阻断其他页面
-- 任何错误信息里**不得出现 token/证书内容**（见 AGENTS.md §9）
+- 无 list：表格空态写明"缺少 pods 的 list 权限"+ RBAC 提示，不弹窗
+- 单对象受限：详情显示受限态
+- API 错误：状态栏黄条 + 可展开详情，不阻断其他页面
+- **错误信息里绝不出现 token/证书内容**
 
-### 6.6 危险操作确认
-- 删除：输入框确认（删除 Deployment 时提示"会级联删除 N 个 Pod"）
-- apply：diff 必须看过才能点确认（未看 diff 时按钮置灰）
-- 滚动重启：提示"会逐批替换 Pod，期间容量下降"
-
----
-
-## 7. 视觉规范
-
-- **字体**：界面用系统 UI 字体；YAML/日志/终端用等宽（Consolas / JetBrains Mono / 系统等宽）
-- **行高**：紧凑 28px，标准 32px；表格字号 13px
-- **状态色**：绿 `Running/Ready`、黄 `Pending/Warning`、红 `Failed/CrashLoop`、灰 `Unknown/Terminating`；**必须同时有文字或图标形状**
-- **图标**：统一线性图标集，资源类型图标（Pod/Deploy/Service…）在侧栏和表格首列复用
-- **间距**：8px 基准栅格
-- **主题**：跟随系统；只做一套语义 token，不做用户自定义主题（v1）
+### 6.6 危险操作
+- 删除：输入名称确认；Deployment 提示级联影响（N 个 Pod）
+- apply：未看过 diff 时确认按钮置灰
+- 滚动重启：提示容量会临时下降
 
 ---
 
-## 8. 组件映射（mygo 原生控件）
+## 7. 视觉设计（"比 Lens 漂亮"的具体做法）
 
-| 界面元素 | 控件 |
+### 7.1 设计语言
+**克制的工具感**：中性灰底 + 单一强调色 + 语义色只用于状态。不用大面积色块、不用阴影堆叠、不用圆角过大。层次靠背景明度与 1px 分隔线，不靠投影。
+
+### 7.2 Token
+
+```
+间距   4 / 8 / 12 / 16 / 24 / 32        （8pt 栅格，Lens 偏挤，我们留白 +25%）
+圆角   4（控件）/ 6（卡片）/ 8（浮层）/ 999（胶囊）
+字号   11（辅助）/ 12（表格）/ 13（正文）/ 15（小标题）/ 20（页面标题）/ 28（欢迎页）
+行高   表格 紧凑 28 / 标准 32；正文 1.5
+动效   60ms（hover）/ 120ms（展开）/ 180ms（页面切换）/ 240ms（Dock）
+缓动   ease-out（进入）、ease-in（退出）
+```
+
+色板（深色/浅色各一套，语义命名）：
+
+```
+bg.canvas      页面底色
+bg.surface     卡片/侧栏
+bg.hover       行 hover
+bg.selected    选中行（accent 8% 叠加）
+line.subtle    1px 分隔线
+ink.primary    主文字
+ink.secondary  次要文字
+ink.tertiary   时间戳/辅助
+accent         强调色（默认青蓝，可改）
+status.ok / warn / danger / neutral
+```
+
+### 7.3 具体的"更漂亮"清单
+
+1. **表格**：去斑马纹；hover 整行轻微提亮；选中行左侧 2px accent 竖条 + 背景 8% 叠加；列头 11px 大写字母、字距 +0.02em
+2. **状态胶囊**：`Running` 做成圆角胶囊（底色 = 语义色 12% 透明 + 同色文字 + 8px 圆点），而非 Lens 的"点 + 灰字"
+3. **骨架屏**：加载中显示 5 行灰色占位条（带轻微呼吸动画），不显示转圈
+4. **空态**：居中图标 + 一句解释 + 一个动作按钮（"重新连接" / "查看权限要求" / "清除过滤"）
+5. **详情卡片**：分组卡片之间 16px 留白，卡片内 12px；字段名 11px 灰、值 13px 主色，右对齐值列对齐
+6. **过渡**：页面切换淡入 + 8px 上移；Dock 展开高度动画；详情抽屉滑入 120ms。用框架的 transitions/motion，60fps
+7. **命令面板**：模糊搜索 + 分组（资源/集群/操作）+ 快捷键提示，半透明背景 + 轻微模糊（glass 插件，可关）
+8. **图标**：统一 16px 线性图标；资源类型图标只在侧栏与表格首列用彩色
+9. **状态栏**：24px 细条，信息密度高但不抢眼；数字用等宽字体
+10. **深色模式专门调校**：不是简单反色，底色用 `#0d1117` 一档、卡片 `#161b22`、分隔线 `#21262d`（与 GitHub 深色同族的低饱和方案）
+11. **字体**：界面用系统 UI 字体（Windows 上 Segoe UI Variable）；YAML/日志/终端用等宽（Cascadia Mono / JetBrains Mono）
+12. **可选半透明**：侧栏与命令面板可启用亚克力/玻璃，设置里能关；默认关闭以保证对比度与性能
+
+### 7.4 无障碍
+- 状态胶囊带 `Label`（屏幕阅读器读"CrashLoopBackOff，7 次重启"）
+- 焦点环 2px accent，键盘可达全部交互
+- 对比度按 WCAG AA 校验（语义色文字对底 ≥ 4.5:1）
+- RTL 安全布局（框架支持）
+
+---
+
+## 8. 组件映射（mygo）
+
+| 界面 | 控件 |
 |---|---|
-| 左侧导航树 | `ui.Outline` + `ui.Icon` |
-| 资源表格 | `ui.Table`（只渲染可视行） |
+| Catalog / Hotbar | `ui.Outline` + `ui.List` + 拖拽（框架 drag-and-drop） |
+| 资源表格 | `ui.Table`（虚拟行） |
 | 标签页 | `ui.Tabs` |
-| 详情抽屉 | `ui.Column` + `ui.Scroll` + 分割条 |
-| 过滤条 | `ui.SearchField` / `ui.Combobox` |
-| 状态点 | `ui.Badge` / 自绘圆点 + `Label`（无障碍） |
-| YAML 编辑 | `ui/editor`（语言 YAML/JSON、折叠、查找替换） |
-| diff | `ui/editor.DiffView` |
-| 指标图 | `ui/chart` |
-| 终端 | `plugins/terminal`（`terminal.View`） |
+| 分屏（P1） | 自绘 Column + 焦点路由 |
+| 详情抽屉 | `ui.Column` + `ui.Scroll` |
+| 过滤/列设置 | `ui.SearchField` / `ui.Combobox` / `ui.Menu` |
+| 状态胶囊 | 自绘 pill（`ui.Badge` 基底）+ `Label` |
+| YAML | `ui/editor` + `ui/editor.DiffView` |
+| 指标 | `ui/chart` |
+| 终端 | `plugins/terminal` |
 | 命令面板 | `ui.Dialog` + `ui.SearchField` + `ui.List` |
-| 确认框 | `ui.AlertDialog` |
-| 右键菜单 | `ui.ContextMenu` |
-| 菜单栏/托盘/快捷键 | `mygo` 桌面 API |
+| 动效 | `ui` transitions / motion |
+| 半透明 | `plugins/glass`（可选） |
+| 菜单/托盘/通知 | `mygo` 桌面 API |
 
 ---
 
-## 9. 验收清单（UI 部分）
+## 9. 验收清单
 
-- [ ] 冷启动到集群选择页 < 1s，选中集群到有数据 < 2s
-- [ ] 1 万行 Pod 列表滚动 60fps，过滤输入无卡顿
-- [ ] 抽屉打开时改选另一个对象，内容立即切换且滚动复位
-- [ ] 断网 30s，顶部显示 reconnecting，恢复后自动补齐数据
-- [ ] 无 RBAC 权限的资源页显示解释性空态，而不是报错
-- [ ] 日志暂停后不再增长，恢复后接上（不丢太多行）
-- [ ] 终端里 `Ctrl+C` 是复制而不是发信号（与 Windows Terminal 一致）
-- [ ] 所有危险操作都有确认，且确认文案说明后果
-- [ ] 键盘可完整走完：切集群 → 找 Pod → 看日志 → 进终端
+- [ ] 冷启动 < 1s，选集群到有数据 < 2s
+- [ ] 1 万行表格滚动 60fps，过滤输入不卡
+- [ ] Hotbar 可拖拽排序、改色、改名，重启后保留
+- [ ] 表格列可开关，配置按资源类型记忆
+- [ ] 详情抽屉切对象内容即时替换，滚动复位
+- [ ] 新建资源走模板 → dry-run → 创建成功
+- [ ] apply 未看 diff 时确认按钮置灰
+- [ ] 断网 30s：状态栏 reconnecting，恢复后自动补齐
+- [ ] 无 RBAC 权限显示解释性空态
+- [ ] 日志暂停不增长，恢复不丢行；容器重启有分隔线
+- [ ] 终端 `Ctrl+C` 是复制而非发信号
+- [ ] 指标页未配置 Prometheus 时显示引导而非报错
+- [ ] 深浅色切换无闪烁，对比度达标
+- [ ] 键盘走完全流程：切集群 → 找 Pod → 看日志 → 进终端 → 关闭
