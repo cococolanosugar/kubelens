@@ -47,8 +47,13 @@ type Config struct {
 }
 
 // Path is where the window keeps its settings: %APPDATA%\Kubelens\config.json on
-// Windows, $XDG_CONFIG_HOME/kubelens/config.json elsewhere.
+// Windows, $XDG_CONFIG_HOME/kubelens/config.json elsewhere. KUBELENS_CONFIG
+// names another file, which a test points at a directory of its own so a test
+// run cannot change what the person at this machine uses.
 func Path() (string, error) {
+	if path := os.Getenv("KUBELENS_CONFIG"); path != "" {
+		return path, nil
+	}
 	dir, err := os.UserConfigDir()
 	if err != nil {
 		return "", err

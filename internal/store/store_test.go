@@ -307,3 +307,25 @@ func TestConcurrentSaves(t *testing.T) {
 		}
 	}
 }
+
+// A test, or a person keeping one profile apart, can point the settings
+// elsewhere; nothing else about the file changes.
+func TestConfigPathCanBePointedElsewhere(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "elsewhere", "config.json")
+	t.Setenv("KUBELENS_CONFIG", path)
+	got, err := Path()
+	if err != nil {
+		t.Fatalf("Path: %v", err)
+	}
+	if got != path {
+		t.Errorf("Path() = %q, want %q", got, path)
+	}
+	t.Setenv("KUBELENS_CONFIG", "")
+	got, err = Path()
+	if err != nil {
+		t.Fatalf("Path without the variable: %v", err)
+	}
+	if got == path {
+		t.Error("Path still answers with the variable's file after it was cleared")
+	}
+}

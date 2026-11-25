@@ -187,8 +187,10 @@ func TestRealClusterDiscovery(t *testing.T) {
 
 	s.setKind("Widgets")
 	waitSynced(t, s, 30*time.Second)
+	waitQuiet(t, s, 30*time.Second)
 	if len(s.shown) != 2 {
-		t.Fatalf("the widget table shows %d rows", len(s.shown))
+		t.Fatalf("the widget table shows %d of %d rows (tab %q, namespace %q, status %q)",
+			len(s.shown), len(s.rows), s.kind, s.ns, s.status)
 	}
 	rows := map[string]model.Row{}
 	for _, row := range s.shown {

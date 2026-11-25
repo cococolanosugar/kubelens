@@ -32,12 +32,15 @@ import (
 // The first dumps every kind's table as TSV, to compare with kubectl by eye.
 // The second changes the cluster and checks the table keeps up.
 
-// realClusterSkip skips a test that needs a cluster that is really there.
+// realClusterSkip skips a test that needs a cluster that is really there, and
+// gives it settings of its own: a window opened here must not inherit the
+// namespace or the hotbar another test left behind, nor keep any for the next.
 func realClusterSkip(t *testing.T) {
 	t.Helper()
 	if os.Getenv("KUBELENS_CLUSTER") == "" {
 		t.Skip("set KUBELENS_CLUSTER=1 to test against the kubeconfig's current context")
 	}
+	t.Setenv("KUBELENS_CONFIG", filepath.Join(t.TempDir(), "config.json"))
 }
 
 // realClient opens the kubeconfig's current context for the test itself, the

@@ -204,7 +204,9 @@ func TestAWindowWithoutAStoreKeepsWorking(t *testing.T) {
 func configDir(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
-	// os.UserConfigDir reads these on the platforms the project ships for.
+	// os.UserConfigDir reads these on the platforms the project ships for;
+	// TestMain points KUBELENS_CONFIG elsewhere, which this test does not want.
+	t.Setenv("KUBELENS_CONFIG", "")
 	t.Setenv("AppData", dir)
 	t.Setenv("APPDATA", dir)
 	t.Setenv("XDG_CONFIG_HOME", dir)

@@ -242,6 +242,7 @@ KUBELENS_CLUSTER=1 KUBELENS_SHOT=build/real-metrics.png mise exec -- go test ./i
   - `internal/store`：`%APPDATA%\Kubelens\config.json`，异步原子写、塌缩快照、坏文件改名留证；**不用 SQLite**（DESIGN §9 第 2 条）。
   - 事件页：行的 `objectkind/objectapi/objectname/objectnamespace` 供跳转；kind 不在目录里（如 ReplicaSet）就打开事件本身并说明；等对象最多 5 秒。
   - 指标：只给 Pod / Node；面板可见时每 30 秒问一次，面板关了就不问；空数据显示「no samples」，不画 0 线；地址 `prometheusUrl` 或 `KUBELENS_PROMETHEUS`。
-- **实测**（M3a 后）：`go tool mygo build` → `Kubelens.exe` **36.8 MB** + 安装包 9.6 MB（另有 2.1 MB `ghostty-vt.dll` 随包）；连上 `docker-desktop` 后工作集 **95–96 MB**（DESIGN §10 目标 <100 MB；M2 收尾时 94.7–95.0 MB）。包体超了 6.8 MB（client-go + 反射解码 + libghostty-vt），M4 打包阶段一起处理。
+- **实测**（M3d 后）：`go tool mygo build` → `Kubelens.exe` **37.0 MB** + 安装包 9.6 MB（另有 2.1 MB `ghostty-vt.dll` 随包）；连上 `docker-desktop` 后工作集 **97.4 MB**（DESIGN §10 目标 <100 MB；M3a 后 95–96 MB，M2 收尾时 94.7–95.0 MB——`internal/store` + `internal/metrics` 各占一点，余量只剩 2.6 MB，M4 的压测和瘦身要盯紧）。包体超了 7 MB（client-go + 反射解码 + libghostty-vt），M4 打包阶段一起处理。
+- **测试不碰你本机的设置**：`internal/app/main_test.go` 的 `TestMain` 把 `KUBELENS_CONFIG` 指到临时目录，`realClusterSkip` 给每个真集群测试一份自己的配置；`store.Path()` 认这个环境变量（也可用来跑一个独立 profile）。别在测试里直接写 `%APPDATA%`。
 - 本机 `~/.kube/config` 里只有 `docker-desktop`（127.0.0.1:52327，Docker Desktop 没起时连不上），联调时注意；不要提交。
 
