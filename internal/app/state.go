@@ -17,6 +17,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 
 	"github.com/xushc/kubelens/internal/kube"
+	"github.com/xushc/kubelens/internal/metrics"
 	"github.com/xushc/kubelens/internal/model"
 	"github.com/xushc/kubelens/internal/store"
 )
@@ -137,6 +138,13 @@ type State struct {
 	storer     *store.Store
 	savedNS    map[string]string
 	prometheus string
+
+	// The metrics page: the Prometheus the window reads, what it answered of
+	// the object the panel shows, and the channel the background brings it on.
+	prom      *metrics.Client
+	metrics   metricCharts
+	metricAsk chan metricAnswer
+	metricGen int
 
 	status string
 
@@ -270,18 +278,19 @@ func dialCluster(ctx context.Context, name string) (Source, error) {
 // so tests need no kubeconfig and no cluster.
 func newState(load func() ([]kube.Context, string, error), dial Fetcher) *State {
 	s := &State{
-		ctx:      context.Background(),
-		dial:     dial,
-		results:  make(chan dialResult, 4),
-		openings: make(chan logOpened, 4),
-		execs:    make(chan termOpened, 4),
-		forwards: make(chan forwardOpened, 4),
-		actions:  make(chan actionResult, 4),
-		applies:  make(chan applyOutcome, 4),
-		dockPct:  67,
-		pins:     map[string][]Pin{},
-		hidden:   map[string]map[string]bool{},
-		savedNS:  map[string]string{},
+		ctx:       context.Background(),
+		dial:      dial,
+		results:   make(chan dialResult, 4),
+		openings:  make(chan logOpened, 4),
+		execs:     make(chan termOpened, 4),
+		forwards:  make(chan forwardOpened, 4),
+		actions:   make(chan actionResult, 4),
+		applies:   make(chan applyOutcome, 4),
+		metricAsk: make(chan metricAnswer, 2),
+		dockPct:   67,
+		pins:      map[string][]Pin{},
+		hidden:    map[string]map[string]bool{},
+		savedNS:   map[string]string{},
 	}
 	s.nsOptions = []string{allNamespaces}
 	s.views, s.tabIdx = newViews(), 0
@@ -463,6 +472,8 @@ func (s *State) connect(name string) {
 		s.src = nil
 	}
 	s.phase, s.connErr = phaseConnecting, ""
+	// The metrics of the cluster left behind are not the new one's.
+	s.forgetMetrics()
 	// The namespace this context was left on, in the tab the window shows; a
 	// namespace the cluster no longer has is dropped when it lists.
 	if ns := s.savedNS[name]; ns != "" {
@@ -597,6 +608,14 @@ func (s *State) flush() {
 			drained = true
 		}
 	}
+	for drained := false; !drained; {
+		select {
+		case answer := <-s.metricAsk:
+			s.applyMetrics(answer)
+		default:
+			drained = true
+		}
+	}
 	if s.src != nil {
 		if rows, changed := s.src.Take(); changed {
 			s.rows, s.rowsDirty = rows, true
@@ -610,6 +629,7 @@ func (s *State) flush() {
 	s.flushStreams()
 	s.refresh()
 	s.resolvePending()
+	s.tickMetrics()
 }
 
 // refresh applies the filter and the sort, when either or the rows changed.
@@ -790,9 +810,10 @@ func (s *State) refreshDetail() {
 	s.yaml.Buffer.Reset(detail.YAML)
 }
 
-// closeDetail hides the panel.
+// closeDetail hides the panel, and with it the metrics page that was reading.
 func (s *State) closeDetail() {
 	s.detailOpen, s.detail = false, nil
+	s.forgetMetrics()
 }
 
 // ── The hotbar ───────────────────────────────────────────────────────────

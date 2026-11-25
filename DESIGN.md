@@ -354,6 +354,15 @@ type Row struct {
 - **时机**：discovery 在拨号（后台 goroutine）里做，连接成功时目录已经完整——第一帧就能画出整个侧栏，不必在窗口还没起来时再请求一帧（那样会多分配一整块后备缓冲，见 §10）。
 - **约束**：Secret 不进通用表（值需要专门的安全视图，见 §9）。
 
+### 7.6 本地偏好（internal/store）
+
+已实现（`internal/store/store.go`）：
+
+- **存什么**：上次的 context 与命名空间（按 context 记）、每个 context 的 Hotbar、每个 kind 隐藏的列、Prometheus 地址。`%APPDATA%\Kubelens\config.json`，缩进 JSON 带 `version`，人能读也能改。
+- **怎么写**：窗口只把快照交给 store，写由它的 goroutine 做；临时文件 + rename，读的人只会看到旧文件或新文件。连续改动塌缩成最新一份（容量 1 的通道），主线程从不等待磁盘。Windows 上 rename 可能因杀软短暂占用失败，重试 5 次再算失败。
+- **怎么坏**：文件缺失 = 第一次运行，不算错误；不是 JSON = 改名成 `config.json.corrupt-<unix>` 留证并退回默认值；写不进去 = 只是这一次会话记不住，`Close` 会报出来但应用照常退出。
+- **为什么不是 SQLite**：见 §9 第 2 条——没有历史要查，而 SQLite 要么 cgo 要么几 MB 驱动。换实现只换这一个 package，上层不动。
+
 ---
 
 ## 8. 关键流程
@@ -482,6 +491,44 @@ YAML 标签「Edit」 ─► 可编辑 Buffer（内容 = 详情里那份 YAML，
 - 用 `types.ApplyPatchType`（server-side apply），不用全量 `Update`，避免覆盖他人字段
 - `fieldManager` 固定为 `kubelens`，便于审计排查
 
+### 8.8 事件页
+
+```
+Events 标签 ─► 表格（按最后发生时间倒序）
+    ├─ 过滤条：Type（All / Normal / Warning）· Reason（行里出现过的原因）· 名称/命名空间搜索
+    └─ Enter / 双击 ─► 跳到事件涉及的对象
+                        ├─ kind 在目录里（KindName + API group 匹配）─► 该 kind 的标签页、对象的命名空间、
+                        │                                              行到达后按 namespace/name 选中
+                        └─ 不在目录里（如 ReplicaSet）─► 打开事件本身 + 状态栏说明为什么
+```
+
+- 事件行除了展示用的 `Kind/Name`，还带 `objectkind` / `objectapi` / `objectname` / `objectnamespace`，跳转不解析显示字符串
+- Reason 菜单来自当前行里出现过的原因（排序、去重），不是写死的清单；选中的原因随事件过期消失时退回「All reasons」，而不是留一张空表
+- 等待选中的对象最多 5 秒（对象可能在事件之后被删掉），超时给出「不在列表里」而不是永远等待
+- 事件在集群里会过期（默认约 1 小时），所以真集群测试自己造一个拉不到镜像的 Pod 来产生 Warning
+
+### 8.9 指标图（Prometheus）
+
+```
+详情面板 ─► Metrics 标签（只有 Pod 与 Node 有）
+    │
+    ├─ 没配 Prometheus ─► 说明 + 配置文件路径 + KUBELENS_PROMETHEUS
+    └─ 每 30 秒、面板可见时才问 ─► POST 两问（CPU、内存）─► 后台 goroutine ─► channel ─► flush 主线程
+                                     └─ 失败 ─► 原样显示集群/代理的原话 + Try again
+```
+
+- **自己说 HTTP**（`internal/metrics`）：`/api/v1/query_range` 的 JSON，一个 5 秒超时的 `http.Client`，不进任何 Prometheus 客户端库——二进制已经 36 MB 了
+- PromQL（kubelet / node-exporter 的指标名，与 Lens 同源）：
+  - Pod CPU `rate(container_cpu_usage_seconds_total{namespace=…,pod=…,container!=""}[2m])`
+  - Pod 内存 `container_memory_working_set_bytes{namespace=…,pod=…,container!=""}`
+  - Node CPU `1 - avg by (instance) (rate(node_cpu_seconds_total{mode="idle",instance=~"<node>.*"}[2m]))`
+  - Node 内存 `node_memory_MemTotal_bytes - node_memory_MemAvailable_bytes`
+- 一次只问一个请求，面板关掉就停；答案回来时若对象已经换了（或标签页关了）直接丢弃，`busy` 复位，不会卡住
+- 画图用 `ui/chart` 的 `Plot` + `Line` + `StrokePath`，纵轴 `Nice(4)` 的圆整刻度并按单位格式化（cores / MiB），横轴覆盖**实际返回的采样**,不是请求的窗口——Prometheus 只保留最近几分钟时不会画出一条贴在右边缘的线
+- 空结果画成「no samples in the last 15 minutes」而不是一条 0 线：没有数据与用量为 0 是两件事
+- 地址存 `internal/store`；`KUBELENS_PROMETHEUS` 环境变量优先，方便一次运行指向临时 Prometheus
+- 真集群验收：本机集群没有 kubelet 指标，测试用 Docker 起一个真 Prometheus（`prom/prometheus:v3.6.0`）扫自己，并用 recording rule 以 `label_replace` 造出该 Pod 名字的 `container_*` 序列——HTTP、PromQL、解析、画图全是真的，只有数据来源是 Prometheus 自己的计数器（`AGENTS.md` §7 有命令）
+
 ---
 
 ## 9. 安全模型
@@ -555,13 +602,14 @@ YAML 标签「Edit」 ─► 可编辑 Buffer（内容 = 详情里那份 YAML，
 - [x] 新建资源（9 种模板，走同一条 dry run → diff → apply）
 - **验收**：排障闭环（看 Pod → 日志 → 进容器 → 转发端口）全在应用内完成 ✅（真集群 docker-desktop 上逐项跑过）
 
-### M3 · 通用化（2 周）
+### M3 · 通用化（完成）
 - [x] discovery + dynamic client 支持任意 CRD
 - [x] `additionalPrinterColumns` 动态列
-- [ ] 事件页 + 指标图表（`ui/chart` + Prometheus）
+- [x] 事件页 + 指标图表（`internal/app/events.go` / `metrics_view.go` + `internal/metrics` + `ui/chart` + Prometheus HTTP API）
 - [x] 多标签页、系统托盘、快捷键（`internal/app/tabs.go` / `shortcuts.go` / `internal/shell/tray.go`；关窗收进托盘，`Ctrl+Q` 或托盘菜单退出）
 - [x] informer 缓存池 + LRU（6 个槽，按 (kind, namespace) 缓存，切回一帧出数据）
-- **验收**：装个 CRD 不改代码就能浏览（`widgets.kubelens.test` 实测）✅；指标图有数据 ⏳
+- [x] 本地偏好（`internal/store`：Hotbar、列设置、上次 context/命名空间、Prometheus 地址）
+- **验收**：装个 CRD 不改代码就能浏览（`widgets.kubelens.test` 实测）✅；指标图有数据 ✅（Docker 里的真 Prometheus 3.6.0，`build/m3d-metrics.png`）；事件页跳到对象 ✅（kubelet 的 Failed 事件 → 那个 Pod，`build/m3d-jump.png`）
 
 ### M4 · 可发布（1–2 周）
 - [ ] 安装包、自动更新、崩溃日志

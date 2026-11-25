@@ -2,8 +2,10 @@ package app
 
 import (
 	"maps"
+	"os"
 	"sort"
 
+	"github.com/xushc/kubelens/internal/metrics"
 	"github.com/xushc/kubelens/internal/store"
 )
 
@@ -51,6 +53,12 @@ func (s *State) useSettings(cfg store.Config) {
 		s.savedNS = maps.Clone(cfg.Namespaces)
 	}
 	s.prometheus = cfg.PrometheusURL
+	// The environment wins over the file, so a shell can point one run at a
+	// Prometheus without editing what the window keeps.
+	if fromEnv := os.Getenv("KUBELENS_PROMETHEUS"); fromEnv != "" {
+		s.prometheus = fromEnv
+	}
+	s.prom = metrics.New(s.prometheus)
 	// Reopen the context the window was left on, when the kubeconfig still
 	// has it: a context that is gone is the kubeconfig's business, not the
 	// settings'.
@@ -150,4 +158,14 @@ func (s *State) closeSettings() {
 		s.storer = nil
 		s.saver = nil
 	}
+}
+
+// settingsPathHint names the settings file in a message, so a person can find
+// the one line that points the metrics page at a Prometheus.
+func settingsPathHint() string {
+	path, err := store.Path()
+	if err != nil || path == "" {
+		return "the settings file"
+	}
+	return path
 }

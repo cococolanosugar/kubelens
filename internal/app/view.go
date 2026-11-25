@@ -499,13 +499,22 @@ func (s *State) detailPanel(c *ui.Context) {
 			ui.Text(c, detail.Age).FontSize(11).TextColor(t.TextMuted)
 		})
 		s.actionButtons(c)
-		ui.Tabs(c, &s.detailTab, "Overview", "YAML")
-		ui.Divider(c)
-		if s.detailTab == 1 {
-			s.yamlTab(c)
-			return
+		// The metrics page is the third: the first two keep their places, so a
+		// test and a habit that point at YAML point at the same page.
+		tabs := []string{"Overview", "YAML"}
+		if _, _, ok := s.metricsFor(); ok {
+			tabs = append(tabs, "Metrics")
 		}
-		s.overview(c)
+		ui.Tabs(c, &s.detailTab, tabs...)
+		ui.Divider(c)
+		switch s.detailTab {
+		case 1:
+			s.yamlTab(c)
+		case metricsTab:
+			s.metricsTab(c)
+		default:
+			s.overview(c)
+		}
 	})
 }
 

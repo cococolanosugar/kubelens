@@ -149,7 +149,16 @@ KUBELENS_CLUSTER=1 KUBELENS_SHOT=build/real-create.png mise exec -- go test ./in
 # 活体 + 截图：装一个带 additionalPrinterColumns 的 CRD → 侧栏自动出现该 kind → 列与 kubectl 对齐 →
 # 动态对象详情/YAML → dry run → apply（结束删掉 CRD 与命名空间）
 KUBELENS_CLUSTER=1 KUBELENS_SHOT=build/real-crd.png mise exec -- go test ./internal/app -run TestRealClusterDiscovery -v
+# 活体 + 截图：造一个拉不到镜像的 Pod 让 kubelet 写 Warning → 事件页按类型过滤（数量对 kubectl）→
+# 双击该事件跳到它说的那个 Pod（命名空间与被选中的行都要对）
+KUBELENS_CLUSTER=1 KUBELENS_SHOT=build/real-events.png mise exec -- go test ./internal/app -run TestRealClusterEvents -v
+# 活体 + 截图：Docker 起真 Prometheus（扫自己 + recording rule 造出该 Pod 的 container_* 序列）→
+# 详情面板 Metrics 页经 HTTP 取 range query → 画出 CPU/内存曲线（本机集群没有 kubelet 指标，这就是
+# 「指标图有数据」的验收方式；没有 Docker 会自动 skip）
+KUBELENS_CLUSTER=1 KUBELENS_SHOT=build/real-metrics.png mise exec -- go test ./internal/app -run TestRealClusterMetrics -v
 ```
+
+- 指标页的 Prometheus 地址存 `%APPDATA%\Kubelens\config.json` 的 `prometheusUrl`；调试时也可以 `KUBELENS_PROMETHEUS=http://127.0.0.1:9090` 覆盖一次运行。
 
 - 终端测试要先有 libghostty-vt：`go tool mygo build` 会把它下载到 `build/windows-amd64/ghostty-vt.dll`，测试时 `MYGO_GHOSTTY_VT` 指过去即可（`go test` 的临时目录里没有它，不会自己去下载）。
 
@@ -228,7 +237,11 @@ KUBELENS_CLUSTER=1 KUBELENS_SHOT=build/real-crd.png mise exec -- go test ./inter
   - discovery 在**拨号 goroutine 里同步做完**，第一帧就有完整目录；启动后一次 `debug.FreeOSMemory()`。这两条是内存纪律，见 DESIGN §10，别改回去。
   - 侧栏目录现在整体在 `ui.Scroll` 里，装多少 CRD 都不会把 Hotbar 顶掉。
 - **M3b 已完成（informer 缓存池）**：`internal/kube/pool.go` —— 键 `(kind, namespace)`，默认同时保留 **6** 个 watch，超出淘汰最久未用的（真的 stop + 丢对象和行），窗口正在看的不淘汰；切回去靠缓存的行一帧出数据，`fresh` 标记保证不会白屏等 list。非当前 watch 的事件只更新自己的缓存，不发 `Invalidate`（`active` 原子标记）。
-- 下一步：M3c（多标签页 / 托盘 / 快捷键）、M3d（事件页 + 指标图），以及把 Hotbar、列设置接进 `internal/store`。
+- 下一步：M4（可发布：安装包/自动更新/崩溃日志、首次启动引导与设置页、压测、视图测试补齐、包体瘦身），以及把 Hotbar、列设置接进 `internal/store` 的后续项（已在 M3d 完成）。
+- **M3 已完成（通用化）**：M3a CRD 通用表 + `additionalPrinterColumns`；M3b informer 缓存池（6 槽 LRU）；M3c 多标签页 / 托盘 / 快捷键 / 关窗进托盘；M3d 本地偏好（`internal/store`）、事件页（类型/原因过滤 + 跳到对象）、指标图（`internal/metrics` 直连 Prometheus HTTP API + `ui/chart`）。
+  - `internal/store`：`%APPDATA%\Kubelens\config.json`，异步原子写、塌缩快照、坏文件改名留证；**不用 SQLite**（DESIGN §9 第 2 条）。
+  - 事件页：行的 `objectkind/objectapi/objectname/objectnamespace` 供跳转；kind 不在目录里（如 ReplicaSet）就打开事件本身并说明；等对象最多 5 秒。
+  - 指标：只给 Pod / Node；面板可见时每 30 秒问一次，面板关了就不问；空数据显示「no samples」，不画 0 线；地址 `prometheusUrl` 或 `KUBELENS_PROMETHEUS`。
 - **实测**（M3a 后）：`go tool mygo build` → `Kubelens.exe` **36.8 MB** + 安装包 9.6 MB（另有 2.1 MB `ghostty-vt.dll` 随包）；连上 `docker-desktop` 后工作集 **95–96 MB**（DESIGN §10 目标 <100 MB；M2 收尾时 94.7–95.0 MB）。包体超了 6.8 MB（client-go + 反射解码 + libghostty-vt），M4 打包阶段一起处理。
 - 本机 `~/.kube/config` 里只有 `docker-desktop`（127.0.0.1:52327，Docker Desktop 没起时连不上），联调时注意；不要提交。
 
