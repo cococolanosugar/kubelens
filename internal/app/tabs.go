@@ -9,6 +9,19 @@ import (
 	"github.com/xushc/kubelens/internal/kube"
 )
 
+// wireMenus gives a tab's table the menu of the row under the pointer. The
+// callback reads s.shown, so it is the menu of the tab drawn: only that one is.
+//
+// A right click chooses the row before its menu opens, as Finder and Qt do: the
+// menu knows what it acts on without the row being clicked twice.
+func (s *State) wireMenus(v *viewState) {
+	v.rowList.CellMenu = func(m *ui.Menu, row, col int) {
+		s.chooseRow(row)
+		s.requestFrame()
+		s.rowMenu(m, row)
+	}
+}
+
 // openTab shows kind in the namespace filter nsValue, in the tab that already
 // shows it or in a new one. The catalog and the hotbar both lead here: Lens
 // opens what a user picks, and so does Kubelens, while a choice that is already
@@ -66,6 +79,7 @@ func (s *State) showView(i int) {
 	}
 	s.tabIdx = i
 	s.viewState = s.views[i]
+	s.wireMenus(s.views[i])
 	if _, ok := s.kindInfo(s.kind); !ok {
 		// A tab the new cluster has no kind for still shows something.
 		s.kind = kube.KindPods
@@ -237,5 +251,8 @@ func (s *State) viewTabRow(c *ui.Context, i int, v *viewState, closing *int) boo
 		p.Fill(ui.Rect{X: r.X + inset, Y: r.Y + r.H - height, W: r.W - 2*inset, H: height},
 			t.Accent, height/2)
 	})
+	// A tab's menu closes it or every other one, as a right click closes a tab
+	// in the browsers this window is meant to feel like.
+	row.ContextMenu(func(m *ui.Menu) { s.tabMenu(m, i) })
 	return row.RowClicked() && !closed
 }

@@ -140,6 +140,32 @@ type State struct {
 	storer     *store.Store
 	savedNS    map[string]string
 	prometheus string
+	// configPath is where those settings are kept, which the settings page
+	// names so a person can find the file behind it.
+	configPath string
+
+	// The welcome page of a first run, and whether it was answered: the mark
+	// rides in the settings file, so a window that ran before opens on its
+	// table instead.
+	onboarded   bool
+	onboarding  bool
+	onboardCtx  string
+	onboardProm string
+	onboardErr  string
+
+	// The settings page: whether it is open, the Prometheus typed into it and
+	// what testing that address answered, from the background.
+	settingsOpen bool
+	settingsProm string
+	settingsErr  string
+	promTesting  bool
+	promTestMsg  string
+	promTestOK   bool
+	promTests    chan promTest
+
+	// queued holds what a context menu chose: its items run between frames,
+	// after the frame that built the menu, so nothing moves while it draws.
+	queued []func(c *ui.Context)
 
 	// The metrics page: the Prometheus the window reads, what it answered of
 	// the object the panel shows, and the channel the background brings it on.
@@ -251,6 +277,7 @@ func (s *State) loadSettings() {
 	if err != nil {
 		return
 	}
+	s.configPath = path
 	cfg, st, err := store.Open(path)
 	if st != nil {
 		s.storer, s.saver = st, st.Save
@@ -289,6 +316,7 @@ func newState(load func() ([]kube.Context, string, error), dial Fetcher) *State 
 		actions:   make(chan actionResult, 4),
 		applies:   make(chan applyOutcome, 4),
 		metricAsk: make(chan metricAnswer, 2),
+		promTests: make(chan promTest, 2),
 		dockPct:   67,
 		pins:      map[string][]Pin{},
 		hidden:    map[string]map[string]bool{},
@@ -297,6 +325,7 @@ func newState(load func() ([]kube.Context, string, error), dial Fetcher) *State 
 	s.nsOptions = []string{allNamespaces}
 	s.views, s.tabIdx = newViews(), 0
 	s.viewState = s.views[0]
+	s.wireMenus(s.views[0])
 	s.contextList.Selected = &s.contextIdx
 	s.initKinds()
 	s.reload(load)
@@ -619,6 +648,7 @@ func (s *State) flush() {
 			drained = true
 		}
 	}
+	s.flushPromTests()
 	if s.src != nil {
 		if rows, changed := s.src.Take(); changed {
 			s.rows, s.rowsDirty = rows, true

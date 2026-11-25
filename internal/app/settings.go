@@ -60,6 +60,14 @@ func (s *State) useSettings(cfg store.Config) {
 		s.prometheus = fromEnv
 	}
 	s.prom = metrics.New(s.prometheus)
+	// A file the window wrote before was a window someone already answered the
+	// welcome page of; one without the mark is a first run, which shows it.
+	s.onboarded = cfg.Onboarded
+	s.onboarding = !cfg.Onboarded
+	if s.onboarding {
+		// The page starts on the context the window would open anyway.
+		s.onboardCtx = s.active
+	}
 	// Reopen the context the window was left on, when the kubeconfig still
 	// has it: a context that is gone is the kubeconfig's business, not the
 	// settings'.
@@ -86,6 +94,7 @@ func (s *State) settings() store.Config {
 		Version:       store.Version,
 		LastContext:   s.active,
 		PrometheusURL: s.prometheus,
+		Onboarded:     s.onboarded,
 	}
 	if len(s.pins) > 0 {
 		pins := make(map[string][]store.Pin, len(s.pins))

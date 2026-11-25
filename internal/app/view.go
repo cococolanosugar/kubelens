@@ -17,6 +17,11 @@ import (
 // top, so the frame shows it at once.
 func (s *State) View(c *ui.Context) {
 	s.flush()
+	// What a context menu chose runs here, between the frame that built the menu
+	// and the one this is: a menu item that closed a tab or opened a dialog asks
+	// for this frame rather than moving what the last one walked.
+	s.runPending(c)
+	s.refresh()
 	if s.detailOpen && c.Shortcut(0, ui.KeyEscape) {
 		s.closeDetail()
 	}
@@ -25,6 +30,15 @@ func (s *State) View(c *ui.Context) {
 	ui.Column(c).Fill().Children(func() {
 		s.titleBar(c)
 		ui.Divider(c)
+		// A first run is the welcome page alone, filling the window: it is what
+		// the window is until it is answered, not a dialog over a table that is
+		// not there yet.
+		if s.onboarding {
+			s.welcomePage(c)
+			ui.Divider(c)
+			s.statusBar(c)
+			return
+		}
 		// The sidebar and the table, which the dock takes the bottom of; the
 		// dock alone while it takes the window.
 		body := func() {
@@ -70,7 +84,10 @@ func (s *State) titleBar(c *ui.Context) {
 		ui.Text(c, "Kubelens").Bold().FontSize(15)
 		ui.Text(c, s.clusterLine()).FontSize(11).TextColor(t.TextMuted).SingleLine()
 		ui.Spacer(c)
-		ui.Text(c, "Ctrl+K").FontSize(11).TextColor(t.TextMuted)
+		if ui.Button(c, "Settings").Tooltip("Where the metrics read from, where this window keeps its state, and the keys (Ctrl+,)").
+			Clicked() {
+			s.openSettings()
+		}
 	})
 }
 
@@ -156,6 +173,9 @@ func (s *State) kindRow(c *ui.Context, group *kindGroup, j int) {
 	if kind.Name == s.kind {
 		text.FontWeight(600)
 	}
+	// The kind's own menu: opening it, and pinning it to the hotbar in the
+	// namespace the filter shows.
+	text.ContextMenu(func(m *ui.Menu) { s.kindMenu(m, group, j) })
 }
 
 // hotbar is the list of pinned shortcuts under the kinds: a kind in a
@@ -301,23 +321,34 @@ func (s *State) columnsMenu(c *ui.Context) {
 	if s.phase != phaseLive {
 		return
 	}
-	ui.MenuButton(c, "Columns", func(m *ui.Menu) {
-		if !s.clusterScoped() {
-			item := m.Item("Namespace").Checked(!s.hiddenFor(s.kind)[model.KeyNamespace])
-			if item.Chosen() {
-				s.toggleColumn(model.KeyNamespace)
-			}
+	ui.MenuButton(c, "Columns", func(m *ui.Menu) { s.columnItems(m) })
+}
+
+// columnItems fills a menu with the kind's columns, each a check mark that
+// hides or shows it. The table's own menu offers the same list, so the column
+// choices are reachable from the table as well as the filter bar.
+func (s *State) columnItems(m *ui.Menu) {
+	if s.phase != phaseLive {
+		s.menuItem(m, "no cluster to show columns from", true, 0, 0, nil)
+		return
+	}
+	hidden := s.hiddenFor(s.kind)
+	if !s.clusterScoped() {
+		item := m.Item("Namespace").Checked(!hidden[model.KeyNamespace])
+		if item.Chosen() {
+			s.later(func(c *ui.Context) { s.toggleColumn(model.KeyNamespace) })
 		}
-		for _, def := range s.columnDefs() {
-			item := m.Item(def.Title).Checked(!s.hiddenFor(s.kind)[def.Key])
-			if def.Required {
-				item.Disabled(true)
-			}
-			if item.Chosen() {
-				s.toggleColumn(def.Key)
-			}
+	}
+	for _, def := range s.columnDefs() {
+		item := m.Item(def.Title).Checked(!hidden[def.Key])
+		if def.Required {
+			item.Disabled(true)
 		}
-	})
+		if item.Chosen() {
+			key := def.Key
+			s.later(func(c *ui.Context) { s.toggleColumn(key) })
+		}
+	}
 }
 
 // body shows the table, or why there is none.
@@ -373,9 +404,23 @@ func (s *State) table(c *ui.Context) {
 	columns := s.columns()
 	// A double click or Enter opens the panel, as a single click only chooses
 	// the row: opening on every click would flash the panel as one scans.
-	if ui.Table(c, &s.rowList, columns, len(s.shown), func(row, col int) {
+	//
+	// The menus are the table's: a right click on a cell asks the row's menu
+	// (CellMenu is given the row under the pointer), and the menu key on the
+	// focused table asks the menu of the row it chose, as mygo's tables do.
+	table := ui.Table(c, &s.rowList, columns, len(s.shown), func(row, col int) {
 		s.cell(c, row, columns[col].ID)
-	}).Grow(1).Submitted() {
+	}).Grow(1)
+	// The menu key on the focused table asks the menu of the row it chose; a
+	// right click on a cell asks that row's, through rowList.CellMenu.
+	table.ContextMenu(func(m *ui.Menu) {
+		if s.rowIdx >= 0 && s.rowIdx < len(s.shown) {
+			s.rowMenu(m, s.rowIdx)
+			return
+		}
+		s.tableMenu(m)
+	})
+	if table.Submitted() {
 		if s.kind == kube.KindEvents {
 			// An event is a way to the object it is about rather than a thing
 			// to read: Enter and a double click both open that object.

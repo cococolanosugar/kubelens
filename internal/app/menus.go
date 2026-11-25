@@ -1,0 +1,302 @@
+package app
+
+import (
+	"github.com/egoist/mygo/ui"
+
+	"github.com/xushc/kubelens/internal/kube"
+	"github.com/xushc/kubelens/internal/model"
+)
+
+// The context menus (docs/UI.md §6.2). A menu is built from what the row under
+// the pointer holds, and its items are queued rather than run where they are
+// chosen: a click that deleted an object while its menu still drew would move
+// what the frame is walking, so the work happens between frames (later).
+//
+// Every item acts on the object the menu was opened on, not on whatever the
+// panel happens to show, which is why choosing a row's item chooses the row
+// first.
+//
+// ── Queueing menu work ───────────────────────────────────────────────────
+
+// later queues work a menu item chose. It runs from runPending, between frames,
+// with the frame's context so it can write the clipboard.
+func (s *State) later(f func(c *ui.Context)) {
+	s.queued = append(s.queued, f)
+	s.requestFrame()
+}
+
+// runPending runs what the menus chose, in the order they chose it. An action
+// may queue another, as a menu that opens a dialog whose button asks again.
+func (s *State) runPending(c *ui.Context) {
+	for len(s.queued) > 0 {
+		f := s.queued[0]
+		s.queued = s.queued[1:]
+		f(c)
+	}
+}
+
+// menuItem adds one item of a menu, and queues it when it is chosen. A disabled
+// item says why nothing happens rather than going away: a menu that changes
+// shape with the connection is harder to read than one that greys out.
+func (s *State) menuItem(m *ui.Menu, label string, off bool, mods ui.Modifiers, key ui.Key, run func(c *ui.Context)) {
+	item := m.Item(label)
+	if off {
+		item.Disabled(true)
+		return
+	}
+	if mods != 0 || key != 0 {
+		item.Shortcut(mods, key)
+	}
+	if item.Chosen() {
+		s.later(run)
+	}
+}
+
+// checkItem is a menu item that shows whether it is on, as the column list does.
+func (s *State) checkItem(m *ui.Menu, label string, on, off bool, run func(c *ui.Context)) {
+	item := m.Item(label).Checked(on)
+	if off {
+		item.Disabled(true)
+		return
+	}
+	if item.Chosen() {
+		s.later(run)
+	}
+}
+
+// ── Rows ─────────────────────────────────────────────────────────────────
+
+// rowMenu is the menu of a table row: what can be done with the object it
+// shows. An events table leads to the object an event is about instead, so it
+// has its own menu.
+func (s *State) rowMenu(m *ui.Menu, row int) {
+	if row < 0 || row >= len(s.shown) {
+		// The part of the table past its rows is the table's own menu.
+		s.tableMenu(m)
+		return
+	}
+	if s.kind == kube.KindEvents {
+		s.eventMenu(m, row)
+		return
+	}
+	live := s.phase == phaseLive
+	kind := s.kindShown().Name
+	s.menuItem(m, "Open", !live, 0, ui.KeyEnter, func(c *ui.Context) { s.openRow(row) })
+	m.Separator()
+	s.menuItem(m, "Edit YAML…", !live, 0, 0, func(c *ui.Context) {
+		s.openRow(row)
+		s.startEdit()
+	})
+	if s.kind == kube.KindPods {
+		s.menuItem(m, "Logs", !live, ui.Ctrl|ui.Shift, ui.KeyL, func(c *ui.Context) {
+			s.chooseRow(row)
+			s.openLogsSelected()
+		})
+		s.menuItem(m, "Terminal", !live, 0, 0, func(c *ui.Context) {
+			s.chooseRow(row)
+			s.openTerminalSelected()
+		})
+		s.menuItem(m, "Port forward…", !live, 0, 0, func(c *ui.Context) {
+			s.chooseRow(row)
+			s.openForwardSelected()
+		})
+	}
+	if kube.CanScale(kind) {
+		s.menuItem(m, "Scale…", !live, 0, 0, func(c *ui.Context) {
+			s.openRow(row)
+			s.askScale()
+		})
+	}
+	if kube.CanRestart(kind) {
+		s.menuItem(m, "Restart…", !live, 0, 0, func(c *ui.Context) {
+			s.openRow(row)
+			s.askRestart()
+		})
+	}
+	m.Submenu("Copy", func(m *ui.Menu) {
+		// The name and the namespace of the row are in hand without reading
+		// the object again; its YAML is not.
+		r := s.shown[row]
+		s.menuItem(m, "Name", false, 0, 0, func(c *ui.Context) {
+			c.WriteClipboard(r.Name)
+			s.status = "copied " + r.Name
+		})
+		s.menuItem(m, "Namespace", r.Namespace == "", 0, 0, func(c *ui.Context) {
+			c.WriteClipboard(r.Namespace)
+			s.status = "copied " + r.Namespace
+		})
+		s.menuItem(m, "YAML", !live, 0, 0, func(c *ui.Context) {
+			s.openRow(row)
+			if s.detail == nil {
+				return
+			}
+			c.WriteClipboard(s.detail.YAML)
+			s.status = "copied the YAML of " + r.Name
+		})
+	})
+	m.Separator()
+	deleteItem := m.Item("Delete…")
+	deleteItem.Danger()
+	if !live {
+		deleteItem.Disabled(true)
+	} else if deleteItem.Chosen() {
+		s.later(func(c *ui.Context) {
+			s.openRow(row)
+			s.askDelete()
+		})
+	}
+}
+
+// eventMenu is an event's menu: an event is a way to what went wrong, so it
+// leads to the object it is about and its message can be copied out.
+func (s *State) eventMenu(m *ui.Menu, row int) {
+	live := s.phase == phaseLive
+	r := s.shown[row]
+	s.menuItem(m, "Go to "+objectKindOf(r), !live, 0, ui.KeyEnter, func(c *ui.Context) {
+		s.chooseRow(row)
+		s.jumpToObject()
+	})
+	s.menuItem(m, "Copy message", false, 0, 0, func(c *ui.Context) {
+		c.WriteClipboard(r.Value(model.KeyMessage))
+		s.status = "copied the event's message"
+	})
+	m.Submenu("Copy", func(m *ui.Menu) {
+		s.menuItem(m, "Name", false, 0, 0, func(c *ui.Context) {
+			c.WriteClipboard(r.Name)
+			s.status = "copied " + r.Name
+		})
+		s.menuItem(m, "Reason", false, 0, 0, func(c *ui.Context) {
+			c.WriteClipboard(r.Value(model.KeyReason))
+			s.status = "copied " + r.Value(model.KeyReason)
+		})
+	})
+	m.Separator()
+	s.menuItem(m, "Open the event", !live, 0, 0, func(c *ui.Context) { s.openRow(row) })
+}
+
+// objectKindOf names the kind an event's menu leads to.
+func objectKindOf(r model.Row) string {
+	if kind := r.Value(model.KeyObjectKind); kind != "" {
+		return kind
+	}
+	return r.Value(model.KeyObject)
+}
+
+// openRow chooses a row and reads it into the detail panel, as a double click
+// does.
+func (s *State) openRow(row int) {
+	s.chooseRow(row)
+	s.openDetail()
+}
+
+// chooseRow makes row the one the window acts on, as a click does.
+func (s *State) chooseRow(row int) {
+	if row < 0 || row >= len(s.shown) {
+		return
+	}
+	s.rowIdx, s.lastRowIdx = row, row
+	s.selectRow()
+}
+
+// ── The table past its rows ──────────────────────────────────────────────
+
+// tableMenu is the menu of the table itself: the area past its rows, and the
+// menu key with no row chosen.
+func (s *State) tableMenu(m *ui.Menu) {
+	live := s.phase == phaseLive
+	s.menuItem(m, "Refresh", !live, 0, 0, func(c *ui.Context) {
+		// The watch keeps the rows live, so this re-reads the filter and the
+		// sort over them rather than listing the cluster again.
+		s.rowsDirty = true
+		s.refresh()
+		s.status = "refreshed " + s.kind
+	})
+	s.menuItem(m, "Create…", !live, 0, 0, func(c *ui.Context) { s.openCreate() })
+	m.Separator()
+	m.Submenu("Columns", func(m *ui.Menu) { s.columnItems(m) })
+	m.Submenu("Namespace", func(m *ui.Menu) {
+		if s.clusterScoped() {
+			s.menuItem(m, "cluster-wide", true, 0, 0, nil)
+			return
+		}
+		for _, ns := range s.nsOptions {
+			label := ns
+			s.checkItem(m, label, ns == s.nsValue, false, func(c *ui.Context) {
+				s.nsValue = label
+				s.status = "namespace: " + s.namespaceLabel()
+			})
+		}
+	})
+	m.Separator()
+	s.menuItem(m, "Settings…", false, ui.Ctrl, ui.KeyComma, func(c *ui.Context) { s.openSettings() })
+}
+
+// ── Tabs ─────────────────────────────────────────────────────────────────
+
+// tabMenu is the menu of a tab: closing the one clicked, or every other one.
+func (s *State) tabMenu(m *ui.Menu, i int) {
+	if i < 0 || i >= len(s.views) {
+		return
+	}
+	s.menuItem(m, "Close", len(s.views) == 1, ui.Ctrl, ui.KeyW, func(c *ui.Context) { s.closeView(i) })
+	s.menuItem(m, "Close the others", len(s.views) == 1, 0, 0, func(c *ui.Context) {
+		s.closeOtherViews(i)
+	})
+}
+
+// closeOtherViews keeps tab i and drops the rest, for a strip that collected
+// tabs while looking around.
+func (s *State) closeOtherViews(i int) {
+	if i < 0 || i >= len(s.views) || len(s.views) == 1 {
+		return
+	}
+	if !s.mayLeaveView() {
+		return
+	}
+	kept := s.views[i]
+	s.views = []*viewState{kept}
+	s.tabIdx = 0
+	if kept != s.viewState {
+		s.showView(0)
+	}
+	s.status = "closed the other tabs"
+}
+
+// ── The catalog ──────────────────────────────────────────────────────────
+
+// kindMenu is the menu of a kind in the catalog: opening it, and pinning it to
+// the hotbar in the namespace its tab would watch.
+func (s *State) kindMenu(m *ui.Menu, group *kindGroup, j int) {
+	if j < 0 || j >= len(group.kinds) {
+		return
+	}
+	kind := group.kinds[j].Name
+	s.menuItem(m, "Open", false, 0, 0, func(c *ui.Context) { s.openView(kind, s.nsValue) })
+	s.menuItem(m, "Pin to the hotbar", false, 0, 0, func(c *ui.Context) { s.pinKind(kind) })
+}
+
+// pinKind pins a kind in the namespace the filter shows, as the + of the hotbar
+// does for the kind shown.
+func (s *State) pinKind(kind string) {
+	s.ensurePins()
+	pin := Pin{Kind: kind, Namespace: s.ns}
+	pins := s.currentPins()
+	if slicesContains(pins, pin) {
+		s.status = "already pinned"
+		return
+	}
+	s.pins[s.active] = append(append([]Pin{}, pins...), pin)
+	s.status = "pinned " + pinLabel(pin)
+	s.persist()
+}
+
+// slicesContains reports whether pins hold pin, without pulling slices in for
+// one comparison.
+func slicesContains(pins []Pin, pin Pin) bool {
+	for _, p := range pins {
+		if p == pin {
+			return true
+		}
+	}
+	return false
+}

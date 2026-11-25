@@ -13,6 +13,15 @@ var tabKeys = [...]ui.Key{
 // shortcuts runs the keys of the window, as docs/UI.md §6.1 lists them. They
 // act on the tab shown: the filter field and the logs belong to it.
 func (s *State) shortcuts(c *ui.Context) {
+	// The welcome page of a first run owns the window until it is answered: the
+	// keys of the table behind it act on nothing. Escape answers it the short
+	// way, as Skip does.
+	if s.onboarding {
+		if c.Shortcut(0, ui.KeyEscape) {
+			s.skipWelcome()
+		}
+		return
+	}
 	// Tabs. The Shift variants come first: Ctrl+Shift+Tab is not Ctrl+Tab.
 	if c.Shortcut(ui.Ctrl|ui.Shift, ui.KeyTab) || c.Shortcut(ui.Ctrl, ui.KeyPageUp) {
 		s.cycleView(-1)
@@ -48,6 +57,10 @@ func (s *State) shortcuts(c *ui.Context) {
 	}
 	if c.Shortcut(ui.Ctrl, ui.KeyJ) {
 		s.toggleDock()
+	}
+	if c.Shortcut(ui.Ctrl, ui.KeyComma) {
+		s.openSettings()
+		return
 	}
 	if c.Shortcut(ui.Ctrl, ui.KeyQ) {
 		s.requestQuit()

@@ -119,6 +119,17 @@ func (s *State) closeDialog() {
 
 // dialogs draws the dialog of the change being asked about, over the window.
 func (s *State) dialogs(c *ui.Context) {
+	// The welcome page of a first run is the window's own content rather than a
+	// modal: it is drawn by View, and a modal over an empty table would cost the
+	// backdrop its own layer for one page of text.
+	// The settings page sits over the table, and under the dialogs of a change.
+	if s.settingsOpen {
+		ui.Modal(c, &s.settingsOpen, func() { s.settingsPage(c) })
+		if !s.settingsOpen {
+			s.closeSettingsPage()
+		}
+		return
+	}
 	// The diff sits over the dialog that asked for it: what the cluster says
 	// about the object is read before the form is back.
 	if s.diffOpen {

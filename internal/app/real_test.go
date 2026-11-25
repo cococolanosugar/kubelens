@@ -40,7 +40,13 @@ func realClusterSkip(t *testing.T) {
 	if os.Getenv("KUBELENS_CLUSTER") == "" {
 		t.Skip("set KUBELENS_CLUSTER=1 to test against the kubeconfig's current context")
 	}
-	t.Setenv("KUBELENS_CONFIG", filepath.Join(t.TempDir(), "config.json"))
+	path := filepath.Join(t.TempDir(), "config.json")
+	// Marked as onboarded: a test opens on the table, not on the welcome page a
+	// real first run shows, which has tests of its own.
+	if err := os.WriteFile(path, []byte("{\"version\":1,\"onboarded\":true}\n"), 0o600); err != nil {
+		t.Fatalf("the test's settings: %v", err)
+	}
+	t.Setenv("KUBELENS_CONFIG", path)
 }
 
 // realClient opens the kubeconfig's current context for the test itself, the

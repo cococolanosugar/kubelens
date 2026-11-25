@@ -338,6 +338,16 @@ func TestScreenshot(t *testing.T) {
 	waitForPods(t, s, 3)
 	shot(strings.TrimSuffix(out, ".png")+"-tabs.png", s)
 
+	// And the two pages of M4: the settings, and the welcome page a first run
+	// shows before it.
+	s.openSettings()
+	shot(strings.TrimSuffix(out, ".png")+"-settings.png", s)
+	s.closeSettingsPage()
+	s.onboarding, s.onboarded = true, false
+	s.onboardCtx = s.active
+	shot(strings.TrimSuffix(out, ".png")+"-welcome.png", s)
+	s.onboarding, s.onboarded = false, true
+
 	// And one of a context that does not answer, the state a laptop shows
 	// before its cluster is up.
 	writeKubeconfig(t, "http://127.0.0.1:1")
