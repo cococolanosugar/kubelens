@@ -33,7 +33,7 @@
 ### 2.2 非目标（v1）
 
 - Lens 扩展生态（npm 扩展包 / `@k8slens/extensions` API）——见 §13 风险 5
-- Helm 图形化管理
+- Helm 图形化管理（v1 不做；v1.1 用 `helm` CLI 起步，不嵌 SDK）
 - 集群创建、节点运维
 - 多用户协作、审计后端
 - 移动端（mygo 支持，但不是本项目重点）
@@ -467,7 +467,6 @@ main() ─► shell.NewWindow(Content: ui.View(app.view))
 - [ ] `additionalPrinterColumns` 动态列
 - [ ] 事件页 + 指标图表（`ui/chart` + Prometheus）
 - [ ] 多标签页、系统托盘、快捷键
-- [ ] 分屏（并排两组标签）
 - **验收**：装个 CRD 不改代码就能浏览；指标图有数据
 
 ### M4 · 可发布（1–2 周）
@@ -477,7 +476,9 @@ main() ─► shell.NewWindow(Content: ui.View(app.view))
 - [ ] 视图测试补齐（`ui.Tester`）+ `mygo vet` 进 CI
 - **验收**：可发给同事日常使用
 
-**合计：约 9–13 周**产出可用 v1（比原 7–10 周多约 2 周：按 `docs/UI.md` §5 对齐 Lens 开源核心，新增 Hotbar、表格列设置、新建资源、状态栏、分屏与指标页）。
+**合计：约 9–12 周**产出可用 v1（比原 7–10 周多约 1.5–2 周：按 `docs/UI.md` §5 对齐 Lens 开源核心，新增 Hotbar、表格列设置、新建资源、状态栏与指标页；分屏不做）。
+
+**v1 之后（P1）**：Helm 管理——走 `helm` CLI（list / get values / history / upgrade / rollback），不嵌 helm SDK；对象级指标增强。
 
 ---
 
@@ -501,9 +502,10 @@ main() ─► shell.NewWindow(Content: ui.View(app.view))
 
 1. **扩展**：是否兼容 Lens 扩展？需要的话排 v2 还是 v1.5？
 2. **目标规模**：面向个人小集群，还是企业多集群（数千节点）？决定缓存与权限模型复杂度。
-3. **Helm**：是否列入路线图？
-4. **开源与商业化**：仓库是否开源？影响许可证与签名投入。
-5. **平台优先级**：Windows + macOS 先做，Linux 跟随？（建议）
+3. **开源与商业化**：仓库是否开源？影响许可证与签名投入。
+4. **平台优先级**：Windows + macOS 先做，Linux 跟随？（建议）
+
+已定：Helm 走 `helm` CLI、v1 之后启动；分屏 v1 不做（均见 `docs/UI.md` §5）。
 
 ---
 

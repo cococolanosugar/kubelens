@@ -28,7 +28,7 @@
 ┌──────────────────────────────────────────────────────────────────────────────┐
 │ ◾ Kubelens      ⌃K 搜索      ⟳ live      ⚙       🔔                          │ 标题栏/工具条
 ├───────────────┬──────────────────────────────────────────────────────────────┤
-│ 集群 ▾        │  Pods · 12   Deployments · 4   ⊞ 分屏          ＋   ⋯         │ 标签页条
+│ 集群 ▾        │  Pods · 12   Deployments · 4                    ＋   ⋯         │ 标签页条
 │  prod-us-east │ ═════════════════════════════════════════════════════════════  │
 │  staging      ├──────────────────────────────────────────────────────────────┤
 │               │  Namespace ▾all   🔍 Filter…   Labels…   Columns ▾   ⌘F      │ 过滤条
@@ -111,7 +111,7 @@ Clusters                          ← 集群列表（侧栏顶部）
 - 表格：状态胶囊、Name、资源特有列、Namespace、Age
 - 排序：点列头；默认 Name 升序
 - 多选：`Ctrl` 点选 / `Shift` 连选 → 顶部出现批量操作条
-- 行：双击/回车开详情；中键在旁侧开新标签（P1）
+- 行：双击/回车开详情；中键在新标签页打开
 - 右键菜单（见 §6.2）
 - 加载骨架行 / 空态 / 无权限态 / watch 断开黄条
 
@@ -179,7 +179,7 @@ Clusters                          ← 集群列表（侧栏顶部）
 | **Hotbar**（自定义/彩色/拖拽） | ✅ | 本地 SQLite，按集群区分 |
 | 多标签页 | ✅ | 可拖拽排序 |
 | 标签拖出为新窗口 | ✅ | mygo 多窗口原生支持 |
-| 分屏（并排两组标签） | ⏳ P1 | 需自绘分割与焦点路由，M3 |
+| 分屏（并排两组标签） | ❌ v1 不做 | 需自绘分割与焦点路由，成本高；标签页 + 多窗口已覆盖多数场景，v1.1 再评估 |
 | 底部 Dock（终端/日志，可全屏） | ✅ | 标签式 |
 | 右键菜单（shell/logs/edit/delete/port-forward/attach） | ✅ | attach 放 P1 |
 | 表格：ns 多选、搜索、自定义列 | ✅ | 列设置 MVP 就要有 |
@@ -188,16 +188,16 @@ Clusters                          ← 集群列表（侧栏顶部）
 | Prometheus 指标 | ⏳ P1 | 对象级/集群级图表 |
 | CRD 浏览 | ✅ | printer columns |
 | 本地终端 | ✅ | |
-| Helm 图形化 | ⏳ P1 | 先调 `helm` CLI（`helm list -o json` 等），后评估嵌 SDK |
+| Helm 管理 | ⏳ P1（走 helm CLI） | `helm list -o json` / get values / history / upgrade / rollback；不嵌 helm SDK，避免拖入整套依赖 |
 | 扩展市场 | ❌ | 架构性缺口（DESIGN §13 风险 5），不做 |
 | 云集群发现（EKS/AKS/GKE） | ❌ | Lens 付费功能 |
 | GitOps 面板（Flux/Argo） | ❌ | Lens 付费功能 |
 | AI 排障 / 安全扫描 / 成本 | ❌ | Lens 付费功能 |
 | Lens 自带托管集群 | ❌ | Lens 付费功能 |
 
-**结论**：Lens **开源核心**的能力 MVP 全覆盖（除分屏、指标、Helm 标为 P1），付费/扩展部分不做。
+**结论**：Lens **开源核心**的能力 MVP 全覆盖；指标与 Helm 列为 P1（Helm 走 CLI），分屏 v1 不做；扩展市场与付费功能不做。
 
-**对工期的影响**：Hotbar、自定义列、新建资源、状态栏、指标页约增加 2 周；合计从 7–10 周上调到 **9–13 周**（见 DESIGN.md §12）。
+**对工期的影响**：Hotbar、自定义列、新建资源、状态栏、指标页约增加 1.5–2 周；合计从 7–10 周上调到 **9–12 周**（见 DESIGN.md §12）。
 
 ---
 
@@ -312,7 +312,6 @@ status.ok / warn / danger / neutral
 | Catalog / Hotbar | `ui.Outline` + `ui.List` + 拖拽（框架 drag-and-drop） |
 | 资源表格 | `ui.Table`（虚拟行） |
 | 标签页 | `ui.Tabs` |
-| 分屏（P1） | 自绘 Column + 焦点路由 |
 | 详情抽屉 | `ui.Column` + `ui.Scroll` |
 | 过滤/列设置 | `ui.SearchField` / `ui.Combobox` / `ui.Menu` |
 | 状态胶囊 | 自绘 pill（`ui.Badge` 基底）+ `Label` |
