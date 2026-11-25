@@ -47,6 +47,7 @@ func (s *State) useSettings(cfg store.Config) {
 		}
 		if len(hidden) > 0 {
 			s.hidden = hidden
+			s.hiddenGen++
 		}
 	}
 	if len(cfg.Namespaces) > 0 {

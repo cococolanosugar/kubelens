@@ -128,8 +128,10 @@ type State struct {
 	pins    map[string][]Pin
 	pinList ui.ListState
 
-	// Columns the column menu hid, by kind and key.
-	hidden map[string]map[string]bool
+	// Columns the column menu hid, by kind and key, and the count of the
+	// changes to them: the table's column list is cached against it.
+	hidden    map[string]map[string]bool
+	hiddenGen uint64
 
 	// What the window keeps between runs: where it hands its settings, the
 	// namespace each context was left on, and the Prometheus its metrics read.
@@ -565,6 +567,7 @@ func (s *State) addKinds(kinds []kube.Kind) {
 				hidden[column.Key()] = true
 			}
 		}
+		s.hiddenGen++
 	}
 	if added == 0 {
 		return
@@ -1069,11 +1072,20 @@ func (s *State) hiddenFor(kind string) map[string]bool {
 // columns are the columns the table shows now: the kind's own, less the ones
 // hidden, with the namespace while the watch covers every namespace of a kind
 // that has one.
+//
+// The view asks for them every frame, so the slice is built only when what it
+// depends on changes: rebuilding it per frame would make every frame allocate
+// a table's worth of columns.
 func (s *State) columns() []ui.TableColumn {
+	kind, ns, showNS := s.kind, s.ns, s.showNamespaceColumn()
+	if s.tableColumns != nil && s.colCacheKind == kind && s.colCacheNS == ns &&
+		s.colCacheShowNS == showNS && s.colCacheGen == s.hiddenGen {
+		return s.tableColumns
+	}
 	defs := s.columnDefs()
 	hidden := s.hiddenFor(s.kind)
 	columns := make([]ui.TableColumn, 0, len(defs)+1)
-	if s.showNamespaceColumn() {
+	if showNS {
 		columns = append(columns, ui.TableColumn{
 			Title: "Namespace", ID: model.KeyNamespace, Width: 130, Sortable: true,
 		})
@@ -1091,6 +1103,8 @@ func (s *State) columns() []ui.TableColumn {
 			Sortable: true,
 		})
 	}
+	s.tableColumns, s.colCacheKind, s.colCacheNS = columns, kind, ns
+	s.colCacheShowNS, s.colCacheGen = showNS, s.hiddenGen
 	return columns
 }
 
@@ -1109,6 +1123,7 @@ func (s *State) showNamespaceColumn() bool {
 func (s *State) toggleColumn(key string) {
 	hidden := s.hiddenFor(s.kind)
 	hidden[key] = !hidden[key]
+	s.hiddenGen++
 	if hidden[key] && s.sortOrder.Column == key {
 		s.sortOrder = s.defaultSort()
 	}

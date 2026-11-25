@@ -41,6 +41,15 @@ type viewState struct {
 	lastRowIdx int
 	selectedID string
 
+	// The table's columns, built once for the kind, namespace and column
+	// choices they depend on rather than on every frame: colCacheGen is the
+	// count of the changes to what the column menu hid.
+	tableColumns   []ui.TableColumn
+	colCacheKind   string
+	colCacheNS     string
+	colCacheShowNS bool
+	colCacheGen    uint64
+
 	// The detail panel on the right, open on one object of this tab.
 	detail     *model.Detail
 	detailOpen bool
