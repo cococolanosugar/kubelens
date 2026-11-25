@@ -3,7 +3,9 @@
 package main
 
 import (
+	"fmt"
 	"log"
+	"os"
 
 	"github.com/egoist/mygo"
 
@@ -28,6 +30,13 @@ func main() {
 		log.Printf("kubelens: no log file: %v", err)
 	}
 
+	// A copy installed somewhere answers what only that place can be asked
+	// (tools/verify-install.ps1 asks it), then ends without a window.
+	if mode := os.Getenv("KUBELENS_SELFTEST"); mode != "" {
+		runSelfTest(mode)
+		return
+	}
+
 	state := app.New()
 	// A panic while the window opens still writes a report: mygo writes the
 	// one that kills the app, this one says which step it was in.
@@ -41,4 +50,24 @@ func main() {
 	if err := mygo.App.Run(); err != nil {
 		log.Fatal(err)
 	}
+}
+
+// runSelfTest answers one check of this build and ends the process. A windowed
+// build has nowhere to print, so the answer goes to the file KUBELENS_SELFTEST_OUT
+// names, and the exit code says whether it held.
+func runSelfTest(mode string) {
+	err := shell.SelfTest(mode)
+	answer, code := "ok\n", 0
+	if err != nil {
+		answer, code = "failed: "+err.Error()+"\n", 1
+	}
+	out := os.Getenv("KUBELENS_SELFTEST_OUT")
+	if out == "" {
+		fmt.Print(answer)
+		os.Exit(code)
+	}
+	if err := os.WriteFile(out, []byte(answer), 0o600); err != nil {
+		os.Exit(2)
+	}
+	os.Exit(code)
 }
