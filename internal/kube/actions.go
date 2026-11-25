@@ -1,0 +1,159 @@
+package kube
+
+import (
+	"context"
+	"fmt"
+	"time"
+
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
+)
+
+// The window changes the cluster in three ways besides applying YAML: it
+// deletes an object, it sets a workload's replicas, and it rolls a workload so
+// its pods come back. Every one of them goes through client-go, on the cluster
+// the window is looking at, and says what the cluster said when it fails.
+
+// restartAnnotation is the annotation kubectl rollout restart writes, which
+// makes the pod template differ and the controller roll the pods.
+const restartAnnotation = "kubectl.kubernetes.io/restartedAt"
+
+// Delete removes one object of the kind shown.
+func (c *Connection) Delete(ctx context.Context, kind, namespace, name string) error {
+	err := c.delete(ctx, kind, namespace, name)
+	if err != nil {
+		return fmt.Errorf("delete %s %s: %w", kind, qualified(namespace, name), err)
+	}
+	return nil
+}
+
+func (c *Connection) delete(ctx context.Context, kind, namespace, name string) error {
+	var err error
+	switch kind {
+	case KindPods:
+		err = c.client.CoreV1().Pods(namespace).Delete(ctx, name, metav1.DeleteOptions{})
+	case KindServices:
+		err = c.client.CoreV1().Services(namespace).Delete(ctx, name, metav1.DeleteOptions{})
+	case KindEvents:
+		err = c.client.CoreV1().Events(namespace).Delete(ctx, name, metav1.DeleteOptions{})
+	case KindNodes:
+		err = c.client.CoreV1().Nodes().Delete(ctx, name, metav1.DeleteOptions{})
+	case KindDeployments:
+		err = c.client.AppsV1().Deployments(namespace).Delete(ctx, name, metav1.DeleteOptions{})
+	case KindStatefulSets:
+		err = c.client.AppsV1().StatefulSets(namespace).Delete(ctx, name, metav1.DeleteOptions{})
+	case KindDaemonSets:
+		err = c.client.AppsV1().DaemonSets(namespace).Delete(ctx, name, metav1.DeleteOptions{})
+	case KindJobs:
+		err = c.client.BatchV1().Jobs(namespace).Delete(ctx, name, metav1.DeleteOptions{})
+	case KindCronJobs:
+		err = c.client.BatchV1().CronJobs(namespace).Delete(ctx, name, metav1.DeleteOptions{})
+	case KindIngresses:
+		err = c.client.NetworkingV1().Ingresses(namespace).Delete(ctx, name, metav1.DeleteOptions{})
+	default:
+		err = fmt.Errorf("no way to delete %s", kind)
+	}
+	return err
+}
+
+// Replicas reads how many replicas a workload has now, for the scale form.
+func (c *Connection) Replicas(ctx context.Context, kind, namespace, name string) (int32, error) {
+	switch kind {
+	case KindDeployments:
+		object, err := c.client.AppsV1().Deployments(namespace).Get(ctx, name, metav1.GetOptions{})
+		if err != nil {
+			return 0, fmt.Errorf("read %s %s: %w", kind, qualified(namespace, name), err)
+		}
+		return derefReplicas(object.Spec.Replicas), nil
+	case KindStatefulSets:
+		object, err := c.client.AppsV1().StatefulSets(namespace).Get(ctx, name, metav1.GetOptions{})
+		if err != nil {
+			return 0, fmt.Errorf("read %s %s: %w", kind, qualified(namespace, name), err)
+		}
+		return derefReplicas(object.Spec.Replicas), nil
+	}
+	return 0, fmt.Errorf("%s has no replicas to set", kind)
+}
+
+// Scale sets how many replicas a workload runs, reading the object and writing
+// the count back, as kubectl scale does.
+func (c *Connection) Scale(ctx context.Context, kind, namespace, name string, replicas int32) error {
+	if replicas < 0 {
+		return fmt.Errorf("%d is not a number of replicas", replicas)
+	}
+	n := replicas
+	var err error
+	switch kind {
+	case KindDeployments:
+		object, err := c.client.AppsV1().Deployments(namespace).Get(ctx, name, metav1.GetOptions{})
+		if err != nil {
+			return fmt.Errorf("scale %s %s: %w", kind, qualified(namespace, name), err)
+		}
+		object.Spec.Replicas = &n
+		_, err = c.client.AppsV1().Deployments(namespace).Update(ctx, object, metav1.UpdateOptions{})
+	case KindStatefulSets:
+		object, err := c.client.AppsV1().StatefulSets(namespace).Get(ctx, name, metav1.GetOptions{})
+		if err != nil {
+			return fmt.Errorf("scale %s %s: %w", kind, qualified(namespace, name), err)
+		}
+		object.Spec.Replicas = &n
+		_, err = c.client.AppsV1().StatefulSets(namespace).Update(ctx, object, metav1.UpdateOptions{})
+	default:
+		return fmt.Errorf("%s cannot be scaled", kind)
+	}
+	if err != nil {
+		return fmt.Errorf("scale %s %s to %d: %w", kind, qualified(namespace, name), replicas, err)
+	}
+	return nil
+}
+
+// Restart rolls a workload: the pod template's restart stamp changes, and the
+// controller replaces the pods one by one, as kubectl rollout restart does.
+func (c *Connection) Restart(ctx context.Context, kind, namespace, name string) error {
+	patch := fmt.Sprintf(`{"spec":{"template":{"metadata":{"annotations":{%q:%q}}}}}`,
+		restartAnnotation, time.Now().Format(time.RFC3339))
+	var err error
+	switch kind {
+	case KindDeployments:
+		_, err = c.client.AppsV1().Deployments(namespace).Patch(ctx, name,
+			types.StrategicMergePatchType, []byte(patch), metav1.PatchOptions{})
+	case KindStatefulSets:
+		_, err = c.client.AppsV1().StatefulSets(namespace).Patch(ctx, name,
+			types.StrategicMergePatchType, []byte(patch), metav1.PatchOptions{})
+	case KindDaemonSets:
+		_, err = c.client.AppsV1().DaemonSets(namespace).Patch(ctx, name,
+			types.StrategicMergePatchType, []byte(patch), metav1.PatchOptions{})
+	default:
+		return fmt.Errorf("%s cannot be restarted", kind)
+	}
+	if err != nil {
+		return fmt.Errorf("restart %s %s: %w", kind, qualified(namespace, name), err)
+	}
+	return nil
+}
+
+// CanScale reports whether a kind runs a number of replicas to set.
+func CanScale(kind string) bool {
+	return kind == KindDeployments || kind == KindStatefulSets
+}
+
+// CanRestart reports whether a kind has pods a restart rolls.
+func CanRestart(kind string) bool {
+	return kind == KindDeployments || kind == KindStatefulSets || kind == KindDaemonSets
+}
+
+// qualified names an object with its namespace, when it has one.
+func qualified(namespace, name string) string {
+	if namespace == "" {
+		return name
+	}
+	return namespace + "/" + name
+}
+
+// derefReplicas reads a replica count that may be unset, which means one.
+func derefReplicas(replicas *int32) int32 {
+	if replicas == nil {
+		return 1
+	}
+	return *replicas
+}

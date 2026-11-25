@@ -413,7 +413,23 @@ Forwarder：LocalPort() / Stop() / Done() / Err()
 - 关闭标签 / 切集群 → `Stop` → 监听关闭、SPDY 流断开
 - 未做：Service 转发、右键菜单入口（M3 的菜单一起做）
 
-### 8.5 YAML 编辑 → apply
+### 8.5 删除 / 扩缩容 / 重启
+
+```
+详情面板「Restart / Scale / Delete」─► 对话框（对象全名 + 命名空间）
+        │                                └─ 删除要打一遍名字，按钮才可点
+        ▼
+goroutine ─► kube.Delete / Scale / Restart ─► 结果经 actionResult 回主线程
+        │                                    └─ 失败：错误原样留在对话框里，不关
+        └─ 成功：关对话框 + 状态栏一句；表格由 watch 自己跟上
+```
+
+- 三种操作都走 client-go 的 typed client：删除按 kind 分派；扩缩容先 Get 再写 `Spec.Replicas`；重启给 Pod 模板打 `kubectl.kubernetes.io/restartedAt`（与 `kubectl rollout restart` 同一条路，不解散控制器）
+- 「能不能做」由 kind 决定（`CanScale`/`CanRestart`），面板只显示该对象的按钮
+- 危险操作的确认不跟随「关掉确认对话框」的设置项（UI.md §4.13）
+- 判权失败、冲突、对象已消失：错误字符串原样显示，动词与对象名由我们补在前面
+
+### 8.6 YAML 编辑 → apply
 
 ```
 选中资源 ─► 拉对象 ─► editor.Buffer（JSON→YAML 在 Go 侧转换）

@@ -155,18 +155,25 @@ Clusters                          ← 集群列表（侧栏顶部）
 - 失败原因直说：`local port N is already in use` / `lost connection to pod` / Pod 未运行；可重试
 - M3 再做：右键 Pod/Service 入口（与右键菜单一起）、Service 转发、本地地址可复制
 
-### 4.10 自定义资源
+### 4.10 危险操作（删除 / 扩缩容 / 重启）
+- 入口：详情面板的 Restart / Scale / Delete（M3 再加右键菜单）
+- **每个都要确认**：标题写对象全名 + 类型 + 命名空间；删除要**把名字打一遍**才可点 Delete，并写明不可逆；扩缩容对话框预填当前副本数；重启说明「逐个替换 Pod」
+- 失败原因原样显示在对话框里（如 `is forbidden: User … cannot delete resource …`），对话框不关，改完可重试
+- 成功：关对话框、状态栏写一句做了什么，表格由 watch 自己跟上
+- 重启 = 给 Pod 模板打 `kubectl.kubernetes.io/restartedAt`，不解散 Deployment
+
+### 4.11 自定义资源
 - CRD 列表 → 实例列表（列来自 `additionalPrinterColumns`）
 - 无 printer columns 时退化 Name / Age / Namespace
 - 详情与核心资源一致
 
-### 4.11 指标（需 Prometheus）
+### 4.12 指标（需 Prometheus）
 - 对象级图表：CPU 使用/请求/限制、内存使用/请求/限制、网络收发包
 - 时间窗：15m / 1h / 6h / 24h
 - 集群级：Nodes 容量与使用、Pod 数趋势
 - **未配置 Prometheus 时**：显示配置引导，不报错，不影响其他功能
 
-### 4.12 设置
+### 4.13 设置
 - kubeconfig 路径（多路径）、默认 context、默认命名空间
 - 外观：跟随系统/深/浅、密度（紧凑/标准）、是否启用半透明
 - 指标：Prometheus 地址与超时

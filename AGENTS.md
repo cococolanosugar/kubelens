@@ -140,6 +140,8 @@ KUBELENS_CLUSTER=1 mise exec -- go test ./internal/app -run TestRealClusterTermi
 KUBELENS_CLUSTER=1 KUBELENS_SHOT=build/real-term.png mise exec -- go test ./internal/app -run TestRealClusterTerminalShot -v
 # 活体 + 截图：真 port-forward，127.0.0.1 与 ::1 都穿过去取 HTTP 页面，再测端口占用与停止
 KUBELENS_CLUSTER=1 KUBELENS_SHOT=build/real-pf.png mise exec -- go test ./internal/app -run TestRealClusterPortForward -v
+# 活体 + 截图：建 Deployment → 面板扩到 2 → 重启（看 annotation）→ 删除（打名字确认）→ 表格自己变
+KUBELENS_CLUSTER=1 KUBELENS_SHOT=build/real-act.png mise exec -- go test ./internal/app -run TestRealClusterActions -v
 ```
 
 - 终端测试要先有 libghostty-vt：`go tool mygo build` 会把它下载到 `build/windows-amd64/ghostty-vt.dll`，测试时 `MYGO_GHOSTTY_VT` 指过去即可（`go test` 的临时目录里没有它，不会自己去下载）。

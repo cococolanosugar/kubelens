@@ -153,6 +153,14 @@ type State struct {
 	openings chan logOpened
 	execs    chan termOpened
 	forwards chan forwardOpened
+	actions  chan actionResult
+
+	// The dialog about a change to the cluster, and what it will do.
+	confirm   confirm
+	modalOpen bool
+	target    actionTarget
+	typed     string
+	actionErr string
 }
 
 // kindGroup is one heading of the sidebar's catalog, with the kinds under it.
@@ -197,6 +205,7 @@ func newState(load func() ([]kube.Context, string, error), dial Fetcher) *State 
 		openings:  make(chan logOpened, 4),
 		execs:     make(chan termOpened, 4),
 		forwards:  make(chan forwardOpened, 4),
+		actions:   make(chan actionResult, 4),
 		nsOptions: []string{allNamespaces},
 		nsValue:   allNamespaces,
 		drawer:    360,

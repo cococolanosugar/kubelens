@@ -67,6 +67,7 @@ func (s *State) View(c *ui.Context) {
 		ui.Divider(c)
 		s.statusBar(c)
 	})
+	s.dialogs(c)
 }
 
 // titleBar is the top row: the app name, the cluster it shows and a shortcut
@@ -451,7 +452,7 @@ func (s *State) detailPanel(c *ui.Context) {
 				s.closeDetail()
 			}
 		})
-		ui.Row(c).Padding(0, 12, 8, 12).Gap(8).AlignItems(ui.Center).Children(func() {
+		ui.Row(c).Padding(0, 12, 4, 12).Gap(8).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, "●").FontSize(8).TextColor(statusColor(t, detail.Status))
 			ui.Text(c, detail.Kind).FontSize(11).TextColor(t.TextMuted).SingleLine()
 			ui.Text(c, detail.Status).FontSize(12).SingleLine()
@@ -461,6 +462,7 @@ func (s *State) detailPanel(c *ui.Context) {
 			ui.Spacer(c)
 			ui.Text(c, detail.Age).FontSize(11).TextColor(t.TextMuted)
 		})
+		s.actionButtons(c)
 		ui.Tabs(c, &s.detailTab, "Overview", "YAML")
 		ui.Divider(c)
 		if s.detailTab == 1 {

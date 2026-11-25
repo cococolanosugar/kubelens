@@ -1,0 +1,287 @@
+package app
+
+import (
+	"context"
+	"fmt"
+	"strconv"
+	"strings"
+
+	"github.com/egoist/mygo/ui"
+
+	"github.com/xushc/kubelens/internal/kube"
+	"github.com/xushc/kubelens/internal/model"
+)
+
+// ActionSource is a Source that changes the cluster: it deletes an object, sets
+// a workload's replicas and rolls it. The window takes the connection as one
+// when it answers these calls, so a test source without them cannot change
+// anything.
+type ActionSource interface {
+	Delete(ctx context.Context, kind, namespace, name string) error
+	Scale(ctx context.Context, kind, namespace, name string, replicas int32) error
+	Restart(ctx context.Context, kind, namespace, name string) error
+	Replicas(ctx context.Context, kind, namespace, name string) (int32, error)
+}
+
+// confirm is what the dialog is asking about, if anything.
+type confirm int
+
+const (
+	confirmNone confirm = iota
+	confirmDelete
+	confirmScale
+	confirmRestart
+)
+
+// actionTarget is the object a dialog will change, and what it will set it to.
+type actionTarget struct {
+	// Kind names the object as the dialog says it, singular; Plural names the
+	// kind the connection calls, which is what the API is asked for.
+	Kind      string
+	Plural    string
+	Namespace string
+	Name      string
+	// Replicas is what a scale asks for, as typed.
+	Replicas string
+}
+
+// where names the object as the dialog says it: with its namespace.
+func (t actionTarget) where() string {
+	if t.Namespace == "" {
+		return t.Kind + " · cluster scope"
+	}
+	return t.Kind + " · namespace " + t.Namespace
+}
+
+// actionResult is what a background change brings back to the main thread.
+type actionResult struct {
+	gen  int
+	what string
+	err  error
+}
+
+// askDelete asks before deleting the object the panel shows.
+func (s *State) askDelete() {
+	detail := s.detail
+	if detail == nil {
+		return
+	}
+	s.target = actionTarget{Kind: detail.Kind, Plural: s.kind, Namespace: detail.Namespace, Name: detail.Name}
+	s.typed = ""
+	s.actionErr = ""
+	s.confirm, s.modalOpen = confirmDelete, true
+}
+
+// askScale asks how many replicas a workload should run, starting from what it
+// runs now.
+func (s *State) askScale() {
+	detail := s.detail
+	if detail == nil || s.rowIdx < 0 || s.rowIdx >= len(s.shown) {
+		return
+	}
+	row := s.shown[s.rowIdx]
+	replicas := desiredReplicas(row.Value(model.KeyReadyReplicas))
+	s.target = actionTarget{
+		Kind: detail.Kind, Plural: s.kind, Namespace: detail.Namespace, Name: detail.Name, Replicas: replicas,
+	}
+	s.actionErr = ""
+	s.confirm, s.modalOpen = confirmScale, true
+}
+
+// desiredReplicas reads how many replicas a workload runs from its ready column,
+// which reads "ready/desired".
+func desiredReplicas(cell string) string {
+	if _, after, ok := strings.Cut(cell, "/"); ok && after != "" {
+		return after
+	}
+	if cell == "" {
+		return "1"
+	}
+	return cell
+}
+
+// askRestart asks before rolling the object the panel shows.
+func (s *State) askRestart() {
+	detail := s.detail
+	if detail == nil {
+		return
+	}
+	s.target = actionTarget{Kind: detail.Kind, Plural: s.kind, Namespace: detail.Namespace, Name: detail.Name}
+	s.actionErr = ""
+	s.confirm, s.modalOpen = confirmRestart, true
+}
+
+// closeDialog drops the dialog and what it asked.
+func (s *State) closeDialog() {
+	s.confirm, s.modalOpen = confirmNone, false
+	s.typed, s.actionErr = "", ""
+}
+
+// dialogs draws the dialog of the change being asked about, over the window.
+func (s *State) dialogs(c *ui.Context) {
+	if s.confirm == confirmNone {
+		return
+	}
+	ui.Modal(c, &s.modalOpen, func() { s.dialogBody(c) })
+	if !s.modalOpen {
+		// Escape or a click outside closed it.
+		s.closeDialog()
+	}
+}
+
+// dialogBody draws what the dialog asks, in the words of the change it makes.
+func (s *State) dialogBody(c *ui.Context) {
+	t := c.Theme()
+	switch s.confirm {
+	case confirmDelete:
+		ui.Text(c, "Delete "+s.target.Kind+" "+s.target.Name+"?").Bold().MaxWidth(460)
+		ui.Text(c, s.target.where()).FontSize(11).TextColor(t.TextMuted)
+		ui.Text(c, "This cannot be undone. Whatever the object owns goes with it.").
+			FontSize(12).TextColor(t.TextMuted).MaxWidth(460)
+		ui.TextInput(c, &s.typed).AutoFocus().Label("Type the name to confirm").Placeholder(s.target.Name).Width(320)
+		ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
+			if ui.Button(c, "Cancel").Clicked() {
+				s.closeDialog()
+			}
+			confirm := ui.PrimaryButton(c, "Delete")
+			if s.typed != s.target.Name {
+				confirm.Disabled(true)
+			}
+			if confirm.Clicked() {
+				s.runDelete()
+			}
+		})
+	case confirmScale:
+		ui.Text(c, "Scale "+s.target.Kind+" "+s.target.Name).Bold().MaxWidth(460)
+		ui.Text(c, s.target.where()).FontSize(11).TextColor(t.TextMuted)
+		ui.Text(c, "How many pods should it run?").FontSize(12).TextColor(t.TextMuted)
+		ui.TextInput(c, &s.target.Replicas).AutoFocus().Label("Replicas").Width(100)
+		ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
+			if ui.Button(c, "Cancel").Clicked() {
+				s.closeDialog()
+			}
+			if ui.PrimaryButton(c, "Scale").Clicked() {
+				s.runScale()
+			}
+		})
+	case confirmRestart:
+		ui.Text(c, "Restart "+s.target.Kind+" "+s.target.Name+"?").Bold().MaxWidth(460)
+		ui.Text(c, s.target.where()).FontSize(11).TextColor(t.TextMuted)
+		ui.Text(c, "Its pods are replaced one by one: the service stays up, but every pod restarts.").
+			FontSize(12).TextColor(t.TextMuted).MaxWidth(460)
+		ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
+			if ui.Button(c, "Cancel").Clicked() {
+				s.closeDialog()
+			}
+			if ui.PrimaryButton(c, "Restart").Clicked() {
+				s.runRestart()
+			}
+		})
+	}
+	if s.actionErr != "" {
+		ui.Text(c, s.actionErr).FontSize(11).TextColor(t.Danger).MaxWidth(460)
+	}
+}
+
+// runDelete deletes what the dialog asked about, once its name is typed: the
+// typed name is the confirmation, not only a decoration of the button.
+func (s *State) runDelete() {
+	if s.typed != s.target.Name {
+		s.actionErr = "type " + s.target.Name + " to confirm the delete"
+		return
+	}
+	target := s.target
+	s.runAction("deleted "+target.Kind+" "+target.Name, func(ctx context.Context, src ActionSource) error {
+		return src.Delete(ctx, target.Plural, target.Namespace, target.Name)
+	})
+}
+
+// runScale sets the replicas the dialog asked for.
+func (s *State) runScale() {
+	target := s.target
+	replicas, err := strconv.Atoi(strings.TrimSpace(target.Replicas))
+	if err != nil || replicas < 0 || replicas > 1000 {
+		s.actionErr = "the replicas are a number from 0 to 1000"
+		return
+	}
+	s.runAction(fmt.Sprintf("scaled %s %s to %d", target.Kind, target.Name, replicas),
+		func(ctx context.Context, src ActionSource) error {
+			return src.Scale(ctx, target.Plural, target.Namespace, target.Name, int32(replicas))
+		})
+}
+
+// runRestart rolls what the dialog asked about.
+func (s *State) runRestart() {
+	target := s.target
+	s.runAction("restarted "+target.Kind+" "+target.Name, func(ctx context.Context, src ActionSource) error {
+		return src.Restart(ctx, target.Plural, target.Namespace, target.Name)
+	})
+}
+
+// runAction changes the cluster in the background: the dialog stays open with
+// the cluster's answer if it fails, and closes when the change went through and
+// the watch brings it.
+func (s *State) runAction(what string, run func(ctx context.Context, src ActionSource) error) {
+	src, ok := s.src.(ActionSource)
+	if !ok {
+		s.actionErr = "changing the cluster needs a live connection"
+		return
+	}
+	s.actionErr = ""
+	gen := s.gen
+	go func() {
+		err := run(s.ctx, src)
+		s.actions <- actionResult{gen: gen, what: what, err: err}
+		if wake := s.wake; wake != nil {
+			wake()
+		}
+	}()
+}
+
+// applyAction takes what a background change brought.
+func (s *State) applyAction(r actionResult) {
+	if r.gen != s.gen {
+		return
+	}
+	if r.err != nil {
+		s.actionErr = r.err.Error()
+		return
+	}
+	s.closeDialog()
+	s.status = r.what
+}
+
+// flushActions takes the changes the background made.
+func (s *State) flushActions() {
+	for drained := false; !drained; {
+		select {
+		case r := <-s.actions:
+			s.applyAction(r)
+		default:
+			drained = true
+		}
+	}
+}
+
+// actionButtons are the changes the panel offers for the object it shows.
+func (s *State) actionButtons(c *ui.Context) {
+	detail := s.detail
+	if detail == nil {
+		return
+	}
+	ui.Row(c).Padding(0, 12, 8, 12).Gap(6).AlignItems(ui.Center).Children(func() {
+		if kube.CanRestart(s.kind) {
+			if ui.Button(c, "Restart").Tooltip("Roll its pods, one by one").Clicked() {
+				s.askRestart()
+			}
+		}
+		if kube.CanScale(s.kind) {
+			if ui.Button(c, "Scale").Tooltip("Set how many pods it runs").Clicked() {
+				s.askScale()
+			}
+		}
+		if ui.Button(c, "Delete").Tooltip("Remove the object from the cluster").Clicked() {
+			s.askDelete()
+		}
+	})
+}
