@@ -10,7 +10,7 @@
 
 ## 1. 一句话概括
 
-**单个 Go 进程：client-go 在进程内直连集群，mygo 原生 UI 由 GPU 绘制，没有 webview、没有 IPC 边界、没有前端构建链，产物是一个十几 MB 的单文件桌面应用。**
+**单个 Go 进程：client-go 在进程内直连集群，mygo 原生 UI 由 GPU 绘制，没有 webview、没有 IPC 边界、没有前端构建链，产物是一个几十 MB 的桌面应用（Windows：37 MB exe + 2.1 MB 终端原生库）。**
 
 ---
 
@@ -563,11 +563,52 @@ Events 标签 ─► 表格（按最后发生时间倒序）
 1. **启动后要一次性 `debug.FreeOSMemory()`**（拨号 goroutine 里发完结果后）。discovery 会读全部的 APIResourceList 与 CRD 定义，临时堆活下来后 Go 的 GC 目标（GOGC=100）会把常驻堆抬到两倍，空闲工作集就从 95 涨到 105–125 MB。把这段突发用完的页还给系统后回到 95–96 MB。
 2. **不要在第一帧之前 `Invalidate`**。窗口刚起来时从后台请求一帧会多分配一整块后备缓冲（1440×900@2x ≈ 20 MB），之后不回收。所以 discovery 放在拨号里同步做完，而不是连上后再异步补一帧。
 
+### 10.1 M4 实测：一万行、watch 与内存的构成
+
+口径：`KUBELENS_PERF=1 go test ./internal/app -run TestTenThousandCosts`（离线，`ui.NewTester` 无窗口渲染，scale 1，1440×900）、`KUBELENS_CLUSTER=1 go test ./internal/app -run TestRealClusterWatchLatency`（真集群 `docker-desktop`）。数字是这台机器（Windows / Docker Desktop 单节点）的实测值，不是估算。
+
+| 项目 | 实测 | 说明 |
+|---|---|---|
+| 1 万行首帧 | **19 ms** | 含布局与绘制；只有可见行进绘制 |
+| 排序（点表头） | 名字 1.7 / 命名空间 3.2 / 状态 4.2 / Ready 5.8 / 重启 2.1 / 年龄 4.3 ms | 一次性，不在帧路径上 |
+| 过滤（逐键输入） | 平均 **1.2 ms**，最差 4.2 ms | 每次键击一次全表过滤 + 排序 |
+| 滚动 1000 帧 | p50 **4.01** / p95 7.38 / p99 10.31 / 最差 **12.80** ms，超过 16 ms 的帧 **0** | 1000 帧全部重绘（用帧指纹确认不是空转） |
+| 行内存 | **1087 B/行**（1 万行 ≈ 10.6 MiB） | `Row` 带一个 7 项 `map[string]string` |
+| watch → 表格 | **5–6 ms**（建一个 Pod 到行出现，三次） | 200 个 Pod 同时出现：表格 8.9 s 内到齐（瓶颈在调度），单帧 flush 最慢 **2.2 ms** |
+| 工作集 | 连上集群 **95.5 MB**；无集群（空 kubeconfig）**90.9 MB** | 差 4.6 MB 是 client-go + discovery + 缓存行 |
+| GOGC 20 / 50 | 95.8 / 95.9 MB | 调 GC 没用：内存是常驻结构，不是垃圾 |
+
+结论与纪律：
+
+- **十万行以内不需要为性能改架构**。排序与过滤都在「变脏才做」的路径上（`State.refresh` 按 `rowsDirty`/query/sort 记账），视图每帧只画可见行。
+- 视图里唯一的每帧分配是表格列切片，已改为按 `(kind, namespace, 隐藏列代数)` 缓存（`State.columns`），并有测试盯着「同一张表不许建两次」。
+- 剩余 4.5 MB 余量不建议再挤：后备缓冲 19.8 MB 是 GPU 表面的固有开销，调 GOGC 无效。要再降只能动 mygo 的渲染层，不属于本项目范围。
+- 要省行内存得把 `Row.Values` 从 map 换成紧凑结构（估 1087 B → 500 B 上下），但那是把行模型拆开重写，收益（1 万行 10.6 MB → 5 MB）在 100 MB 预算内不急，列为 v1.1 选项。
+
+### 10.2 M4 实测：包体的构成（37.0 MB 到不了 30 MB 的原因）
+
+`go tool nm -size` 对**未加 `-s -w` 的调试构建**（55.1 MB）按符号归类，`T/R/D` 段合计约 34 MB（其余是 pclntab/调试信息，发布构建已被 `-s -w` 去掉：37.0 MB 就是这么来的，`mygo build` 默认已带 `-s -w -trimpath`）。
+
+| 来源 | 代码+只读数据 | 备注 |
+|---|---|---|
+| Go 标准库（含 runtime） | 17.3 MB | 反射、net/http+TLS（client-go 用）、unicode |
+| `k8s.io/api/*` 全部 API 组 | **7.5 MB** | 我们只用 core/apps/batch/networking，但 typed clientset 把 rbac/storage/resource(DRA)/flowcontrol… 全拉了进来 |
+| 类型元数据（`type:*` 等） | 7.4 MB | 大部分同样是 k8s 类型 |
+| mygo + 编辑器 | 3.4 MB | UI、代码编辑器、终端绑定 |
+| client-go / apimachinery | 1.3 MB | |
+| protobuf / x/text | 1.4 MB | client-go 的 protobuf 序列化、CJK 宽度 |
+
+因此：
+
+- 到 30 MB 以下**只有一条路**：把内置 10 种资源也改成 dynamic client（M3a 已有这条通路），整块去掉 `k8s.io/api` 的其余 API 组与 typed clientset。乐观上限 ≈ 7.5 MB + 一部分类型元数据，够用但不宽裕；代价是丢掉编译期类型检查、行模型要自己写字段提取、informer 改用 unstructured（内存更高）。**本轮只量化，不动手**。
+- 安装包层面 9.6 MB（NSIS lzma），已经压得很紧；包体主要影响首装下载量，37 MB 对桌面应用可以接受。
+- **术语更正**：产物不是「单文件」——`Kubelens.exe` 37.0 MB + `ghostty-vt.dll` 2.1 MB（终端用的原生库，运行期加载）。安装包会把两者都装到同一目录（mygo 打包 stage 目录下所有文件），裸 exe 单独拷走则需要 dll 在旁边。DESIGN 里旧的「单文件/单二进制」说法已按此修正。
+
 ---
 
 ## 11. 打包与分发
 
-- `mygo build` 产出各平台单二进制；**web 窗口才需要 WebView2，我们用原生 UI，不依赖**任何额外运行时
+- `mygo build` 产出各平台的应用文件：Windows 上是 `Kubelens.exe` 加运行期加载的原生库 `ghostty-vt.dll`（终端用），安装包把两者一起装；**web 窗口才需要 WebView2，我们用原生 UI，不依赖**任何额外运行时
 - Windows：生成安装包（`windows` 段配置），可加代码签名
 - 自动更新：框架内置签名更新（支持 delta），更新源可放 GitHub Releases
 - 签名证书与更新基础设施后续再投入（见 §14）
@@ -614,8 +655,9 @@ Events 标签 ─► 表格（按最后发生时间倒序）
 ### M4 · 可发布（1–2 周）
 - [ ] 安装包、自动更新、崩溃日志
 - [ ] 首次启动引导、设置页
-- [ ] 压测（1k Pod / 10 集群）
+- [x] 压测（1 万行合成数据 + 200 Pod 真集群；结果见 §10.1、§10.2）
 - [ ] 视图测试补齐（`ui.Tester`）+ `mygo vet` 进 CI
+- [ ] 包体到 < 30 MB：唯一路径是把内置资源也改成 dynamic client（代价见 §10.2），本轮只量化未动手
 - **验收**：可发给同事日常使用
 
 **合计：约 9–12 周**产出可用 v1（比原 7–10 周多约 1.5–2 周：按 `docs/UI.md` §5 对齐 Lens 开源核心，新增 Hotbar、表格列设置、新建资源、状态栏与指标页；分屏不做）。

@@ -8,7 +8,7 @@
 
 ## 1. 这是什么项目
 
-用 Go + mygo **原生 UI** 构建的 Kubernetes 管理客户端，对标 Lens / OpenLens。单进程、单二进制，client-go 在进程内直连集群。
+用 Go + mygo **原生 UI** 构建的 Kubernetes 管理客户端，对标 Lens / OpenLens。单进程，client-go 在进程内直连集群；Windows 产物是 `Kubelens.exe` + 运行期加载的 `ghostty-vt.dll`（终端用），安装包把两者一起装。
 
 - **没有 webview，没有前端构建链，没有 IPC 层。** 不要引入 React / Vite / Node / `package.json`。
 - 桌面框架是 mygo v0.10.0，只使用其原生 UI 一侧。
@@ -242,7 +242,11 @@ KUBELENS_CLUSTER=1 KUBELENS_SHOT=build/real-metrics.png mise exec -- go test ./i
   - `internal/store`：`%APPDATA%\Kubelens\config.json`，异步原子写、塌缩快照、坏文件改名留证；**不用 SQLite**（DESIGN §9 第 2 条）。
   - 事件页：行的 `objectkind/objectapi/objectname/objectnamespace` 供跳转；kind 不在目录里（如 ReplicaSet）就打开事件本身并说明；等对象最多 5 秒。
   - 指标：只给 Pod / Node；面板可见时每 30 秒问一次，面板关了就不问；空数据显示「no samples」，不画 0 线；地址 `prometheusUrl` 或 `KUBELENS_PROMETHEUS`。
-- **实测**（M3d 后）：`go tool mygo build` → `Kubelens.exe` **37.0 MB** + 安装包 9.6 MB（另有 2.1 MB `ghostty-vt.dll` 随包）；连上 `docker-desktop` 后工作集 **97.4 MB**（DESIGN §10 目标 <100 MB；M3a 后 95–96 MB，M2 收尾时 94.7–95.0 MB——`internal/store` + `internal/metrics` 各占一点，余量只剩 2.6 MB，M4 的压测和瘦身要盯紧）。包体超了 7 MB（client-go + 反射解码 + libghostty-vt），M4 打包阶段一起处理。
+- **实测**（M4a 后，2026-11-26）：
+  - 包体：`go tool mygo build` → `Kubelens.exe` **37.0 MB**（38,801,920 B）+ 安装包 **9.6 MB**（10,083,486 B）+ `ghostty-vt.dll` 2.1 MB。`mygo build` 已带 `-s -w -trimpath`（去掉的调试信息约 16.5 MB：未裁剪的构建是 55.1 MB）。到不了 <30 MB 的原因见 DESIGN §10.2：`k8s.io/api` 全部 API 组 7.5 MB + 类型元数据 7.4 MB，唯一出路是把内置资源也换成 dynamic client（代价大，未做）。
+  - 内存：连上 `docker-desktop` 工作集 **95.5 MB**，空 kubeconfig（无集群）90.9 MB；差 4.6 MB 是 client-go/discovery/缓存行。`GOGC=50/20` 无变化（95.9/95.8 MB），后备缓冲 19.8 MB 是固有开销。DESIGN §10 的 100 MB 线仍有余量。
+  - 1 万行（离线，`ui.Tester`）：首帧 19 ms、排序 1.7–5.8 ms、逐键过滤平均 1.2 ms、滚动 1000 帧 p50 4.0 ms / 最差 12.8 ms / 超过 16 ms 的帧 0、行内存 1087 B。真集群：watch→表格 5–6 ms，200 个 Pod 同时出现时单帧 flush 最慢 2.2 ms。
+  - 测试入口：`KUBELENS_PERF=1 go test ./internal/app -run TestTenThousandCosts -v`、`KUBELENS_PERF_OUT=build/perf` 可落盘；`KUBELENS_CLUSTER=1 go test ./internal/app -run TestRealClusterWatchLatency -v`（会在临时命名空间建 200 个 Pod，跑完删掉）。
 - **测试不碰你本机的设置**：`internal/app/main_test.go` 的 `TestMain` 把 `KUBELENS_CONFIG` 指到临时目录，`realClusterSkip` 给每个真集群测试一份自己的配置；`store.Path()` 认这个环境变量（也可用来跑一个独立 profile）。别在测试里直接写 `%APPDATA%`。
 - 本机 `~/.kube/config` 里只有 `docker-desktop`（127.0.0.1:52327，Docker Desktop 没起时连不上），联调时注意；不要提交。
 
