@@ -137,3 +137,19 @@ func TestSettingsPageNamesTheLog(t *testing.T) {
 		}
 	}
 }
+
+// TestCrashPageShot renders the page a failed frame shows, for the report that
+// goes with a release: it writes only what KUBELENS_SHOT names.
+//
+//	KUBELENS_SHOT=build/crash.png go test ./internal/app -run TestCrashPageShot
+func TestCrashPageShot(t *testing.T) {
+	out := os.Getenv("KUBELENS_SHOT")
+	if out == "" {
+		t.Skip("set KUBELENS_SHOT=<file.png> to render the crash page")
+	}
+	logDir(t)
+	s, _ := testState(t)
+	report := filepath.Join(os.Getenv("KUBELENS_LOGS"), "crash-20261126-030000.log")
+	s.crashShown, s.crashFrames, s.crashReport = true, 1, report
+	shot(t, out, s)
+}
