@@ -1,6 +1,7 @@
 package kube
 
 import (
+	"encoding/json"
 	"fmt"
 	"sort"
 	"strings"
@@ -66,13 +67,31 @@ func sortedLabels(labels map[string]string) []model.Label {
 
 // yamlOf writes an object the way `kubectl get -o yaml` does. The typed client
 // leaves kind and apiVersion off the items it lists, so they are added here: a
-// YAML without them is not the object.
+// YAML without them is not the object. managedFields, the API server's own
+// bookkeeping, is left out as kubectl leaves it out: on a pod that several
+// controllers have touched it is hundreds of lines before the spec.
 func yamlOf(object any, apiVersion, kind string) string {
-	data, err := sigyaml.Marshal(object)
+	data, err := json.Marshal(object)
 	if err != nil {
 		return "# the object could not be written as YAML: " + err.Error()
 	}
-	text := string(data)
+	var fields map[string]any
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return "# the object could not be written as YAML: " + err.Error()
+	}
+	if metadata, ok := fields["metadata"].(map[string]any); ok {
+		delete(metadata, "managedFields")
+	}
+	if data, err = json.Marshal(fields); err != nil {
+		return "# the object could not be written as YAML: " + err.Error()
+	}
+	var text string
+	// JSON is YAML, but the panel reads the same shape kubectl prints.
+	if asYAML, err := sigyaml.JSONToYAML(data); err == nil {
+		text = string(asYAML)
+	} else {
+		return "# the object could not be written as YAML: " + err.Error()
+	}
 	if strings.HasPrefix(text, "apiVersion:") {
 		return text
 	}

@@ -183,6 +183,42 @@ func TestEveryKindReadsARowAndADetail(t *testing.T) {
 	}
 }
 
+// TestYAMLOfLeavesOutManagedFields: the server's bookkeeping is not the object,
+// and on a pod several controllers have touched it buries the spec.
+func TestYAMLOfLeavesOutManagedFields(t *testing.T) {
+	pod := &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "api",
+			Namespace: "default",
+			ManagedFields: []metav1.ManagedFieldsEntry{{
+				Manager:    "kube-controller-manager",
+				Operation:  metav1.ManagedFieldsOperationApply,
+				APIVersion: "v1",
+				FieldsType: "FieldsV1",
+				FieldsV1:   &metav1.FieldsV1{Raw: []byte(`{"f:metadata":{"f:labels":{}}}`)},
+			}},
+		},
+		Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: "api", Image: "api:1.4.2"}}},
+	}
+
+	text := yamlOf(pod, "v1", "Pod")
+	for _, unwanted := range []string{"managedFields", "kube-controller-manager"} {
+		if strings.Contains(text, unwanted) {
+			t.Errorf("YAML keeps %q:\n%s", unwanted, text)
+		}
+	}
+	for _, want := range []string{"apiVersion: v1", "kind: Pod", "image: api:1.4.2"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("YAML has no %q:\n%s", want, text)
+		}
+	}
+	// The informer still holds the object: writing the panel's YAML must not
+	// take its managed fields away.
+	if len(pod.ManagedFields) != 1 {
+		t.Errorf("the object lost its managed fields: %+v", pod.ManagedFields)
+	}
+}
+
 func TestKindRowsReadLikeKubectl(t *testing.T) {
 	objects := testObjects()
 
