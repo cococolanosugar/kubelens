@@ -361,10 +361,21 @@ main() ─► shell.NewWindow(Content: ui.View(app.view))
 
 ### 8.2 日志
 
-`kube.TailStream` → client-go `GetLogs(Follow:true)` → 行追加进 `pending` → flusher 批量并进日志缓冲（环形缓冲，上限比如 10 万行）→ 视图渲染可视行。
+```
+选中 Pod ─► dock 开一个标签 ─► 后台：读容器列表 → client-go GetLogs(Follow,Timestamps,TailLines=300)
+                                    │
+读协程 ◄────────────────────────────┘  每 128 行或 50ms 一批 → tab.chunks → 主线程 flush 并入环形缓冲
+                                                        │
+                                              视图：ui.List + FollowEnd 只画可视行
+```
 
-- 暂停 = 停止应用队列（容器侧继续读，丢弃或缓存上限），避免 UI 卡住
-- 离开页面 / 关标签 → cancel context → 容器侧流关闭
+- 缓冲上限 10 万行，超出按批丢弃最旧的；过滤按行号增量维护，新行不重扫缓冲
+- 暂停 = 主线程丢弃新行（读协程照常读，不堆积、不阻塞容器）；恢复后只显示之后的行
+- 容器切换 / `Previous`（上一轮容器日志）= 停旧流、清空缓冲、开新流；旧流的批次由「每流一个 channel」自然丢弃
+- 关标签 / 切集群 / 关窗口 → cancel context → 流关闭；批次交付带 50ms 上限，秒级日志不会卡在批里
+- 集群的时间戳总是请求，界面里 `Timestamps` 只控制显示（不重开流）；解析失败的行原样显示
+- 集群拒绝（Pod 没起来、`previous` 没有上一轮）原样显示在标签里，带「Try again」
+- 未做（M4 再说）：下载、正则过滤、容器重启分隔线、每行高亮
 
 ### 8.3 容器终端（内嵌）
 
@@ -454,7 +465,7 @@ main() ─► shell.NewWindow(Content: ui.View(app.view))
 - **验收**：真实集群下 Pod 列表秒级刷新，1 万行滚动不卡
 
 ### M2 · 操作与流（2 周）
-- [ ] 日志 tail（多容器、过滤、暂停、环形缓冲）
+- [x] 日志 tail（多容器、过滤、暂停、环形缓冲）
 - [ ] 内嵌容器终端（Ghostty + kubectl exec）
 - [ ] Port-forward 会话管理
 - [ ] 删除 / 扩缩容 / 滚动重启（含确认对话框）

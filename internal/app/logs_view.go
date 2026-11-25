@@ -1,0 +1,140 @@
+package app
+
+import (
+	"github.com/egoist/mygo/ui"
+)
+
+// logsDock is the bottom dock: a tab per stream, the controls of the tab shown
+// and its lines. It spans the window under the sidebar and the table, so a log
+// is read without leaving the pod it belongs to, as the layout asks for.
+func (s *State) logsDock(c *ui.Context) {
+	t := c.Theme()
+	ui.Column(c).Height(s.dock).Shrink(0).Background(t.Surface).Children(func() {
+		ui.Row(c).Padding(4, 8).Gap(4).AlignItems(ui.Center).Children(func() {
+			for i, tab := range s.logs {
+				s.logTabRow(c, i, tab)
+			}
+			ui.Spacer(c)
+			if ui.Button(c, "▾").Width(26).Tooltip("Hide the dock; the tabs stay").Clicked() {
+				s.dockOpen = false
+			}
+		})
+		ui.Divider(c)
+		tab := s.currentLog()
+		if tab == nil {
+			return
+		}
+		s.logControls(c, tab)
+		ui.Divider(c)
+		s.logLines(c, tab)
+	})
+}
+
+// logTabRow is one tab of the dock: the pod it reads, and a way to close it.
+// The row reports its own click, the ✕ takes its own.
+func (s *State) logTabRow(c *ui.Context, i int, tab *logTab) {
+	t := c.Theme()
+	background, ink := t.Surface, t.TextMuted
+	if i == s.logTab {
+		background, ink = t.SurfaceHover, t.Text
+	}
+	label := tab.tabLabel()
+	row := ui.Row(c).Gap(8).AlignItems(ui.Center).Padding(3, 9).Radius(6).
+		Background(background).Children(func() {
+		ui.Text(c, label).FontSize(11).TextColor(ink).SingleLine().MaxWidth(280)
+		if ui.Text(c, "×").FontSize(11).TextColor(t.TextMuted.Alpha(0.7)).
+			Tooltip("Close these logs").Clicked() {
+			s.closeLogTab(i)
+		}
+	})
+	if row.RowClicked() {
+		s.logTab, s.dockOpen = i, true
+	}
+}
+
+// logControls is the tab's row of controls: which container to read, what to
+// filter, and how the lines are shown.
+func (s *State) logControls(c *ui.Context, tab *logTab) {
+	t := c.Theme()
+	ui.Row(c).Padding(5, 10).Gap(8).AlignItems(ui.Center).Children(func() {
+		names := make([]string, 0, len(tab.containers))
+		for _, container := range tab.containers {
+			names = append(names, container.Name)
+		}
+		switch {
+		case len(names) > 1:
+			ui.Select(c, &tab.container, names).Width(170).Label("Container")
+		case len(names) == 1:
+			ui.Text(c, names[0]).FontSize(11).TextColor(t.TextMuted)
+		}
+		ui.SearchField(c, &tab.filter).Width(180).Label("Filter logs")
+		if ui.Button(c, pauseLabel(tab.paused)).Tooltip("Stop applying what the container writes").Clicked() {
+			tab.paused = !tab.paused
+		}
+		ui.Toggle(c, &tab.previous, "Previous")
+		ui.Toggle(c, &tab.timestamps, "Timestamps")
+		ui.Toggle(c, &tab.wrap, "Wrap")
+		if ui.Button(c, "Clear").Clicked() {
+			tab.clear()
+		}
+		ui.Spacer(c)
+		ui.Text(c, tab.summary()).FontSize(11).TextColor(t.TextMuted).SingleLine()
+	})
+	// The controls write the tab; the stream follows what they chose.
+	s.applyLogControls(tab)
+}
+
+// pauseLabel names the pause button after what pressing it does.
+func pauseLabel(paused bool) string {
+	if paused {
+		return "Resume"
+	}
+	return "Pause"
+}
+
+// logLines shows the log: the newest lines, the filter's matches, or why there
+// is nothing to show.
+func (s *State) logLines(c *ui.Context, tab *logTab) {
+	t := c.Theme()
+	switch {
+	case tab.opening:
+		s.note(c, "Opening logs of "+tab.pod+"…", "Reading the pod's containers, then the log of the one chosen.")
+	case tab.err != "":
+		ui.Column(c).Grow(1).AlignItems(ui.Center).Justify(ui.Center).Gap(10).Padding(20).Children(func() {
+			ui.Text(c, tab.err).FontSize(12).TextColor(t.Danger).MaxWidth(760)
+			if ui.Button(c, "Try again").Clicked() {
+				s.startLogs(tab, tab.container, tab.previous)
+			}
+		})
+	case len(tab.shown) == 0:
+		s.note(c, "No log lines to show", tab.emptyHint())
+	default:
+		// Following the end is the list's job: it stays at the end while lines
+		// come, and stops following as the user scrolls away from it.
+		tab.list.FollowEnd = tab.follow && !tab.paused
+		ui.List(c, &tab.list, len(tab.shown), func(i int) { s.logLine(c, tab, i) }).Grow(1)
+	}
+}
+
+// logLine draws one line of the log, numbering it from the filter's list. The
+// time the cluster stamped it with shows when the tab asks for it.
+func (s *State) logLine(c *ui.Context, tab *logTab, i int) {
+	t := c.Theme()
+	if i < 0 || i >= len(tab.shown) {
+		return
+	}
+	line, ok := tab.line(tab.shown[i])
+	if !ok {
+		return
+	}
+	stamp, message := splitLogStamp(line)
+	ui.Row(c).Gap(10).AlignItems(ui.Start).Padding(0, 10).Children(func() {
+		if tab.timestamps && stamp != "" {
+			ui.Text(c, stamp).Font("monospace").FontSize(11).TextColor(t.TextMuted).Shrink(0)
+		}
+		text := ui.Text(c, message).Font("monospace").FontSize(11.5).Grow(1)
+		if !tab.wrap {
+			text.SingleLine()
+		}
+	})
+}

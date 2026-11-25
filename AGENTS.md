@@ -132,10 +132,13 @@ KUBELENS_CLUSTER=1 mise exec -- go test ./internal/app -run TestRealClusterDump 
 KUBELENS_CLUSTER=1 KUBELENS_CLUSTER_KIND=Services KUBELENS_SHOT=build/real.png mise exec -- go test ./internal/app -run TestRealClusterDump -v
 # 活体：在临时命名空间建 Deployment → 扩到 3 → 删除，验证 watch 让表格自己跟着变
 KUBELENS_CLUSTER=1 mise exec -- go test ./internal/app -run TestRealClusterFollowsChanges -v
+# 活体：建两容器 Pod → 读 app 日志并跟随 → 切 sidecar → 试 previous（应被集群拒绝）
+KUBELENS_CLUSTER=1 KUBELENS_SHOT=build/real-logs.png mise exec -- go test ./internal/app -run TestRealClusterLogs -v
 ```
 
-- 两个测试都只在 `KUBELENS_CLUSTER` 非空时跑，平时 `just ci` 不需要集群。
-- `TestRealClusterFollowsChanges` **会真的写集群**（建 `kubelens-e2e-<n>` 命名空间、2 副本 Deployment、扩缩容、删除，最后删命名空间）。运行前确认当前 context 是测试集群。
+- 三个测试都只在 `KUBELENS_CLUSTER` 非空时跑，平时 `just ci` 不需要集群。
+- `TestRealClusterFollowsChanges` **会真的写集群**（建 `kubelens-e2e-<n>` 命名空间、2 副本 Deployment、扩缩容、删除，最后删命名空间）。`TestRealClusterLogs` 同样会建 `kubelens-logs-<n>` 命名空间和两容器 Pod（busybox，两个容器都能 exec 出 `sh`），测完删掉。运行前确认当前 context 是测试集群。
+- 本机另有一个常驻的 `kubelens-test` 命名空间和 `talker` Pod（app + sidecar，每秒各写一行），给终端/多容器联调用，不是测试依赖，删了不影响 CI。
 - 导出的 TSV 拿来和 `kubectl get <res> -A` 逐格对照；发现口径差异（例如 NodePort 要写成 `80:30080/TCP`）先修代码再更新这里。
 - 桌面截屏在本机是全黑的，看界面只能靠 `KUBELENS_SHOT` + `ui.Render`。
 

@@ -8,6 +8,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 
+	"github.com/xushc/kubelens/internal/kube"
 	"github.com/xushc/kubelens/internal/model"
 )
 
@@ -19,6 +20,10 @@ func (s *State) View(c *ui.Context) {
 	s.flush()
 	if s.detailOpen && c.Shortcut(0, ui.KeyEscape) {
 		s.closeDetail()
+	}
+	// Ctrl+L reads the chosen pod's logs, as the filter bar's button does.
+	if c.Shortcut(ui.Ctrl, ui.KeyL) {
+		s.openLogsSelected()
 	}
 	t := c.Theme()
 	ui.Column(c).Fill().Children(func() {
@@ -38,6 +43,10 @@ func (s *State) View(c *ui.Context) {
 				s.main(c)
 			}
 		})
+		if s.dockOpen && len(s.logs) > 0 {
+			ui.Divider(c)
+			s.logsDock(c)
+		}
 		ui.Divider(c)
 		s.statusBar(c)
 	})
@@ -219,6 +228,11 @@ func (s *State) filterBar(c *ui.Context) {
 		}
 		ui.SearchField(c, &s.query).Width(220).Label("Filter " + strings.ToLower(s.kind))
 		s.columnsMenu(c)
+		if s.kind == kube.KindPods && s.phase == phaseLive {
+			if ui.Button(c, "Logs").Tooltip("Read the chosen pod's logs (Ctrl+L)").Clicked() {
+				s.openLogsSelected()
+			}
+		}
 		ui.Spacer(c)
 		if s.phase == phaseLive {
 			ui.Text(c, fmt.Sprintf("%d of %d %s", len(s.shown), len(s.rows), strings.ToLower(s.kind))).
