@@ -122,6 +122,23 @@ docs/DESIGN.md          架构事实来源
 - 每个页面上线时至少带一个视图测试。
 - 本地跑 `just test`；提交前 `just ci`。
 
+### 真实集群（可选，不进 CI）
+
+本机（Windows + Docker Desktop）有可用的单节点集群：`kubectl config current-context` = `docker-desktop`（v1.36.1，带 `zadig` 等业务命名空间）。**表格口径以 `kubectl` 的输出为准**，有真集群时优先用它验收，不要只靠 fake。
+
+```sh
+# 每种资源的表格 → build/cluster/<kind>.tsv；加 KUBELENS_SHOT 还会渲染每类一张截图
+KUBELENS_CLUSTER=1 mise exec -- go test ./internal/app -run TestRealClusterDump -v
+KUBELENS_CLUSTER=1 KUBELENS_CLUSTER_KIND=Services KUBELENS_SHOT=build/real.png mise exec -- go test ./internal/app -run TestRealClusterDump -v
+# 活体：在临时命名空间建 Deployment → 扩到 3 → 删除，验证 watch 让表格自己跟着变
+KUBELENS_CLUSTER=1 mise exec -- go test ./internal/app -run TestRealClusterFollowsChanges -v
+```
+
+- 两个测试都只在 `KUBELENS_CLUSTER` 非空时跑，平时 `just ci` 不需要集群。
+- `TestRealClusterFollowsChanges` **会真的写集群**（建 `kubelens-e2e-<n>` 命名空间、2 副本 Deployment、扩缩容、删除，最后删命名空间）。运行前确认当前 context 是测试集群。
+- 导出的 TSV 拿来和 `kubectl get <res> -A` 逐格对照；发现口径差异（例如 NodePort 要写成 `80:30080/TCP`）先修代码再更新这里。
+- 桌面截屏在本机是全黑的，看界面只能靠 `KUBELENS_SHOT` + `ui.Render`。
+
 ---
 
 ## 8. Git 规范
