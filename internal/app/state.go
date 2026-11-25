@@ -417,9 +417,10 @@ func (s *State) connect(name string) {
 		s.src = nil
 	}
 	s.phase, s.connErr = phaseConnecting, ""
-	s.rows, s.shown, s.rowsDirty = nil, nil, true
-	s.rowIdx, s.lastRowIdx, s.selectedID = -1, -1, ""
-	s.closeDetail()
+	// Every tab's rows are another cluster's objects, not this one's.
+	for _, v := range s.views {
+		v.clearRows()
+	}
 	// The logs of the cluster left behind are not the new one's logs.
 	s.closeAllTabs()
 	// Nor are its own resource kinds part of the next cluster's catalog.
@@ -514,10 +515,7 @@ func (s *State) addKinds(kinds []kube.Kind) {
 // watchNamespace points the watch at the namespace the filter chose. force
 // starts the watch of a fresh connection, whose rows are not yet set.
 func (s *State) watchNamespace(force bool) {
-	ns := ""
-	if s.nsValue != allNamespaces {
-		ns = s.nsValue
-	}
+	ns := watchedNamespace(s.nsValue)
 	if !force && ns == s.ns {
 		s.nsApplied = s.nsValue
 		return
@@ -749,21 +747,24 @@ func (s *State) pinCurrent() {
 	s.status = "pinned " + pinLabel(pin)
 }
 
-// applyPin shows a pin's kind and namespace.
+// applyPin shows a pin's kind and namespace, in the tab that shows them or in a
+// new one.
 func (s *State) applyPin(i int) {
 	pins := s.currentPins()
 	if i < 0 || i >= len(pins) {
 		return
 	}
 	pin := pins[i]
-	if pin.Kind != s.kind {
-		s.setKind(pin.Kind)
-	}
-	s.nsValue = allNamespaces
-	if pin.Namespace != "" {
-		s.nsValue = pin.Namespace
-	}
+	s.openView(pin.Kind, pinNamespaceValue(pin.Namespace))
 	s.status = "hotbar: " + pinLabel(pin)
+}
+
+// pinNamespaceValue is the namespace filter a pin's namespace means.
+func pinNamespaceValue(ns string) string {
+	if ns == "" {
+		return allNamespaces
+	}
+	return ns
 }
 
 // removePin drops a pin from the hotbar.

@@ -330,6 +330,14 @@ func TestScreenshot(t *testing.T) {
 	waitForPods(t, s, 3)
 	shot(strings.TrimSuffix(out, ".png")+"-deployments.png", s)
 
+	// And one with the tab strip holding several views, pods and deployments
+	// both open, as the catalog leaves them.
+	s.openView(kube.KindPods, allNamespaces)
+	s.openView(kube.KindServices, allNamespaces)
+	s.selectView(0)
+	waitForPods(t, s, 3)
+	shot(strings.TrimSuffix(out, ".png")+"-tabs.png", s)
+
 	// And one of a context that does not answer, the state a laptop shows
 	// before its cluster is up.
 	writeKubeconfig(t, "http://127.0.0.1:1")

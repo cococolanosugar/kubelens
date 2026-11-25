@@ -138,10 +138,11 @@ func (s *State) catalog(c *ui.Context) {
 			TextColor(t.TextMuted).Padding(10, 14, 4, 14)
 		ui.List(c, &group.list, len(group.kinds), func(j int) { s.kindRow(c, group, j) })
 		// A click on a row leaves the click to the list, which writes the
-		// choice into idx; the view reacts to the change here.
+		// choice into idx; the view opens the kind it chose in a tab of its own
+		// here, as the catalog does.
 		if group.idx != group.last {
 			group.last = group.idx
-			s.setKind(group.kinds[group.idx].Name)
+			s.openView(group.kinds[group.idx].Name, s.nsValue)
 		}
 	}
 }
@@ -226,10 +227,12 @@ func (s *State) contextRow(c *ui.Context, i int) {
 	}
 }
 
-// main is the filter bar over the body of the chosen kind. The row around it
-// centers its children, so the column takes its whole height.
+// main is the tab strip over the filter bar and the body of the chosen kind. The
+// row around it centers its children, so the column takes its whole height.
 func (s *State) main(c *ui.Context) {
 	ui.Column(c).Grow(1).FillHeight().Children(func() {
+		s.viewTabBar(c)
+		ui.Divider(c)
 		s.filterBar(c)
 		ui.Divider(c)
 		s.body(c)
