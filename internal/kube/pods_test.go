@@ -38,7 +38,7 @@ func TestPodRowShowsWhatKubectlShows(t *testing.T) {
 	pod := testPod("default", "api-7d9", "Running", true, 3)
 	pod.Spec.Containers = append(pod.Spec.Containers, corev1.Container{Name: "sidecar"})
 
-	row := podRow(pod, time.Now())
+	row := podRowOf(pod, time.Now())
 	if row.Namespace != "default" || row.Name != "api-7d9" || row.Status != "Running" {
 		t.Errorf("row %+v, want default/api-7d9 Running", row)
 	}
@@ -76,9 +76,9 @@ func TestPodStatusPrefersTheWaitingReason(t *testing.T) {
 	}
 }
 
-func TestPodSourceMergesEventsIntoOneTake(t *testing.T) {
-	src := newPodSource()
-	if rows, changed := src.take(); changed || len(rows) != 0 {
+func TestResourceSourceMergesEventsIntoOneTake(t *testing.T) {
+	src := newResourceSource()
+	if rows, changed := src.take(podRow); changed || len(rows) != 0 {
 		t.Fatalf("empty source took %v, changed %v", rows, changed)
 	}
 
@@ -87,7 +87,7 @@ func TestPodSourceMergesEventsIntoOneTake(t *testing.T) {
 	src.onUpdate(nil, testPod("default", "c", "Pending", false, 0))
 	src.onAdd(testPod("kube-system", "dns", "Running", true, 0))
 
-	rows, changed := src.take()
+	rows, changed := src.take(podRow)
 	if !changed {
 		t.Fatal("take after four events reports no change")
 	}
@@ -97,19 +97,19 @@ func TestPodSourceMergesEventsIntoOneTake(t *testing.T) {
 	if rows[0].ID() != "default/a" || rows[1].ID() != "default/b" {
 		t.Errorf("rows %v, want default/a then default/b", []string{rows[0].ID(), rows[1].ID()})
 	}
-	if _, changed := src.take(); changed {
+	if _, changed := src.take(podRow); changed {
 		t.Error("take without a new event reports a change")
 	}
 }
 
-func TestPodSourceForgetsDeletedPods(t *testing.T) {
-	src := newPodSource()
+func TestResourceSourceForgetsDeletedObjects(t *testing.T) {
+	src := newResourceSource()
 	src.onAdd(testPod("default", "a", "Running", true, 0))
 	src.onAdd(testPod("default", "b", "Running", true, 0))
-	src.take()
+	src.take(podRow)
 
 	src.onDelete(testPod("default", "a", "Running", true, 0))
-	rows, changed := src.take()
+	rows, changed := src.take(podRow)
 	if !changed {
 		t.Fatal("take after a delete reports no change")
 	}
@@ -130,7 +130,7 @@ func waitRows(t *testing.T, c *Connection, want int) []model.Row {
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
-	t.Fatalf("watch did not list %d pods before the deadline", want)
+	t.Fatalf("watch did not list %d objects before the deadline", want)
 	return nil
 }
 

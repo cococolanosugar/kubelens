@@ -10,11 +10,50 @@ import "time"
 const (
 	KeyName      = "name"
 	KeyNamespace = "namespace"
-	KeyReady     = "ready"
-	KeyStatus    = "status"
-	KeyRestarts  = "restarts"
 	KeyAge       = "age"
-	KeyNode      = "node"
+	KeyStatus    = "status"
+
+	// Pods.
+	KeyReady    = "ready"
+	KeyRestarts = "restarts"
+	KeyNode     = "node"
+
+	// Workloads: replicas, revisions, completions.
+	KeyReadyReplicas = "readyreplicas"
+	KeyUpToDate      = "uptodate"
+	KeyAvailable     = "available"
+	KeyDesired       = "desired"
+	KeyCurrent       = "current"
+	KeyCompletions   = "completions"
+	KeyDuration      = "duration"
+	KeyImages        = "images"
+
+	// CronJobs.
+	KeySchedule     = "schedule"
+	KeySuspend      = "suspend"
+	KeyActive       = "active"
+	KeyLastSchedule = "lastschedule"
+
+	// Networking.
+	KeyType       = "type"
+	KeyClusterIP  = "clusterip"
+	KeyExternalIP = "externalip"
+	KeyPorts      = "ports"
+	KeyClass      = "class"
+	KeyHosts      = "hosts"
+	KeyAddress    = "address"
+
+	// Nodes.
+	KeyRoles      = "roles"
+	KeyVersion    = "version"
+	KeyInternalIP = "internalip"
+
+	// Events.
+	KeyReason   = "reason"
+	KeyObject   = "object"
+	KeyCount    = "count"
+	KeyMessage  = "message"
+	KeyLastSeen = "lastseen"
 )
 
 // Row is one object as a table shows it: display values only, so a thousand
@@ -29,8 +68,8 @@ type Row struct {
 	Status string
 	// Values holds the cell text by column key.
 	Values map[string]string
-	// Created is when the object was created: the Age column and its sort
-	// read it.
+	// Created is when the object was created, or for an event when it last
+	// happened: the Age column and its sort read it.
 	Created time.Time
 }
 

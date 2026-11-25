@@ -7,6 +7,8 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+
+	"github.com/xushc/kubelens/internal/model"
 )
 
 func TestPodDetailReadsThePanelsView(t *testing.T) {
@@ -30,15 +32,18 @@ func TestPodDetailReadsThePanelsView(t *testing.T) {
 		{Type: "ContainersReady", Status: "False", Reason: "ContainersNotReady"},
 	}
 
-	detail := PodDetail(pod)
-	if detail.Name != "api-7d9" || detail.Status != "CrashLoopBackOff" || detail.Ready != "1/2" {
-		t.Errorf("detail %+v, want api-7d9 CrashLoopBackOff 1/2", detail)
+	detail := podDetail(pod)
+	if detail.Kind != "Pod" || detail.Name != "api-7d9" || detail.Status != "CrashLoopBackOff" {
+		t.Errorf("detail %+v, want Pod api-7d9 CrashLoopBackOff", detail)
 	}
-	if detail.Node != "worker-1" || detail.PodIP != "10.0.1.7" || detail.QoS != "Burstable" {
-		t.Errorf("detail node/ip/qos %q/%q/%q", detail.Node, detail.PodIP, detail.QoS)
-	}
-	if detail.Restarts != 3 {
-		t.Errorf("restarts %d, want 3", detail.Restarts)
+	fields := fieldMap(detail)
+	for name, want := range map[string]string{
+		"Node": "worker-1", "Pod IP": "10.0.1.7", "QoS": "Burstable",
+		"Service account": "default", "Ready": "1/2", "Restarts": "3",
+	} {
+		if got := fields[name]; got != want {
+			t.Errorf("field %q is %q, want %q", name, got, want)
+		}
 	}
 	if len(detail.Containers) != 2 {
 		t.Fatalf("%d containers, want 2", len(detail.Containers))
@@ -63,16 +68,21 @@ func TestPodDetailReadsThePanelsView(t *testing.T) {
 func TestPodDetailFillsEmptyFields(t *testing.T) {
 	pod := testPod("default", "pending-1", "Pending", false, 0)
 	pod.Spec.NodeName = ""
-	detail := PodDetail(pod)
+	detail := podDetail(pod)
 
-	for name, got := range map[string]string{
-		"node": detail.Node,
-		"ip":   detail.PodIP,
-		"qos":  detail.QoS,
-		"sa":   detail.ServiceAccount,
-	} {
-		if got != "<none>" {
-			t.Errorf("%s %q, want <none>", name, got)
+	fields := fieldMap(detail)
+	for _, name := range []string{"Node", "Pod IP", "Host IP", "QoS", "Service account"} {
+		if fields[name] != "<none>" {
+			t.Errorf("field %q is %q, want <none>", name, fields[name])
 		}
 	}
+}
+
+// fieldMap reads a detail's labelled fields by name.
+func fieldMap(detail model.Detail) map[string]string {
+	fields := make(map[string]string, len(detail.Fields))
+	for _, field := range detail.Fields {
+		fields[field.Name] = field.Value
+	}
+	return fields
 }

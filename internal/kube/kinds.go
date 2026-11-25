@@ -1,0 +1,577 @@
+package kube
+
+import (
+	"context"
+	"fmt"
+	"sort"
+	"strings"
+	"time"
+
+	appsv1 "k8s.io/api/apps/v1"
+	batchv1 "k8s.io/api/batch/v1"
+	corev1 "k8s.io/api/core/v1"
+	networkingv1 "k8s.io/api/networking/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/util/duration"
+	"k8s.io/apimachinery/pkg/watch"
+	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/tools/cache"
+
+	"github.com/xushc/kubelens/internal/model"
+)
+
+// Kind is one resource kind the window can show: how its watch is built, how a
+// table row reads it, and how the detail panel describes it.
+type Kind struct {
+	// Name is the kind as the sidebar lists it: "Pods", "Deployments".
+	Name string
+	// Group is the sidebar heading it sits under.
+	Group string
+	// ClusterScoped kinds have no namespace, so the filter does not apply.
+	ClusterScoped bool
+	// Object is a zero value of the kind, which the informer decodes into.
+	Object runtime.Object
+	// Watch builds the list and watch the informer runs against one namespace
+	// (empty for every namespace).
+	Watch func(ctx context.Context, client kubernetes.Interface, namespace string) cache.ListerWatcher
+	// Row is what a table shows of one object of the kind.
+	Row func(any) model.Row
+	// Detail is what the panel shows of one object of the kind.
+	Detail func(any) model.Detail
+}
+
+// Sidebar headings, in the order the catalog shows them.
+const (
+	GroupWorkloads = "Workloads"
+	GroupNetwork   = "Network"
+	GroupCluster   = "Cluster"
+)
+
+// Kind names, as the sidebar shows them.
+const (
+	KindPods         = "Pods"
+	KindDeployments  = "Deployments"
+	KindStatefulSets = "StatefulSets"
+	KindDaemonSets   = "DaemonSets"
+	KindJobs         = "Jobs"
+	KindCronJobs     = "CronJobs"
+	KindServices     = "Services"
+	KindIngresses    = "Ingresses"
+	KindNodes        = "Nodes"
+	KindEvents       = "Events"
+)
+
+// kinds are every resource kind the window browses, in sidebar order.
+var kinds = []Kind{
+	{Name: KindPods, Group: GroupWorkloads, Object: &corev1.Pod{},
+		Watch: watchPods, Row: podRow, Detail: podDetail},
+	{Name: KindDeployments, Group: GroupWorkloads, Object: &appsv1.Deployment{},
+		Watch: watchDeployments, Row: deploymentRow, Detail: deploymentDetail},
+	{Name: KindStatefulSets, Group: GroupWorkloads, Object: &appsv1.StatefulSet{},
+		Watch: watchStatefulSets, Row: statefulSetRow, Detail: statefulSetDetail},
+	{Name: KindDaemonSets, Group: GroupWorkloads, Object: &appsv1.DaemonSet{},
+		Watch: watchDaemonSets, Row: daemonSetRow, Detail: daemonSetDetail},
+	{Name: KindJobs, Group: GroupWorkloads, Object: &batchv1.Job{},
+		Watch: watchJobs, Row: jobRow, Detail: jobDetail},
+	{Name: KindCronJobs, Group: GroupWorkloads, Object: &batchv1.CronJob{},
+		Watch: watchCronJobs, Row: cronJobRow, Detail: cronJobDetail},
+	{Name: KindServices, Group: GroupNetwork, Object: &corev1.Service{},
+		Watch: watchServices, Row: serviceRow, Detail: serviceDetail},
+	{Name: KindIngresses, Group: GroupNetwork, Object: &networkingv1.Ingress{},
+		Watch: watchIngresses, Row: ingressRow, Detail: ingressDetail},
+	{Name: KindNodes, Group: GroupCluster, ClusterScoped: true, Object: &corev1.Node{},
+		Watch: watchNodes, Row: nodeRow, Detail: nodeDetail},
+	{Name: KindEvents, Group: GroupCluster, Object: &corev1.Event{},
+		Watch: watchEvents, Row: eventRow, Detail: eventDetail},
+}
+
+// Kinds lists every kind the window browses, in sidebar order.
+func Kinds() []Kind { return append([]Kind(nil), kinds...) }
+
+// kindNamed finds a kind by the name the sidebar shows.
+func kindNamed(name string) (Kind, bool) {
+	for _, k := range kinds {
+		if k.Name == name {
+			return k, true
+		}
+	}
+	return Kind{}, false
+}
+
+// ── Watches ──────────────────────────────────────────────────────────────
+//
+// One per kind, because client-go's typed clients are: each lists and watches
+// its own resource through listWatchOf, which keeps to list and watch.
+
+func watchPods(ctx context.Context, client kubernetes.Interface, ns string) cache.ListerWatcher {
+	c := client.CoreV1().Pods(ns)
+	return listWatchOf(
+		func(o metav1.ListOptions) (runtime.Object, error) { return c.List(ctx, o) },
+		func(o metav1.ListOptions) (watch.Interface, error) { return c.Watch(ctx, o) },
+	)
+}
+
+func watchDeployments(ctx context.Context, client kubernetes.Interface, ns string) cache.ListerWatcher {
+	c := client.AppsV1().Deployments(ns)
+	return listWatchOf(
+		func(o metav1.ListOptions) (runtime.Object, error) { return c.List(ctx, o) },
+		func(o metav1.ListOptions) (watch.Interface, error) { return c.Watch(ctx, o) },
+	)
+}
+
+func watchStatefulSets(ctx context.Context, client kubernetes.Interface, ns string) cache.ListerWatcher {
+	c := client.AppsV1().StatefulSets(ns)
+	return listWatchOf(
+		func(o metav1.ListOptions) (runtime.Object, error) { return c.List(ctx, o) },
+		func(o metav1.ListOptions) (watch.Interface, error) { return c.Watch(ctx, o) },
+	)
+}
+
+func watchDaemonSets(ctx context.Context, client kubernetes.Interface, ns string) cache.ListerWatcher {
+	c := client.AppsV1().DaemonSets(ns)
+	return listWatchOf(
+		func(o metav1.ListOptions) (runtime.Object, error) { return c.List(ctx, o) },
+		func(o metav1.ListOptions) (watch.Interface, error) { return c.Watch(ctx, o) },
+	)
+}
+
+func watchJobs(ctx context.Context, client kubernetes.Interface, ns string) cache.ListerWatcher {
+	c := client.BatchV1().Jobs(ns)
+	return listWatchOf(
+		func(o metav1.ListOptions) (runtime.Object, error) { return c.List(ctx, o) },
+		func(o metav1.ListOptions) (watch.Interface, error) { return c.Watch(ctx, o) },
+	)
+}
+
+func watchCronJobs(ctx context.Context, client kubernetes.Interface, ns string) cache.ListerWatcher {
+	c := client.BatchV1().CronJobs(ns)
+	return listWatchOf(
+		func(o metav1.ListOptions) (runtime.Object, error) { return c.List(ctx, o) },
+		func(o metav1.ListOptions) (watch.Interface, error) { return c.Watch(ctx, o) },
+	)
+}
+
+func watchServices(ctx context.Context, client kubernetes.Interface, ns string) cache.ListerWatcher {
+	c := client.CoreV1().Services(ns)
+	return listWatchOf(
+		func(o metav1.ListOptions) (runtime.Object, error) { return c.List(ctx, o) },
+		func(o metav1.ListOptions) (watch.Interface, error) { return c.Watch(ctx, o) },
+	)
+}
+
+func watchIngresses(ctx context.Context, client kubernetes.Interface, ns string) cache.ListerWatcher {
+	c := client.NetworkingV1().Ingresses(ns)
+	return listWatchOf(
+		func(o metav1.ListOptions) (runtime.Object, error) { return c.List(ctx, o) },
+		func(o metav1.ListOptions) (watch.Interface, error) { return c.Watch(ctx, o) },
+	)
+}
+
+func watchNodes(ctx context.Context, client kubernetes.Interface, _ string) cache.ListerWatcher {
+	c := client.CoreV1().Nodes()
+	return listWatchOf(
+		func(o metav1.ListOptions) (runtime.Object, error) { return c.List(ctx, o) },
+		func(o metav1.ListOptions) (watch.Interface, error) { return c.Watch(ctx, o) },
+	)
+}
+
+func watchEvents(ctx context.Context, client kubernetes.Interface, ns string) cache.ListerWatcher {
+	c := client.CoreV1().Events(ns)
+	return listWatchOf(
+		func(o metav1.ListOptions) (runtime.Object, error) { return c.List(ctx, o) },
+		func(o metav1.ListOptions) (watch.Interface, error) { return c.Watch(ctx, o) },
+	)
+}
+
+// listWatchOf builds the informer's list and watch. The watch-list stream is
+// newer than many clusters Kubelens meets, and a cluster that does not know it
+// answers with an error that leaves the cache empty, so this asks for list and
+// watch instead: the podListWatch below says so to client-go.
+func listWatchOf(list func(metav1.ListOptions) (runtime.Object, error),
+	watchFn func(metav1.ListOptions) (watch.Interface, error)) cache.ListerWatcher {
+	return podListWatch{&cache.ListWatch{ListFunc: list, WatchFunc: watchFn}}
+}
+
+// podListWatch is a list watch that asks client-go to list and then watch,
+// rather than to open the newer watch-list stream.
+type podListWatch struct{ *cache.ListWatch }
+
+func (podListWatch) IsWatchListSemanticsUnSupported() bool { return true }
+
+// ── Rows ─────────────────────────────────────────────────────────────────
+
+// rowOf fills the parts every kind's row shares. created is when the object
+// came to be, or for an event when it last happened.
+func rowOf(object metav1.Object, status string, created time.Time, values map[string]string) model.Row {
+	values[model.KeyName] = object.GetName()
+	values[model.KeyNamespace] = object.GetNamespace()
+	values[model.KeyStatus] = status
+	values[model.KeyAge] = ageOf(created)
+	return model.Row{
+		Namespace: object.GetNamespace(),
+		Name:      object.GetName(),
+		Status:    status,
+		Values:    values,
+		Created:   created,
+	}
+}
+
+// replicas reads a workload's wanted replicas, one when it says nothing, as
+// Kubernetes does.
+func replicas(want *int32) int32 {
+	if want == nil {
+		return 1
+	}
+	return *want
+}
+
+// images lists the images of a pod template, what kubectl's container images
+// column shows.
+func images(containers []corev1.Container) string {
+	names := make([]string, 0, len(containers))
+	for _, container := range containers {
+		names = append(names, container.Image)
+	}
+	return strings.Join(names, ", ")
+}
+
+func deploymentRow(obj any) model.Row {
+	deployment, ok := obj.(*appsv1.Deployment)
+	if !ok {
+		return model.Row{}
+	}
+	return rowOf(deployment, deploymentStatus(deployment), deployment.CreationTimestamp.Time, map[string]string{
+		model.KeyReadyReplicas: fmt.Sprintf("%d/%d", deployment.Status.ReadyReplicas, replicas(deployment.Spec.Replicas)),
+		model.KeyUpToDate:      fmt.Sprint(deployment.Status.UpdatedReplicas),
+		model.KeyAvailable:     fmt.Sprint(deployment.Status.AvailableReplicas),
+		model.KeyImages:        images(deployment.Spec.Template.Spec.Containers),
+	})
+}
+
+// deploymentStatus names how a deployment stands, from the conditions the
+// deployment controller writes.
+func deploymentStatus(deployment *appsv1.Deployment) string {
+	for _, condition := range deployment.Status.Conditions {
+		if condition.Type != appsv1.DeploymentAvailable {
+			continue
+		}
+		if condition.Status == corev1.ConditionTrue {
+			return "Available"
+		}
+		if condition.Reason != "" {
+			return condition.Reason
+		}
+		return "Unavailable"
+	}
+	if deployment.Status.Replicas == 0 {
+		return "Idle"
+	}
+	return "Progressing"
+}
+
+func statefulSetRow(obj any) model.Row {
+	set, ok := obj.(*appsv1.StatefulSet)
+	if !ok {
+		return model.Row{}
+	}
+	want := replicas(set.Spec.Replicas)
+	status := "Ready"
+	switch {
+	case want == 0:
+		status = "Idle"
+	case set.Status.ReadyReplicas < want:
+		status = "NotReady"
+	}
+	return rowOf(set, status, set.CreationTimestamp.Time, map[string]string{
+		model.KeyReadyReplicas: fmt.Sprintf("%d/%d", set.Status.ReadyReplicas, want),
+		model.KeyCurrent:       fmt.Sprint(set.Status.CurrentReplicas),
+		model.KeyImages:        images(set.Spec.Template.Spec.Containers),
+	})
+}
+
+func daemonSetRow(obj any) model.Row {
+	set, ok := obj.(*appsv1.DaemonSet)
+	if !ok {
+		return model.Row{}
+	}
+	desired := set.Status.DesiredNumberScheduled
+	status := "Ready"
+	switch {
+	case desired == 0:
+		status = "Idle"
+	case set.Status.NumberReady < desired:
+		status = "NotReady"
+	}
+	return rowOf(set, status, set.CreationTimestamp.Time, map[string]string{
+		model.KeyDesired:       fmt.Sprint(desired),
+		model.KeyCurrent:       fmt.Sprint(set.Status.CurrentNumberScheduled),
+		model.KeyReadyReplicas: fmt.Sprintf("%d/%d", set.Status.NumberReady, desired),
+		model.KeyUpToDate:      fmt.Sprint(set.Status.UpdatedNumberScheduled),
+		model.KeyAvailable:     fmt.Sprint(set.Status.NumberAvailable),
+		model.KeyImages:        images(set.Spec.Template.Spec.Containers),
+	})
+}
+
+func jobRow(obj any) model.Row {
+	job, ok := obj.(*batchv1.Job)
+	if !ok {
+		return model.Row{}
+	}
+	want := int32(1)
+	if job.Spec.Completions != nil {
+		want = *job.Spec.Completions
+	}
+	return rowOf(job, jobStatus(job), job.CreationTimestamp.Time, map[string]string{
+		model.KeyCompletions: fmt.Sprintf("%d/%d", job.Status.Succeeded, want),
+		model.KeyDuration:    jobDuration(job),
+		model.KeyImages:      images(job.Spec.Template.Spec.Containers),
+	})
+}
+
+// jobStatus names how a job stands: its conditions first, as they are the
+// controller's own verdict.
+func jobStatus(job *batchv1.Job) string {
+	for _, condition := range job.Status.Conditions {
+		if condition.Status != corev1.ConditionTrue {
+			continue
+		}
+		switch condition.Type {
+		case batchv1.JobComplete:
+			return "Complete"
+		case batchv1.JobFailed:
+			return "Failed"
+		case batchv1.JobSuspended:
+			return "Suspended"
+		}
+	}
+	return "Running"
+}
+
+// jobDuration is how long a job ran, or has run so far.
+func jobDuration(job *batchv1.Job) string {
+	if job.Status.StartTime == nil {
+		return "<none>"
+	}
+	end := time.Now()
+	if job.Status.CompletionTime != nil {
+		end = job.Status.CompletionTime.Time
+	}
+	return duration.HumanDuration(end.Sub(job.Status.StartTime.Time))
+}
+
+func cronJobRow(obj any) model.Row {
+	job, ok := obj.(*batchv1.CronJob)
+	if !ok {
+		return model.Row{}
+	}
+	last := "<none>"
+	if job.Status.LastScheduleTime != nil {
+		last = ageOf(job.Status.LastScheduleTime.Time)
+	}
+	suspended := job.Spec.Suspend != nil && *job.Spec.Suspend
+	status := "Active"
+	switch {
+	case suspended:
+		status = "Suspended"
+	case len(job.Status.Active) == 0:
+		status = "Idle"
+	}
+	return rowOf(job, status, job.CreationTimestamp.Time, map[string]string{
+		model.KeySchedule:     job.Spec.Schedule,
+		model.KeySuspend:      fmt.Sprint(suspended),
+		model.KeyActive:       fmt.Sprint(len(job.Status.Active)),
+		model.KeyLastSchedule: last,
+	})
+}
+
+func serviceRow(obj any) model.Row {
+	service, ok := obj.(*corev1.Service)
+	if !ok {
+		return model.Row{}
+	}
+	clusterIP := service.Spec.ClusterIP
+	if clusterIP == "" {
+		clusterIP = "<none>"
+	}
+	return rowOf(service, string(service.Spec.Type), service.CreationTimestamp.Time, map[string]string{
+		model.KeyType:       string(service.Spec.Type),
+		model.KeyClusterIP:  clusterIP,
+		model.KeyExternalIP: externalAddresses(service),
+		model.KeyPorts:      servicePorts(service.Spec.Ports),
+	})
+}
+
+// externalAddresses lists what a service is reachable at from outside.
+func externalAddresses(service *corev1.Service) string {
+	addresses := append([]string(nil), service.Spec.ExternalIPs...)
+	for _, ingress := range service.Status.LoadBalancer.Ingress {
+		if ingress.IP != "" {
+			addresses = append(addresses, ingress.IP)
+		}
+		if ingress.Hostname != "" {
+			addresses = append(addresses, ingress.Hostname)
+		}
+	}
+	if len(addresses) == 0 {
+		return "<none>"
+	}
+	return strings.Join(addresses, ",")
+}
+
+// servicePorts writes ports as kubectl does: 80/TCP, 443/TCP.
+func servicePorts(ports []corev1.ServicePort) string {
+	names := make([]string, 0, len(ports))
+	for _, port := range ports {
+		names = append(names, fmt.Sprintf("%d/%s", port.Port, port.Protocol))
+	}
+	if len(names) == 0 {
+		return "<none>"
+	}
+	return strings.Join(names, ",")
+}
+
+func ingressRow(obj any) model.Row {
+	ingress, ok := obj.(*networkingv1.Ingress)
+	if !ok {
+		return model.Row{}
+	}
+	class := ingressClass(ingress)
+	if class == "" {
+		class = "<none>"
+	}
+	return rowOf(ingress, ingressClass(ingress), ingress.CreationTimestamp.Time, map[string]string{
+		model.KeyClass:   class,
+		model.KeyHosts:   ingressHosts(ingress),
+		model.KeyAddress: ingressAddress(ingress),
+	})
+}
+
+// ingressClass reads the class an ingress names, in the new field or the old
+// annotation.
+func ingressClass(ingress *networkingv1.Ingress) string {
+	if ingress.Spec.IngressClassName != nil && *ingress.Spec.IngressClassName != "" {
+		return *ingress.Spec.IngressClassName
+	}
+	return ingress.Annotations["kubernetes.io/ingress.class"]
+}
+
+// ingressHosts lists the hosts an ingress answers for.
+func ingressHosts(ingress *networkingv1.Ingress) string {
+	seen := map[string]bool{}
+	hosts := make([]string, 0, len(ingress.Spec.Rules))
+	for _, rule := range ingress.Spec.Rules {
+		if rule.Host == "" || seen[rule.Host] {
+			continue
+		}
+		seen[rule.Host] = true
+		hosts = append(hosts, rule.Host)
+	}
+	if len(hosts) == 0 {
+		return "*"
+	}
+	return strings.Join(hosts, ",")
+}
+
+// ingressAddress lists where an ingress answers.
+func ingressAddress(ingress *networkingv1.Ingress) string {
+	addresses := make([]string, 0, len(ingress.Status.LoadBalancer.Ingress))
+	for _, ingress := range ingress.Status.LoadBalancer.Ingress {
+		if ingress.IP != "" {
+			addresses = append(addresses, ingress.IP)
+		}
+		if ingress.Hostname != "" {
+			addresses = append(addresses, ingress.Hostname)
+		}
+	}
+	if len(addresses) == 0 {
+		return "<none>"
+	}
+	return strings.Join(addresses, ",")
+}
+
+func nodeRow(obj any) model.Row {
+	node, ok := obj.(*corev1.Node)
+	if !ok {
+		return model.Row{}
+	}
+	return rowOf(node, nodeStatus(node), node.CreationTimestamp.Time, map[string]string{
+		model.KeyRoles:      nodeRoles(node),
+		model.KeyVersion:    node.Status.NodeInfo.KubeletVersion,
+		model.KeyInternalIP: nodeAddress(node, corev1.NodeInternalIP),
+	})
+}
+
+// nodeStatus names a node's readiness, and says when it is cordoned, as
+// kubectl does.
+func nodeStatus(node *corev1.Node) string {
+	status := "Unknown"
+	for _, condition := range node.Status.Conditions {
+		if condition.Type != corev1.NodeReady {
+			continue
+		}
+		if condition.Status == corev1.ConditionTrue {
+			status = "Ready"
+		} else {
+			status = "NotReady"
+		}
+	}
+	if node.Spec.Unschedulable && status == "Ready" {
+		return "Ready,SchedulingDisabled"
+	}
+	return status
+}
+
+// nodeRoles lists the roles a node's labels give it.
+func nodeRoles(node *corev1.Node) string {
+	roles := make([]string, 0, 2)
+	for name := range node.Labels {
+		const prefix = "node-role.kubernetes.io/"
+		if role, ok := strings.CutPrefix(name, prefix); ok && role != "" {
+			roles = append(roles, role)
+		}
+	}
+	if len(roles) == 0 {
+		return "<none>"
+	}
+	sort.Strings(roles)
+	return strings.Join(roles, ",")
+}
+
+// nodeAddress reads one address of a node, <none> when it has none.
+func nodeAddress(node *corev1.Node, want corev1.NodeAddressType) string {
+	for _, address := range node.Status.Addresses {
+		if address.Type == want {
+			return address.Address
+		}
+	}
+	return "<none>"
+}
+
+func eventRow(obj any) model.Row {
+	event, ok := obj.(*corev1.Event)
+	if !ok {
+		return model.Row{}
+	}
+	last := eventTime(event)
+	return rowOf(event, event.Type, last, map[string]string{
+		model.KeyReason:   event.Reason,
+		model.KeyObject:   event.InvolvedObject.Kind + "/" + event.InvolvedObject.Name,
+		model.KeyCount:    fmt.Sprint(event.Count),
+		model.KeyMessage:  event.Message,
+		model.KeyLastSeen: ageOf(last),
+	})
+}
+
+// eventTime is when an event last happened: the fields differ between events
+// written by the newer API and those of the old.
+func eventTime(event *corev1.Event) time.Time {
+	switch {
+	case !event.LastTimestamp.IsZero():
+		return event.LastTimestamp.Time
+	case !event.EventTime.IsZero():
+		return event.EventTime.Time
+	default:
+		return event.CreationTimestamp.Time
+	}
+}

@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -20,6 +21,7 @@ type fakeSource struct {
 	sent       bool
 	namespaces []string
 	ns         string
+	kind       string
 	closed     bool
 }
 
@@ -31,36 +33,39 @@ func (f *fakeSource) Take() ([]model.Row, bool) {
 	return f.rows, true
 }
 
+func (f *fakeSource) SetKind(kind string)    { f.kind = kind }
 func (f *fakeSource) SetNamespace(ns string) { f.ns = ns }
 func (f *fakeSource) Namespaces() []string   { return f.namespaces }
 func (f *fakeSource) Synced() bool           { return true }
 func (f *fakeSource) Close() error           { f.closed = true; return nil }
 
-// Pod answers the detail panel with a detail built from the row it holds.
-func (f *fakeSource) Pod(namespace, name string) (model.PodDetail, bool) {
+// Detail answers the panel with a detail built from the row it holds.
+func (f *fakeSource) Detail(namespace, name string) (model.Detail, bool) {
 	for _, row := range f.rows {
-		if row.Namespace == namespace && row.Name == name {
-			return model.PodDetail{
-				Namespace: row.Namespace,
-				Name:      row.Name,
-				Status:    row.Status,
-				Ready:     row.Value(model.KeyReady),
-				Restarts:  int32(number(row.Value(model.KeyRestarts))),
-				Node:      row.Value(model.KeyNode),
-				PodIP:     "10.0.1.7",
-				QoS:       "Burstable",
-				Age:       row.Value(model.KeyAge),
-				Created:   row.Created,
-				Containers: []model.ContainerDetail{{
-					Name: "app", Image: "ghcr.io/example/app:1", State: "Running since 1h", Ready: true,
-				}},
-				Conditions: []model.ConditionDetail{{Type: "Ready", Status: "True"}},
-				Labels:     []model.Label{{Name: "app", Value: row.Name}},
-				YAML:       "apiVersion: v1\nkind: Pod\nmetadata:\n  name: " + row.Name + "\n",
-			}, true
+		if row.Namespace != namespace || row.Name != name {
+			continue
 		}
+		return model.Detail{
+			Kind:      strings.TrimSuffix(f.kind, "s"),
+			Namespace: row.Namespace,
+			Name:      row.Name,
+			Status:    row.Status,
+			Age:       row.Value(model.KeyAge),
+			Created:   row.Created,
+			Fields: []model.Label{
+				{Name: "Ready", Value: row.Value(model.KeyReady)},
+				{Name: "Node", Value: row.Value(model.KeyNode)},
+				{Name: "Pod IP", Value: "10.0.1.7"},
+			},
+			Containers: []model.ContainerDetail{{
+				Name: "app", Image: "ghcr.io/example/app:1", State: "Running since 1h", Ready: true,
+			}},
+			Conditions: []model.ConditionDetail{{Type: "Ready", Status: "True"}},
+			Labels:     []model.Label{{Name: "app", Value: row.Name}},
+			YAML:       "apiVersion: v1\nkind: Pod\nmetadata:\n  name: " + row.Name + "\n",
+		}, true
 	}
-	return model.PodDetail{}, false
+	return model.Detail{}, false
 }
 
 // dialer records what it was asked for and answers with a fresh source, as the
@@ -363,13 +368,97 @@ func TestColumnMenuHidesAColumn(t *testing.T) {
 	if s.sortOrder.Column != model.KeyName {
 		t.Errorf("sort column %q after hiding it, want name", s.sortOrder.Column)
 	}
-	tt := ui.NewTester(s.View, 1280, 800)
+	tt := ui.NewTester(s.View, 1440, 900)
 	if tt.HasText("worker-1") {
 		t.Errorf("hidden node column still shows a node; texts %q", tt.Texts())
 	}
 	for _, column := range s.columns() {
 		if column.ID == model.KeyNode {
 			t.Error("columns still hold the hidden node column")
+		}
+	}
+}
+
+// TestSwitchingKindChangesTheTable walks the catalog, as a click in the sidebar
+// does, and checks that the watch, the rows and the columns follow.
+func TestSwitchingKindChangesTheTable(t *testing.T) {
+	s, d := testState(t)
+	tt := ui.NewTester(s.View, 1440, 900)
+
+	if err := tt.Click("Deployments"); err != nil {
+		t.Fatal(err)
+	}
+	if s.kind != kube.KindDeployments {
+		t.Fatalf("kind %q after clicking Deployments, want Deployments", s.kind)
+	}
+	src := d.last()
+	if src == nil || src.kind != kube.KindDeployments {
+		t.Fatalf("source watches %v, want deployments", src)
+	}
+	if len(s.shown) != 0 {
+		t.Errorf("%d rows kept from the kind left behind, want none", len(s.shown))
+	}
+
+	// The new watch lists, and the table is of the new kind.
+	src.sent = false
+	s.flush()
+	if len(s.shown) == 0 {
+		t.Fatal("no rows after the deployment watch listed")
+	}
+	columns := s.columns()
+	ids := make([]string, 0, len(columns))
+	for _, column := range columns {
+		ids = append(ids, column.ID)
+	}
+	if !slices.Contains(ids, model.KeyReadyReplicas) {
+		t.Errorf("deployment columns %v, want a ready-replicas column", ids)
+	}
+	if slices.Contains(ids, model.KeyRestarts) {
+		t.Errorf("deployment columns %v still hold the pod's restart column", ids)
+	}
+}
+
+func TestEventsSortByWhenTheyHappened(t *testing.T) {
+	s, _ := testState(t)
+	s.setKind(kube.KindEvents)
+
+	if s.sortOrder.Column != model.KeyAge {
+		t.Errorf("events sort by %q, want the age column", s.sortOrder.Column)
+	}
+}
+
+func TestClusterScopedKindDropsTheNamespaceColumn(t *testing.T) {
+	s, _ := testState(t)
+	s.setKind(kube.KindNodes)
+
+	if !s.clusterScoped() {
+		t.Error("nodes should be cluster-scoped")
+	}
+	if s.showNamespaceColumn() {
+		t.Error("nodes show no namespace column")
+	}
+	tt := ui.NewTester(s.View, 1440, 900)
+	if !tt.HasText("cluster-wide") {
+		t.Errorf("filter bar does not say the kind is cluster-wide; texts %q", tt.Texts())
+	}
+}
+
+func TestDetailPanelShowsAnotherKindsFields(t *testing.T) {
+	s, _ := testState(t)
+	s.setKind(kube.KindDeployments)
+	src := s.src.(*fakeSource)
+	src.sent = false
+	s.flush()
+	if len(s.shown) == 0 {
+		t.Fatal("no rows to open")
+	}
+	s.rowIdx = 0
+	s.openDetail()
+
+	tt := ui.NewTester(s.View, 1440, 900)
+	for _, want := range []string{"Overview", "YAML", "Deployment", "Containers"} {
+		if !tt.HasText(want) {
+			t.Errorf("detail panel has no %q; texts %q", want, tt.Texts())
 		}
 	}
 }

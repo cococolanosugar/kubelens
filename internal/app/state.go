@@ -37,6 +37,8 @@ type Source interface {
 	// Take returns the rows to show and whether anything changed since the
 	// last call.
 	Take() ([]model.Row, bool)
+	// SetKind watches another resource kind.
+	SetKind(kind string)
 	// SetNamespace narrows the watch to one namespace, or every namespace
 	// when ns is empty.
 	SetNamespace(ns string)
@@ -45,9 +47,9 @@ type Source interface {
 	// Synced reports whether the watch has listed what it watches: until it
 	// has, an empty table means "not yet".
 	Synced() bool
-	// Pod reads one pod the watch holds, with its YAML, for the detail
-	// panel: called when the panel opens, not per frame.
-	Pod(namespace, name string) (model.PodDetail, bool)
+	// Detail reads one object the watch holds, with its YAML, for the panel:
+	// called when the panel opens, not per frame.
+	Detail(namespace, name string) (model.Detail, bool)
 	// Close stops the watch.
 	Close() error
 }
@@ -99,6 +101,11 @@ type State struct {
 	nsApplied string // the choice the watch was last pointed at
 	ns        string // the namespace watched, empty for all
 
+	// The resource kind the table shows, and the sidebar's catalog of them.
+	kind   string
+	kinds  []kube.Kind
+	groups []kindGroup
+
 	// The rows and the table showing them.
 	rows         []model.Row // every row the watch holds
 	shown        []model.Row // rows after the filter and the sort
@@ -108,30 +115,39 @@ type State struct {
 	sortOrder    ui.SortOrder // the table header writes the sort here
 	sortApplied  ui.SortOrder
 
-	podList    ui.ListState
-	podIdx     int
-	lastPodIdx int
+	rowList    ui.ListState
+	rowIdx     int
+	lastRowIdx int
 	selectedID string
 
-	// The detail panel on the right, open on one pod.
-	detail     *model.PodDetail
+	// The detail panel on the right, open on one object.
+	detail     *model.Detail
 	detailOpen bool
 	detailTab  int
-	drawer     float32 // width of the panel in DIPs, which the divider moves
+	drawer     float32 // width of the panel in DIPs
 	yaml       editor.State
 
 	// Hotbar pins, by context: each is a kind in a namespace.
 	pins    map[string][]Pin
 	pinList ui.ListState
 
-	// Columns the column menu hid, by key. Memory only until the store lands.
-	hidden map[string]bool
+	// Columns the column menu hid, by kind and key. Memory only until the
+	// store lands.
+	hidden map[string]map[string]bool
 
 	status string
 }
 
+// kindGroup is one heading of the sidebar's catalog, with the kinds under it.
+type kindGroup struct {
+	name  string
+	kinds []kube.Kind
+	idx   int // the chosen kind of the group, -1 for none
+	last  int // the choice last acted on
+	list  ui.ListState
+}
+
 // Pin is one hotbar shortcut: a kind in a namespace, empty for every namespace.
-// Only pods are browsable so far, so the kind is always Pods.
 type Pin struct {
 	Kind      string
 	Namespace string
@@ -163,26 +179,116 @@ func newState(load func() ([]kube.Context, string, error), dial Fetcher) *State 
 		results:   make(chan dialResult, 4),
 		nsOptions: []string{allNamespaces},
 		nsValue:   allNamespaces,
-		sortOrder: ui.SortOrder{Column: model.KeyName},
 		drawer:    360,
 		pins:      map[string][]Pin{},
-		hidden:    map[string]bool{},
+		hidden:    map[string]map[string]bool{},
 	}
-	s.yaml = editor.State{ReadOnly: true, Label: "Pod YAML"}
+	s.yaml = editor.State{ReadOnly: true, Label: "YAML"}
 	s.yaml.Buffer = editor.NewBuffer("")
-	s.yaml.Buffer.SetLanguage(editor.LanguageFor("pod.yaml"))
+	s.yaml.Buffer.SetLanguage(editor.LanguageFor("object.yaml"))
 	s.contextList.Selected = &s.contextIdx
-	s.podList.Selected = &s.podIdx
-	s.podList.Sort = &s.sortOrder
-	// Rows come and go as pods do: the list follows the row it chose by ID.
-	s.podList.Key = func(row int) any {
+	s.rowList.Selected = &s.rowIdx
+	s.rowList.Sort = &s.sortOrder
+	// Rows come and go as objects do: the list follows the row it chose by ID.
+	s.rowList.Key = func(row int) any {
 		if row < 0 || row >= len(s.shown) {
 			return nil
 		}
 		return s.shown[row].ID()
 	}
+	s.initKinds()
 	s.reload(load)
 	return s
+}
+
+// initKinds builds the sidebar's catalog and shows the first kind, pods.
+func (s *State) initKinds() {
+	s.kinds = kube.Kinds()
+	s.groups = kindGroups(s.kinds)
+	s.kind = ""
+	s.setKind(kube.KindPods)
+}
+
+// kindGroups lists the catalog: the kinds under their heading, in sidebar
+// order. Each group's list chooses from its own kinds.
+func kindGroups(kinds []kube.Kind) []kindGroup {
+	groups := make([]kindGroup, 0, 3)
+	for _, kind := range kinds {
+		if n := len(groups); n == 0 || groups[n-1].name != kind.Group {
+			groups = append(groups, kindGroup{name: kind.Group, idx: -1, last: -1})
+		}
+		group := &groups[len(groups)-1]
+		group.kinds = append(group.kinds, kind)
+	}
+	for i := range groups {
+		groups[i].list.Selected = &groups[i].idx
+	}
+	return groups
+}
+
+// setKind shows another resource kind: the watch of the kind left behind stops,
+// and its rows stay until the new kind lists.
+func (s *State) setKind(name string) {
+	if name == s.kind {
+		return
+	}
+	kind, ok := s.kindInfo(name)
+	if !ok {
+		return
+	}
+	s.kind = name
+	s.markKindChosen(name)
+	s.closeDetail()
+	s.rows, s.shown, s.rowsDirty = nil, nil, true
+	s.rowIdx, s.lastRowIdx, s.selectedID = -1, -1, ""
+	s.sortOrder = ui.SortOrder{Column: s.defaultSort()}
+	s.status = "showing " + name
+	if s.src != nil {
+		s.src.SetKind(kind.Name)
+	}
+}
+
+// markKindChosen leaves one kind of the catalog chosen, the one shown.
+func (s *State) markKindChosen(name string) {
+	for i := range s.groups {
+		group := &s.groups[i]
+		group.idx = -1
+		for j, kind := range group.kinds {
+			if kind.Name == name {
+				group.idx = j
+			}
+		}
+		group.last = group.idx
+	}
+}
+
+// kindInfo finds a kind by name.
+func (s *State) kindInfo(name string) (kube.Kind, bool) {
+	for _, kind := range s.kinds {
+		if kind.Name == name {
+			return kind, true
+		}
+	}
+	return kube.Kind{}, false
+}
+
+// kindShown is the kind the table shows now.
+func (s *State) kindShown() kube.Kind {
+	kind, _ := s.kindInfo(s.kind)
+	return kind
+}
+
+// clusterScoped reports whether the kind shown lives outside any namespace, as
+// nodes do: the namespace filter does not apply to it.
+func (s *State) clusterScoped() bool { return s.kindShown().ClusterScoped }
+
+// defaultSort is the column a kind's table starts sorted by: events by when
+// they last happened, everything else by name.
+func (s *State) defaultSort() string {
+	if s.kind == kube.KindEvents {
+		return model.KeyAge
+	}
+	return model.KeyName
 }
 
 // reload fills the context list from load.
@@ -252,7 +358,7 @@ func (s *State) connect(name string) {
 	}
 	s.phase, s.connErr = phaseConnecting, ""
 	s.rows, s.shown, s.rowsDirty = nil, nil, true
-	s.podIdx, s.lastPodIdx, s.selectedID = -1, -1, ""
+	s.rowIdx, s.lastRowIdx, s.selectedID = -1, -1, ""
 	s.closeDetail()
 	s.status = "connecting to " + name + "…"
 	ctx, dial := s.ctx, s.dial
@@ -292,6 +398,10 @@ func (s *State) applyDial(r dialResult) {
 	if !slices.Contains(s.nsOptions, s.nsValue) {
 		s.nsValue = allNamespaces
 	}
+	// The fresh connection watches pods until it is told otherwise.
+	if s.kind != kube.KindPods {
+		r.src.SetKind(s.kind)
+	}
 	s.watchNamespace(true)
 	s.status = ""
 }
@@ -313,7 +423,7 @@ func (s *State) watchNamespace(force bool) {
 	}
 	// The rows of the namespace left behind do not belong in the new table.
 	s.rows, s.shown, s.rowsDirty = nil, nil, true
-	s.podIdx, s.lastPodIdx, s.selectedID = -1, -1, ""
+	s.rowIdx, s.lastRowIdx, s.selectedID = -1, -1, ""
 	s.closeDetail()
 	s.nsApplied = s.nsValue
 }
@@ -369,11 +479,11 @@ func (s *State) refresh() {
 	s.shown = shown
 	s.rowsDirty = false
 
-	if s.podIdx >= len(s.shown) {
-		s.podIdx = len(s.shown) - 1
+	if s.rowIdx >= len(s.shown) {
+		s.rowIdx = len(s.shown) - 1
 	}
-	if s.podIdx < -1 {
-		s.podIdx = -1
+	if s.rowIdx < -1 {
+		s.rowIdx = -1
 	}
 }
 
@@ -384,23 +494,39 @@ func matches(row model.Row, query string) bool {
 		strings.Contains(strings.ToLower(row.Namespace), query)
 }
 
-// compare orders two rows by a column's key: counts as numbers, age by
-// creation, names and states as text.
+// compare orders two rows by a column's key: counts, shares and durations as
+// numbers, age by creation, everything else as text.
 func compare(a, b model.Row, key string) int {
 	switch key {
-	case model.KeyRestarts:
-		return cmp.Compare(number(a.Value(key)), number(b.Value(key)))
-	case model.KeyAge:
+	case model.KeyAge, model.KeyLastSeen:
 		return a.Created.Compare(b.Created)
 	case model.KeyNamespace:
 		return strings.Compare(a.Namespace, b.Namespace)
-	case model.KeyStatus:
-		return strings.Compare(a.Status, b.Status)
-	case model.KeyReady:
-		return cmp.Compare(readyRatio(a), readyRatio(b))
-	default:
-		return strings.Compare(a.Name, b.Name)
 	}
+	left, right := a.Value(key), b.Value(key)
+	if l, ok := sortValue(left); ok {
+		if r, ok := sortValue(right); ok {
+			return cmp.Compare(l, r)
+		}
+	}
+	return strings.Compare(left, right)
+}
+
+// sortValue reads a cell as a number when it is one: a count, a "ready/total"
+// share, or a duration as kubectl writes it. Cells that are not numbers sort as
+// text.
+func sortValue(cell string) (float64, bool) {
+	if n, err := strconv.ParseFloat(cell, 64); err == nil {
+		return n, true
+	}
+	if ready, total, ok := strings.Cut(cell, "/"); ok {
+		first, err1 := strconv.ParseFloat(ready, 64)
+		second, err2 := strconv.ParseFloat(total, 64)
+		if err1 == nil && err2 == nil && second > 0 {
+			return first / second, true
+		}
+	}
+	return 0, false
 }
 
 // number reads a count cell, zero when it is not one.
@@ -410,19 +536,6 @@ func number(s string) int {
 		return 0
 	}
 	return n
-}
-
-// readyRatio reads a "ready/total" cell as the share of containers that run.
-func readyRatio(row model.Row) float64 {
-	ready, total, ok := strings.Cut(row.Value(model.KeyReady), "/")
-	if !ok {
-		return 0
-	}
-	all := number(total)
-	if all == 0 {
-		return 0
-	}
-	return float64(number(ready)) / float64(all)
 }
 
 // activate makes context i the one the window looks at, and connects to it.
@@ -439,11 +552,11 @@ func (s *State) activate(i int) {
 
 // selectRow records the chosen row, for the detail panel and the status line.
 func (s *State) selectRow() {
-	if s.podIdx < 0 || s.podIdx >= len(s.shown) {
+	if s.rowIdx < 0 || s.rowIdx >= len(s.shown) {
 		s.selectedID = ""
 		return
 	}
-	row := s.shown[s.podIdx]
+	row := s.shown[s.rowIdx]
 	s.selectedID = row.ID()
 	s.status = fmt.Sprintf("%s · %s", row.Name, row.Status)
 }
@@ -461,14 +574,14 @@ func (s *State) synced() bool { return s.src != nil && s.src.Synced() }
 
 // ── The detail panel ─────────────────────────────────────────────────────
 
-// openDetail reads the chosen pod into the panel. A click on another row while
-// the panel is open reads that one instead.
+// openDetail reads the chosen object into the panel. A click on another row
+// while the panel is open reads that one instead.
 func (s *State) openDetail() {
-	if s.src == nil || s.podIdx < 0 || s.podIdx >= len(s.shown) {
+	if s.src == nil || s.rowIdx < 0 || s.rowIdx >= len(s.shown) {
 		return
 	}
-	row := s.shown[s.podIdx]
-	detail, ok := s.src.Pod(row.Namespace, row.Name)
+	row := s.shown[s.rowIdx]
+	detail, ok := s.src.Detail(row.Namespace, row.Name)
 	if !ok {
 		s.status = row.Name + " is gone from the cluster"
 		return
@@ -477,14 +590,14 @@ func (s *State) openDetail() {
 	s.yaml.Buffer.Reset(detail.YAML)
 }
 
-// refreshDetail follows the open pod as the watch brings new versions of it,
-// and closes the panel when the pod goes away. The YAML buffer is only reset
-// when the object really changed, so a scroll position survives a no-op frame.
+// refreshDetail follows the open object as the watch brings new versions of it,
+// and closes the panel when it goes away. The YAML buffer is only reset when
+// the object really changed, so a scroll position survives a no-op frame.
 func (s *State) refreshDetail() {
 	if !s.detailOpen || s.detail == nil || s.src == nil {
 		return
 	}
-	detail, ok := s.src.Pod(s.detail.Namespace, s.detail.Name)
+	detail, ok := s.src.Detail(s.detail.Namespace, s.detail.Name)
 	if !ok {
 		s.closeDetail()
 		return
@@ -520,7 +633,7 @@ func (s *State) ensurePins() {
 // in memory until the store lands, so it starts over with the window.
 func (s *State) pinCurrent() {
 	s.ensurePins()
-	pin := Pin{Kind: "Pods", Namespace: s.ns}
+	pin := Pin{Kind: s.kind, Namespace: s.ns}
 	pins := s.currentPins()
 	if slices.Contains(pins, pin) {
 		s.status = "already pinned"
@@ -530,17 +643,21 @@ func (s *State) pinCurrent() {
 	s.status = "pinned " + pinLabel(pin)
 }
 
-// applyPin points the namespace filter at a pin's namespace.
+// applyPin shows a pin's kind and namespace.
 func (s *State) applyPin(i int) {
 	pins := s.currentPins()
 	if i < 0 || i >= len(pins) {
 		return
 	}
-	s.nsValue = allNamespaces
-	if pins[i].Namespace != "" {
-		s.nsValue = pins[i].Namespace
+	pin := pins[i]
+	if pin.Kind != s.kind {
+		s.setKind(pin.Kind)
 	}
-	s.status = "hotbar: " + pinLabel(pins[i])
+	s.nsValue = allNamespaces
+	if pin.Namespace != "" {
+		s.nsValue = pin.Namespace
+	}
+	s.status = "hotbar: " + pinLabel(pin)
 }
 
 // removePin drops a pin from the hotbar.
@@ -568,7 +685,7 @@ func pinNamespaceLabel(ns string) string {
 
 // ── The columns ──────────────────────────────────────────────────────────
 
-// columnDef is a column the pod table can show.
+// columnDef is a column a kind's table can show.
 type columnDef struct {
 	Key      string
 	Title    string
@@ -578,29 +695,126 @@ type columnDef struct {
 	Required bool
 }
 
-// podColumns are every column the pod table can show, in the order it shows
-// them. The namespace joins them only while the watch covers every namespace.
-var podColumns = []columnDef{
-	// The name takes the room the fixed columns leave, and gives way to them
-	// when the detail panel takes part of the window.
-	{Key: model.KeyName, Title: "Name", MinWidth: 120, Required: true},
-	{Key: model.KeyReady, Title: "Ready", Width: 64},
-	{Key: model.KeyStatus, Title: "Status", Width: 150},
-	{Key: model.KeyRestarts, Title: "Restarts", Width: 76, Align: ui.End},
-	{Key: model.KeyAge, Title: "Age", Width: 64, Align: ui.End},
-	{Key: model.KeyNode, Title: "Node", Width: 120},
-	{Key: model.KeyNamespace, Title: "Namespace", Width: 130},
+// nameColumn is the first column every kind has: the object's name, which takes
+// the room the fixed columns leave and gives way to them when the detail panel
+// takes part of the window.
+var nameColumn = columnDef{Key: model.KeyName, Title: "Name", MinWidth: 120, Required: true}
+
+// ageColumn is the age column most kinds end with.
+var ageColumn = columnDef{Key: model.KeyAge, Title: "Age", Width: 64, Align: ui.End}
+
+// columnsByKind lists every column each kind's table can show, in order. The
+// rows carry the values, keyed the same way (internal/model).
+var columnsByKind = map[string][]columnDef{
+	kube.KindPods: {
+		nameColumn,
+		{Key: model.KeyReady, Title: "Ready", Width: 64},
+		{Key: model.KeyStatus, Title: "Status", Width: 150},
+		{Key: model.KeyRestarts, Title: "Restarts", Width: 76, Align: ui.End},
+		ageColumn,
+		{Key: model.KeyNode, Title: "Node", Width: 120},
+	},
+	kube.KindDeployments: {
+		nameColumn,
+		{Key: model.KeyStatus, Title: "Status", Width: 140},
+		{Key: model.KeyReadyReplicas, Title: "Ready", Width: 70},
+		{Key: model.KeyUpToDate, Title: "Up-to-date", Width: 104, Align: ui.End},
+		{Key: model.KeyAvailable, Title: "Available", Width: 84, Align: ui.End},
+		ageColumn,
+	},
+	kube.KindStatefulSets: {
+		nameColumn,
+		{Key: model.KeyStatus, Title: "Status", Width: 120},
+		{Key: model.KeyReadyReplicas, Title: "Ready", Width: 70},
+		{Key: model.KeyCurrent, Title: "Current", Width: 80, Align: ui.End},
+		ageColumn,
+	},
+	kube.KindDaemonSets: {
+		nameColumn,
+		{Key: model.KeyStatus, Title: "Status", Width: 120},
+		{Key: model.KeyDesired, Title: "Desired", Width: 76, Align: ui.End},
+		{Key: model.KeyCurrent, Title: "Current", Width: 76, Align: ui.End},
+		{Key: model.KeyReadyReplicas, Title: "Ready", Width: 70},
+		{Key: model.KeyUpToDate, Title: "Up-to-date", Width: 104, Align: ui.End},
+		ageColumn,
+	},
+	kube.KindJobs: {
+		nameColumn,
+		{Key: model.KeyStatus, Title: "Status", Width: 110},
+		{Key: model.KeyCompletions, Title: "Completions", Width: 100},
+		{Key: model.KeyDuration, Title: "Duration", Width: 90, Align: ui.End},
+		ageColumn,
+	},
+	kube.KindCronJobs: {
+		nameColumn,
+		{Key: model.KeyStatus, Title: "Status", Width: 110},
+		{Key: model.KeySchedule, Title: "Schedule", Width: 120},
+		{Key: model.KeySuspend, Title: "Suspend", Width: 80},
+		{Key: model.KeyActive, Title: "Active", Width: 70, Align: ui.End},
+		{Key: model.KeyLastSchedule, Title: "Last schedule", Width: 100, Align: ui.End},
+		ageColumn,
+	},
+	kube.KindServices: {
+		nameColumn,
+		{Key: model.KeyStatus, Title: "Type", Width: 110},
+		{Key: model.KeyClusterIP, Title: "Cluster-IP", Width: 130},
+		{Key: model.KeyExternalIP, Title: "External-IP", Width: 130},
+		{Key: model.KeyPorts, Title: "Ports", Width: 140},
+		ageColumn,
+	},
+	kube.KindIngresses: {
+		nameColumn,
+		{Key: model.KeyStatus, Title: "Class", Width: 100},
+		{Key: model.KeyHosts, Title: "Hosts", Width: 220},
+		{Key: model.KeyAddress, Title: "Address", Width: 140},
+		ageColumn,
+	},
+	kube.KindNodes: {
+		nameColumn,
+		{Key: model.KeyStatus, Title: "Status", Width: 180},
+		{Key: model.KeyRoles, Title: "Roles", Width: 110},
+		{Key: model.KeyVersion, Title: "Version", Width: 100},
+		{Key: model.KeyInternalIP, Title: "Internal-IP", Width: 120},
+		ageColumn,
+	},
+	kube.KindEvents: {
+		nameColumn,
+		{Key: model.KeyStatus, Title: "Type", Width: 84},
+		{Key: model.KeyReason, Title: "Reason", Width: 120},
+		{Key: model.KeyObject, Title: "Object", Width: 170},
+		{Key: model.KeyCount, Title: "Count", Width: 64, Align: ui.End},
+		{Key: model.KeyMessage, Title: "Message", Width: 320},
+		ageColumn,
+	},
 }
 
-// columns are the columns the table shows now: the ones not hidden, and the
-// namespace only while the watch covers every namespace.
+// hiddenFor lists the columns the column menu hid for a kind.
+func (s *State) hiddenFor(kind string) map[string]bool {
+	if s.hidden == nil {
+		s.hidden = map[string]map[string]bool{}
+	}
+	hidden := s.hidden[kind]
+	if hidden == nil {
+		hidden = map[string]bool{}
+		s.hidden[kind] = hidden
+	}
+	return hidden
+}
+
+// columns are the columns the table shows now: the kind's own, less the ones
+// hidden, with the namespace while the watch covers every namespace of a kind
+// that has one.
 func (s *State) columns() []ui.TableColumn {
-	columns := make([]ui.TableColumn, 0, len(podColumns))
-	for _, def := range podColumns {
-		if def.Key == model.KeyNamespace && s.ns != "" {
-			continue
-		}
-		if s.hidden[def.Key] {
+	defs := columnsByKind[s.kind]
+	hidden := s.hiddenFor(s.kind)
+	columns := make([]ui.TableColumn, 0, len(defs)+1)
+	if s.showNamespaceColumn() {
+		columns = append(columns, ui.TableColumn{
+			Title: "Namespace", ID: model.KeyNamespace, Width: 130, Sortable: true,
+		})
+	}
+	for _, def := range defs {
+		if hidden[def.Key] {
 			continue
 		}
 		columns = append(columns, ui.TableColumn{
@@ -615,11 +829,22 @@ func (s *State) columns() []ui.TableColumn {
 	return columns
 }
 
-// toggleColumn shows or hides a column. Hiding the column the table is sorted
-// by hands the sort back to the name, so the order stays visible.
+// showNamespaceColumn reports whether the table shows namespaces: a namespaced
+// kind seen across every namespace, unless the column menu hid it.
+func (s *State) showNamespaceColumn() bool {
+	if s.clusterScoped() || s.ns != "" {
+		return false
+	}
+	return !s.hiddenFor(s.kind)[model.KeyNamespace]
+}
+
+// toggleColumn shows or hides a column of the kind shown. Hiding the column the
+// table is sorted by hands the sort back to the name, so the order stays
+// visible.
 func (s *State) toggleColumn(key string) {
-	s.hidden[key] = !s.hidden[key]
-	if s.hidden[key] && s.sortOrder.Column == key {
-		s.sortOrder = ui.SortOrder{Column: model.KeyName}
+	hidden := s.hiddenFor(s.kind)
+	hidden[key] = !hidden[key]
+	if hidden[key] && s.sortOrder.Column == key {
+		s.sortOrder = ui.SortOrder{Column: s.defaultSort()}
 	}
 }

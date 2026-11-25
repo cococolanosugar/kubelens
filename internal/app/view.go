@@ -2,6 +2,7 @@ package app
 
 import (
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -89,18 +90,41 @@ func (s *State) sidebar(c *ui.Context) {
 			}
 		}
 		ui.Divider(c)
-		ui.Text(c, "WORKLOADS").FontSize(10).Bold().TextColor(t.TextMuted).Padding(10, 14, 4, 14)
-		for _, kind := range []string{"Pods", "Deployments", "Services", "Nodes"} {
-			row := ui.Text(c, kind).FontSize(13).Padding(4, 14)
-			if kind == "Pods" {
-				row.TextColor(t.Text)
-			} else {
-				row.TextColor(t.TextMuted.Alpha(0.55))
-			}
-		}
+		s.catalog(c)
 		ui.Divider(c)
 		s.hotbar(c)
 	})
+}
+
+// catalog lists the kinds the window browses, under their headings. Each group
+// is a list of its own, so the keyboard walks it, and one kind of the whole
+// catalog is chosen at a time.
+func (s *State) catalog(c *ui.Context) {
+	t := c.Theme()
+	for i := range s.groups {
+		group := &s.groups[i]
+		ui.Text(c, strings.ToUpper(group.name)).FontSize(10).Bold().
+			TextColor(t.TextMuted).Padding(10, 14, 4, 14)
+		ui.List(c, &group.list, len(group.kinds), func(j int) { s.kindRow(c, group, j) })
+		// A click on a row leaves the click to the list, which writes the
+		// choice into idx; the view reacts to the change here.
+		if group.idx != group.last {
+			group.last = group.idx
+			s.setKind(group.kinds[group.idx].Name)
+		}
+	}
+}
+
+// kindRow shows one kind of the catalog, the chosen one in a heavier weight.
+func (s *State) kindRow(c *ui.Context, group *kindGroup, j int) {
+	if j < 0 || j >= len(group.kinds) {
+		return
+	}
+	kind := group.kinds[j]
+	text := ui.Text(c, kind.Name).FontSize(13).Padding(4, 14).SingleLine()
+	if kind.Name == s.kind {
+		text.FontWeight(600)
+	}
 }
 
 // hotbar is the list of pinned shortcuts under the kinds: a kind in a
@@ -185,29 +209,39 @@ func (s *State) main(c *ui.Context) {
 func (s *State) filterBar(c *ui.Context) {
 	t := c.Theme()
 	ui.Row(c).Padding(8, 12).Gap(10).AlignItems(ui.Center).Children(func() {
-		if s.phase == phaseLive && len(s.nsOptions) > 1 {
+		switch {
+		case s.clusterScoped():
+			ui.Text(c, "cluster-wide").FontSize(12).TextColor(t.TextMuted)
+		case s.phase == phaseLive && len(s.nsOptions) > 1:
 			ui.Select(c, &s.nsValue, s.nsOptions).Width(200).Label("Namespace")
-		} else {
+		default:
 			ui.Text(c, s.namespaceLabel()).FontSize(12).TextColor(t.TextMuted)
 		}
-		ui.SearchField(c, &s.query).Width(220).Label("Filter pods")
+		ui.SearchField(c, &s.query).Width(220).Label("Filter " + strings.ToLower(s.kind))
 		s.columnsMenu(c)
 		ui.Spacer(c)
 		if s.phase == phaseLive {
-			ui.Text(c, fmt.Sprintf("%d of %d pods", len(s.shown), len(s.rows))).FontSize(11).TextColor(t.TextMuted)
+			ui.Text(c, fmt.Sprintf("%d of %d %s", len(s.shown), len(s.rows), strings.ToLower(s.kind))).
+				FontSize(11).TextColor(t.TextMuted)
 		}
 	})
 }
 
-// columnsMenu lists every column with a check mark, which hides or shows it.
-// The name stays: a table of unnamed rows says nothing.
+// columnsMenu lists the kind's columns with a check mark, which hides or shows
+// the column. The name stays: a table of unnamed rows says nothing.
 func (s *State) columnsMenu(c *ui.Context) {
 	if s.phase != phaseLive {
 		return
 	}
 	ui.MenuButton(c, "Columns", func(m *ui.Menu) {
-		for _, def := range podColumns {
-			item := m.Item(def.Title).Checked(!s.hidden[def.Key])
+		if !s.clusterScoped() {
+			item := m.Item("Namespace").Checked(!s.hiddenFor(s.kind)[model.KeyNamespace])
+			if item.Chosen() {
+				s.toggleColumn(model.KeyNamespace)
+			}
+		}
+		for _, def := range columnsByKind[s.kind] {
+			item := m.Item(def.Title).Checked(!s.hiddenFor(s.kind)[def.Key])
 			if def.Required {
 				item.Disabled(true)
 			}
@@ -226,11 +260,11 @@ func (s *State) body(c *ui.Context) {
 	case s.phase == phaseError:
 		s.connectError(c)
 	case s.phase == phaseConnecting:
-		s.note(c, "Connecting to "+s.active+"…", "Reading namespaces and pods from the cluster.")
+		s.note(c, "Connecting to "+s.active+"…", "Reading namespaces and "+strings.ToLower(s.kind)+" from the cluster.")
 	case !s.synced():
 		s.waiting(c)
 	case len(s.rows) == 0:
-		s.note(c, "No pods here", s.noPodsHint())
+		s.note(c, "No "+strings.ToLower(s.kind)+" here", s.noRowsHint())
 	case len(s.shown) == 0:
 		s.note(c, "Nothing matches this filter", "Clear the filter or choose another namespace.")
 	default:
@@ -239,25 +273,31 @@ func (s *State) body(c *ui.Context) {
 }
 
 // waiting explains a live connection whose watch has not listed yet: a big
-// cluster takes a moment, and credentials that may not list pods never finish.
+// cluster takes a moment, and credentials that may not list never finish.
 func (s *State) waiting(c *ui.Context) {
+	kind := strings.ToLower(s.kind)
 	if time.Since(s.connectedAt) < 5*time.Second {
-		s.note(c, "Loading pods…", "The cluster is listing "+s.namespaceLabel()+".")
+		s.note(c, "Loading "+kind+"…", "The cluster is listing "+kind+" in "+s.namespaceLabel()+".")
 		return
 	}
-	s.note(c, "The cluster has not listed pods", "Your credentials may not allow listing pods in this context, or the watch keeps failing. Try kubectl auth can-i list pods here.")
+	s.note(c, "The cluster has not listed "+kind,
+		"Your credentials may not allow listing "+kind+" in this context, or the watch keeps failing. Try kubectl auth can-i list "+kind+" here.")
 }
 
-// noPodsHint explains an empty table, including the cluster that will not list
-// pods at all (DESIGN §8: say what is missing, do not shout an error).
-func (s *State) noPodsHint() string {
+// noRowsHint explains an empty table, including the cluster that will not list
+// the kind at all (DESIGN §8: say what is missing, do not shout an error).
+func (s *State) noRowsHint() string {
+	kind := strings.ToLower(s.kind)
 	if s.nsWarning != "" {
-		return "The cluster did not let Kubelens list pods: " + s.nsWarning
+		return "The cluster did not let Kubelens list " + kind + ": " + s.nsWarning
+	}
+	if s.clusterScoped() {
+		return "The cluster has no " + kind + "."
 	}
 	if s.ns == "" {
-		return "The cluster has no pods in any namespace you may see."
+		return "The cluster has no " + kind + " in any namespace you may see."
 	}
-	return "Namespace " + s.ns + " has no pods. Choose another namespace above."
+	return "Namespace " + s.ns + " has no " + kind + ". Choose another namespace above."
 }
 
 // table is the pod table.
@@ -265,15 +305,15 @@ func (s *State) table(c *ui.Context) {
 	columns := s.columns()
 	// A double click or Enter opens the panel, as a single click only chooses
 	// the row: opening on every click would flash the panel as one scans.
-	if ui.Table(c, &s.podList, columns, len(s.shown), func(row, col int) {
+	if ui.Table(c, &s.rowList, columns, len(s.shown), func(row, col int) {
 		s.cell(c, row, columns[col].ID)
 	}).Grow(1).Submitted() {
 		s.openDetail()
 	}
-	// The table owns clicks and writes the row into podIdx; the view reacts to
+	// The table owns clicks and writes the row into rowIdx; the view reacts to
 	// the change here, as the context list does.
-	if s.podIdx != s.lastPodIdx {
-		s.lastPodIdx = s.podIdx
+	if s.rowIdx != s.lastRowIdx {
+		s.lastRowIdx = s.rowIdx
 		s.selectRow()
 		if s.detailOpen {
 			s.openDetail()
@@ -325,9 +365,9 @@ func (s *State) statusBar(c *ui.Context) {
 	t := c.Theme()
 	ui.Row(c).Padding(4, 12).Gap(6).AlignItems(ui.Center).Children(func() {
 		ui.Text(c, "●").FontSize(8).TextColor(phaseColor(t, s.phase))
-		line := s.phaseName() + " · " + s.contextName() + " · " + s.namespaceLabel()
+		line := s.phaseName() + " · " + s.contextName() + " · " + s.kind
 		if s.phase == phaseLive {
-			line += fmt.Sprintf(" · %d pods", len(s.rows))
+			line += fmt.Sprintf(" · %d %s", len(s.rows), strings.ToLower(s.kind))
 		}
 		ui.Text(c, line).FontSize(11).TextColor(t.TextMuted).SingleLine()
 		ui.Spacer(c)
@@ -359,8 +399,8 @@ func (s *State) contextName() string {
 
 // ── The detail panel ─────────────────────────────────────────────────────
 
-// detailPanel shows the chosen pod: its headline state, an overview of it and
-// its YAML, which the divider beside it may widen.
+// detailPanel shows the chosen object: its headline state, an overview of it
+// and its YAML.
 func (s *State) detailPanel(c *ui.Context) {
 	t := c.Theme()
 	detail := s.detail
@@ -376,8 +416,11 @@ func (s *State) detailPanel(c *ui.Context) {
 		})
 		ui.Row(c).Padding(0, 12, 8, 12).Gap(8).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, "●").FontSize(8).TextColor(statusColor(t, detail.Status))
+			ui.Text(c, detail.Kind).FontSize(11).TextColor(t.TextMuted).SingleLine()
 			ui.Text(c, detail.Status).FontSize(12).SingleLine()
-			ui.Text(c, detail.Namespace).FontSize(11).TextColor(t.TextMuted).SingleLine()
+			if detail.Namespace != "" {
+				ui.Text(c, detail.Namespace).FontSize(11).TextColor(t.TextMuted).SingleLine()
+			}
 			ui.Spacer(c)
 			ui.Text(c, detail.Age).FontSize(11).TextColor(t.TextMuted)
 		})
@@ -391,7 +434,8 @@ func (s *State) detailPanel(c *ui.Context) {
 	})
 }
 
-// overview lists the pod's fields, containers, conditions and labels.
+// overview lists the object's fields, its containers and conditions (a pod's
+// own) and its labels.
 func (s *State) overview(c *ui.Context) {
 	detail := s.detail
 	if detail == nil {
@@ -400,31 +444,29 @@ func (s *State) overview(c *ui.Context) {
 	t := c.Theme()
 	ui.Scroll(c).Grow(1).Children(func() {
 		ui.Column(c).Padding(12, 14).Gap(5).Children(func() {
-			s.field(c, "Node", detail.Node)
-			s.field(c, "Pod IP", detail.PodIP)
-			s.field(c, "Host IP", detail.HostIP)
-			s.field(c, "QoS", detail.QoS)
-			s.field(c, "Service account", detail.ServiceAccount)
-			s.field(c, "Ready", detail.Ready)
-			s.field(c, "Restarts", fmt.Sprint(detail.Restarts))
+			for _, field := range detail.Fields {
+				s.field(c, field.Name, field.Value)
+			}
 			s.field(c, "Created", detail.Created.Format("2006-01-02 15:04:05"))
 
-			s.section(c, "Containers")
-			for _, container := range detail.Containers {
-				ui.Column(c).Gap(2).Padding(4, 0, 6, 0).Children(func() {
-					ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-						dot := t.Warning
-						if container.Ready {
-							dot = t.Success
-						}
-						ui.Text(c, "●").FontSize(8).TextColor(dot)
-						ui.Text(c, container.Name).FontSize(12).Bold().Grow(1).SingleLine()
-						ui.Text(c, fmt.Sprintf("%d restarts", container.Restarts)).
-							FontSize(11).TextColor(t.TextMuted)
+			if len(detail.Containers) > 0 {
+				s.section(c, "Containers")
+				for _, container := range detail.Containers {
+					ui.Column(c).Gap(2).Padding(4, 0, 6, 0).Children(func() {
+						ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+							dot := t.Warning
+							if container.Ready {
+								dot = t.Success
+							}
+							ui.Text(c, "●").FontSize(8).TextColor(dot)
+							ui.Text(c, container.Name).FontSize(12).Bold().Grow(1).SingleLine()
+							ui.Text(c, fmt.Sprintf("%d restarts", container.Restarts)).
+								FontSize(11).TextColor(t.TextMuted)
+						})
+						ui.Text(c, container.Image).FontSize(11).TextColor(t.TextMuted).SingleLine()
+						ui.Text(c, container.State).FontSize(11).TextColor(t.TextMuted).SingleLine()
 					})
-					ui.Text(c, container.Image).FontSize(11).TextColor(t.TextMuted).SingleLine()
-					ui.Text(c, container.State).FontSize(11).TextColor(t.TextMuted).SingleLine()
-				})
+				}
 			}
 
 			if len(detail.Conditions) > 0 {
@@ -450,12 +492,13 @@ func (s *State) overview(c *ui.Context) {
 	})
 }
 
-// field is one label and its value in the panel.
+// field is one label and its value in the panel. The value wraps: a message or
+// a list of images is longer than the panel is wide.
 func (s *State) field(c *ui.Context, label, value string) {
 	t := c.Theme()
 	ui.Row(c).Gap(10).AlignItems(ui.Start).Children(func() {
-		ui.Text(c, label).FontSize(11).TextColor(t.TextMuted).Width(92)
-		ui.Text(c, value).FontSize(12).Grow(1).SingleLine()
+		ui.Text(c, label).FontSize(11).TextColor(t.TextMuted).Width(92).Shrink(0)
+		ui.Text(c, value).FontSize(12).Grow(1)
 	})
 }
 
@@ -484,18 +527,20 @@ func phaseColor(t *ui.Theme, p phase) ui.Color {
 	}
 }
 
-// statusColor colors a pod's state the way a status pill would: running green,
-// broken red, waiting amber, done muted.
+// statusColor colors a state the way a status pill would: what works is green,
+// what waits is amber, what is done or idle is muted, and anything else is a
+// reason to look.
 func statusColor(t *ui.Theme, status string) ui.Color {
 	switch status {
-	case "Running", "Completed":
+	case "Running", "Available", "Ready", "Complete", "Succeeded", "Completed", "Normal":
 		return t.Success
-	case "Pending", "ContainerCreating", "PodInitializing", "Terminating", "Unknown":
+	case "Pending", "Progressing", "Terminating", "ContainerCreating", "PodInitializing",
+		"Warning", "Ready,SchedulingDisabled", "Running,SchedulingDisabled":
 		return t.Warning
-	case "Succeeded":
+	case "Idle", "Suspended", "Unknown", "ClusterIP", "NodePort", "LoadBalancer", "ExternalName", "":
 		return t.TextMuted
 	}
 	// Everything else is a reason to look: CrashLoopBackOff, ImagePullBackOff,
-	// Evicted, Error, OOMKilled…
+	// Evicted, Error, OOMKilled, NotReady, Unavailable, Failed…
 	return t.Danger
 }

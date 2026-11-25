@@ -181,6 +181,11 @@ docs/DESIGN.md          架构事实来源
   - 列设置：`Columns` 菜单按列勾选，Name 不可隐藏；隐藏当前排序列时排序回落到 Name。
   - 默认窗口从 1280×800 调到 **1440×900**：开抽屉时 380 宽的面板 + 表格才都放得下。
 - **框架版本注意**：仓库锁 mygo **v0.10.0**（`go.mod`），而 `D:\work\github\mygo` 的源码比这个 tag 新（有 `SplitSecond`、`ui.Split(...).SplitSecond()` 等）。写代码时**以 v0.10.0 实际编译结果为准**，不要照抄本地源码的文档；例如可分栏宽度目前只能给固定宽度，抽屉做不了拖拽（升级 mygo 后再做）。
+- **M1c 已完成（10 种资源）**：`internal/kube/kinds.go` 是一张 kind 表——每种资源声明 `Object`（informer 解码用）、`Watch`（typed client 的 list/watch）、`Row`（表格行）和 `Detail`（面板）；`internal/app` 的侧栏 Catalog 按 `Workloads / Network / Cluster` 分组渲染，切 kind 即切 watch。
+  - 已接：Pods、Deployments、StatefulSets、DaemonSets、Jobs、CronJobs、Services、Ingresses、Nodes（cluster-scoped，无命名空间过滤）、Events（按最后发生时间排序）。
+  - 列定义在 `internal/app/state.go` 的 `columnsByKind`，每种资源一套；列设置按 kind 分别记忆（仍在内存里）。
+  - 详情面板是通用的：`model.Detail` = 头部（kind/状态/年龄）+ `Fields`（每种资源自己给的标签值）+ 容器/条件（Pod 专有）+ 标签 + YAML。
+  - 排序是通用的：数字、"ready/total" 比例按数值排，`age`/`lastseen` 按创建（事件是最后发生）时间排，其余按文本。
 - 下一步：M2（日志 tail / 终端 / port-forward / 写操作 / YAML apply→diff）与把 Hotbar、列设置接进 `internal/store`。
 - **实测**（M1 后）：`go tool mygo build` → `Kubelens.exe` **35.0 MB** + 安装包 8.4 MB；窗口启动后工作集 **86 MB**（DESIGN §10 的目标是包体 <30 MB、空闲内存 <100 MB）。包体超了 5 MB（client-go + 反射解码），M4 打包阶段一起处理：减依赖、`-ldflags` 裁剪、或安装包层面压缩。
 - 本机 `~/.kube/config` 里只有 `docker-desktop`（127.0.0.1:52327，Docker Desktop 没起时连不上），联调时注意；不要提交。

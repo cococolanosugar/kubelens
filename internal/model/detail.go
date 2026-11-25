@@ -2,36 +2,35 @@ package model
 
 import "time"
 
-// PodDetail is what the detail panel shows of one pod. The data layer fills it
-// once when the panel opens, rather than per frame, so the view only lays out
-// strings it was given.
-type PodDetail struct {
+// Detail is what the detail panel shows of one object, whatever kind it is: the
+// parts every kind has, the fields that kind adds, and its YAML. The data layer
+// fills it once when the panel opens, rather than per frame, so the view only
+// lays out strings it was given.
+type Detail struct {
+	// Kind is the object's kind, as the panel titles it: "Pod", "Deployment".
+	Kind      string
 	Namespace string
 	Name      string
 
-	// Headline state, as the table's status column shows it.
-	Status   string
-	Ready    string
-	Restarts int32
-
-	Node           string
-	PodIP          string
-	HostIP         string
-	QoS            string
-	ServiceAccount string
-
-	Created time.Time
+	// Status is the headline state, as a table's status column shows it.
+	Status string
+	// Age is how long ago the object was created, and Created when.
 	Age     string
+	Created time.Time
 
-	Labels     []Label
+	// Fields are the labelled values this kind shows, in order.
+	Fields []Label
+	// Containers and Conditions are a pod's own, empty for other kinds.
 	Containers []ContainerDetail
 	Conditions []ConditionDetail
+	// Labels are the object's labels, by name.
+	Labels []Label
 
 	// YAML is the object as the cluster holds it, for the read-only tab.
 	YAML string
 }
 
-// Label is one of the object's labels, in the order the panel shows them.
+// Label is one named value: a field of a kind, or one of an object's labels.
 type Label struct {
 	Name  string
 	Value string

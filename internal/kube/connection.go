@@ -7,11 +7,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/runtime"
-	"k8s.io/apimachinery/pkg/watch"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/tools/cache"
 	"k8s.io/client-go/tools/clientcmd"
@@ -23,18 +20,19 @@ import (
 // unreachable API server cannot hold the window in "connecting" forever.
 const connectTimeout = 8 * time.Second
 
-// Connection is one cluster context, open: the API client, the pods the window
-// watches and the namespaces that client may list.
+// Connection is one cluster context, open: the API client, the kind it shows,
+// the objects it watches and the namespaces that client may list.
 //
-// A connection belongs to the window: an app calls SetNamespace, Take and
-// Close from its main thread only. The watch goroutine touches nothing but the
-// pod source its handlers were given and signal.
+// A connection belongs to the window: an app calls SetKind, SetNamespace, Take,
+// Detail and Close from its main thread only. The watch goroutine touches
+// nothing but the source its handlers were given and signal.
 type Connection struct {
 	client     kubernetes.Interface
 	ctx        context.Context
 	wake       func() // set before the first watch starts
 	signalled  atomic.Bool
-	src        *podSource
+	kind       Kind
+	src        *resourceSource
 	informer   cache.SharedIndexInformer
 	namespace  string
 	stop       context.CancelFunc
@@ -66,14 +64,14 @@ func Connect(ctx context.Context, contextName string) (*Connection, error) {
 // newConnection wraps a client and reads its namespaces, so tests can pass a
 // fake one.
 func newConnection(ctx context.Context, client kubernetes.Interface) (*Connection, error) {
-	c := &Connection{client: client, ctx: ctx}
+	c := &Connection{client: client, ctx: ctx, kind: kinds[0]}
 	names, err := listNamespaces(ctx, client)
 	switch {
 	case err == nil:
 		c.namespaces = names
 	case tolerateNamespaces(err):
 		// The cluster answered: it just will not list namespaces for these
-		// credentials, which still leaves every pod of every namespace in
+		// credentials, which still leaves every object of every namespace in
 		// reach (DESIGN §8).
 		c.nsErr = err.Error()
 	default:
@@ -113,33 +111,69 @@ func (c *Connection) Namespaces() []string { return c.namespaces }
 // NamespaceError says why the namespace list is empty, empty when it is not.
 func (c *Connection) NamespaceError() string { return c.nsErr }
 
-// Synced reports whether the watch has listed the pods it watches. Until it
-// has, an empty table means "not yet", not "none".
+// Kind is the kind the connection shows now.
+func (c *Connection) Kind() Kind { return c.kind }
+
+// KindNames lists the kinds the window can show, in sidebar order.
+func KindNames() []string {
+	names := make([]string, 0, len(kinds))
+	for _, kind := range kinds {
+		names = append(names, kind.Name)
+	}
+	return names
+}
+
+// Synced reports whether the watch has listed what it watches. Until it has,
+// an empty table means "not yet", not "none".
 func (c *Connection) Synced() bool { return c.informer != nil && c.informer.HasSynced() }
 
 // SetWake hands the connection the way to ask for a frame once the watch has
-// something new. It must be called before SetNamespace starts a watch.
+// something new. It must be called before the first watch starts.
 func (c *Connection) SetWake(wake func()) { c.wake = wake }
 
-// SetNamespace watches one namespace, or every namespace when ns is empty. The
-// previous watch stops; its rows stay in the table until the new one lists.
+// SetKind shows another kind: the watch of the kind left behind stops, and its
+// rows stay in the table until the new one lists.
+func (c *Connection) SetKind(name string) {
+	if c.kind.Name == name {
+		return
+	}
+	kind, ok := kindNamed(name)
+	if !ok {
+		return
+	}
+	c.kind = kind
+	c.restart()
+}
+
+// SetNamespace watches one namespace, or every namespace when ns is empty.
 func (c *Connection) SetNamespace(ns string) {
 	if c.src != nil && c.namespace == ns {
 		return
 	}
+	c.namespace = ns
+	c.restart()
+}
+
+// restart stops the watch and starts one for the kind and namespace the
+// connection shows now. A cluster-scoped kind watches everything.
+func (c *Connection) restart() {
 	if c.stop != nil {
 		c.stop()
 		c.stop = nil
 	}
-	c.namespace = ns
-	src := newPodSource()
-	c.src = src
+	namespace := c.namespace
+	if c.kind.ClusterScoped {
+		namespace = ""
+	}
 
+	src := newResourceSource()
+	c.src = src
 	watchCtx, stop := context.WithCancel(c.ctx)
 	c.stop = stop
+
 	informer := cache.NewSharedIndexInformer(
-		c.listWatch(ns),
-		&corev1.Pod{},
+		c.kind.Watch(watchCtx, c.client, namespace),
+		c.kind.Object,
 		0, // no resync: the watch keeps the cache current
 		cache.Indexers{cache.NamespaceIndex: cache.MetaNamespaceIndexFunc},
 	)
@@ -152,29 +186,6 @@ func (c *Connection) SetNamespace(ns string) {
 	go informer.Run(watchCtx.Done())
 }
 
-// listWatch lists and watches pods through the client, so the same code runs
-// against a real cluster and a fake one.
-func (c *Connection) listWatch(ns string) cache.ListerWatcher {
-	pods := c.client.CoreV1().Pods(ns)
-	return podListWatch{&cache.ListWatch{
-		ListFunc: func(options metav1.ListOptions) (runtime.Object, error) {
-			return pods.List(c.ctx, options)
-		},
-		WatchFunc: func(options metav1.ListOptions) (watch.Interface, error) {
-			return pods.Watch(c.ctx, options)
-		},
-	}}
-}
-
-// podListWatch is a list watch that asks client-go to list and then watch,
-// rather than to open the newer watch-list stream. Watch-list is turned on by
-// default in client-go 0.37, and a cluster that does not know it answers with
-// an error that leaves the cache empty; listing and watching works against
-// every version Kubelens meets.
-type podListWatch struct{ *cache.ListWatch }
-
-func (podListWatch) IsWatchListSemanticsUnSupported() bool { return true }
-
 // Take returns the rows the watch holds now and whether anything changed since
 // the last call: the frame's one chance to rebuild its table (DESIGN §4.2).
 func (c *Connection) Take() ([]model.Row, bool) {
@@ -184,20 +195,20 @@ func (c *Connection) Take() ([]model.Row, bool) {
 	if c.src == nil {
 		return nil, false
 	}
-	return c.src.take()
+	return c.src.take(c.kind.Row)
 }
 
-// Pod reads one pod the watch holds, with its YAML, for the detail panel. It
+// Detail reads one object the watch holds, with its YAML, for the panel. It
 // runs when the panel opens, not per frame.
-func (c *Connection) Pod(namespace, name string) (model.PodDetail, bool) {
+func (c *Connection) Detail(namespace, name string) (model.Detail, bool) {
 	if c.src == nil {
-		return model.PodDetail{}, false
+		return model.Detail{}, false
 	}
-	pod, ok := c.src.get(namespace, name)
+	obj, ok := c.src.get(namespace, name)
 	if !ok {
-		return model.PodDetail{}, false
+		return model.Detail{}, false
 	}
-	return PodDetail(pod), true
+	return c.kind.Detail(obj), true
 }
 
 // signal asks for a frame once per batch of changes rather than once per

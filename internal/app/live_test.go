@@ -13,9 +13,11 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
+	"github.com/xushc/kubelens/internal/kube"
 	"github.com/xushc/kubelens/internal/model"
 )
 
@@ -24,13 +26,18 @@ import (
 // API server is the test's own, which answers the two endpoints a pod watch
 // needs, so the test runs offline and needs no cluster.
 
-// fakeAPIServer serves namespaces and pods as a cluster would.
+// fakeAPIServer serves namespaces, pods and deployments as a cluster would.
 func fakeAPIServer(t *testing.T, pods []corev1.Pod, namespaces []string) *httptest.Server {
 	t.Helper()
 	podList := corev1.PodList{
 		TypeMeta: metav1.TypeMeta{APIVersion: "v1", Kind: "PodList"},
 		ListMeta: metav1.ListMeta{ResourceVersion: "1"},
 		Items:    pods,
+	}
+	deploymentList := appsv1.DeploymentList{
+		TypeMeta: metav1.TypeMeta{APIVersion: "apps/v1", Kind: "DeploymentList"},
+		ListMeta: metav1.ListMeta{ResourceVersion: "1"},
+		Items:    testClusterDeployments(),
 	}
 	namespaceList := corev1.NamespaceList{
 		TypeMeta: metav1.TypeMeta{APIVersion: "v1", Kind: "NamespaceList"},
@@ -48,6 +55,20 @@ func fakeAPIServer(t *testing.T, pods []corev1.Pod, namespaces []string) *httpte
 			t.Logf("write: %v", err)
 		}
 	}
+	// emptyStream holds a watch open with nothing to say: the initial list has
+	// already brought the objects.
+	emptyStream := func(w http.ResponseWriter, r *http.Request) bool {
+		if r.URL.Query().Get("watch") != "true" {
+			return false
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		if flusher, ok := w.(http.Flusher); ok {
+			flusher.Flush()
+		}
+		<-r.Context().Done()
+		return true
+	}
 	podsFor := func(namespace string) corev1.PodList {
 		if namespace == "" {
 			return podList
@@ -62,17 +83,29 @@ func fakeAPIServer(t *testing.T, pods []corev1.Pod, namespaces []string) *httpte
 		return filtered
 	}
 	servePods := func(w http.ResponseWriter, r *http.Request, namespace string) {
-		if r.URL.Query().Get("watch") == "true" {
-			// An open, quiet stream: the initial list already brought the pods.
-			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(http.StatusOK)
-			if flusher, ok := w.(http.Flusher); ok {
-				flusher.Flush()
-			}
-			<-r.Context().Done()
+		if emptyStream(w, r) {
 			return
 		}
 		write(w, podsFor(namespace))
+	}
+	deploymentsFor := func(namespace string) appsv1.DeploymentList {
+		if namespace == "" {
+			return deploymentList
+		}
+		filtered := deploymentList
+		filtered.Items = nil
+		for _, deployment := range deploymentList.Items {
+			if deployment.Namespace == namespace {
+				filtered.Items = append(filtered.Items, deployment)
+			}
+		}
+		return filtered
+	}
+	serveDeployments := func(w http.ResponseWriter, r *http.Request, namespace string) {
+		if emptyStream(w, r) {
+			return
+		}
+		write(w, deploymentsFor(namespace))
 	}
 
 	mux := http.NewServeMux()
@@ -88,9 +121,48 @@ func fakeAPIServer(t *testing.T, pods []corev1.Pod, namespaces []string) *httpte
 		namespace, _, _ := strings.Cut(path, "/")
 		servePods(w, r, namespace)
 	})
+	mux.HandleFunc("/apis/apps/v1/deployments", func(w http.ResponseWriter, r *http.Request) {
+		serveDeployments(w, r, "")
+	})
+	mux.HandleFunc("/apis/apps/v1/namespaces/", func(w http.ResponseWriter, r *http.Request) {
+		path := strings.TrimPrefix(r.URL.Path, "/apis/apps/v1/namespaces/")
+		namespace, _, _ := strings.Cut(path, "/")
+		serveDeployments(w, r, namespace)
+	})
 	server := httptest.NewServer(mux)
 	t.Cleanup(server.Close)
 	return server
+}
+
+// testClusterDeployments is the deployments the fake API server serves.
+func testClusterDeployments() []appsv1.Deployment {
+	created := metav1.NewTime(time.Now().Add(-6 * time.Hour))
+	deployment := func(namespace, name string, want, ready, available, updated int32) appsv1.Deployment {
+		return appsv1.Deployment{
+			TypeMeta: metav1.TypeMeta{APIVersion: "apps/v1", Kind: "Deployment"},
+			ObjectMeta: metav1.ObjectMeta{
+				Namespace: namespace, Name: name, ResourceVersion: "1", CreationTimestamp: created,
+			},
+			Spec: appsv1.DeploymentSpec{
+				Replicas: &want,
+				Selector: &metav1.LabelSelector{MatchLabels: map[string]string{"app": name}},
+				Template: corev1.PodTemplateSpec{Spec: corev1.PodSpec{
+					Containers: []corev1.Container{{Name: "app", Image: "ghcr.io/example/" + name + ":1"}},
+				}},
+			},
+			Status: appsv1.DeploymentStatus{
+				Replicas: ready, ReadyReplicas: ready, AvailableReplicas: available, UpdatedReplicas: updated,
+				Conditions: []appsv1.DeploymentCondition{
+					{Type: appsv1.DeploymentAvailable, Status: corev1.ConditionTrue},
+				},
+			},
+		}
+	}
+	return []appsv1.Deployment{
+		deployment("default", "api", 3, 3, 3, 3),
+		deployment("default", "worker", 2, 1, 1, 2),
+		deployment("kube-system", "coredns", 2, 2, 2, 2),
+	}
 }
 
 // writeKubeconfig points KUBECONFIG at a context that reaches server.
@@ -192,6 +264,18 @@ func TestLivePodsOverHTTP(t *testing.T) {
 	if len(s.shown) != 2 {
 		t.Errorf("%d rows in kube-system, want 2", len(s.shown))
 	}
+
+	// A second kind is a second watch, over the API version's own path.
+	s.nsValue = allNamespaces
+	s.flush()
+	s.setKind(kube.KindDeployments)
+	waitForPods(t, s, 3)
+	tt = ui.NewTester(s.View, 1440, 900)
+	for _, want := range []string{"api", "worker", "coredns", "Up-to-date"} {
+		if !tt.HasText(want) {
+			t.Errorf("deployments view has no %q; texts %q", want, tt.Texts())
+		}
+	}
 }
 
 // TestScreenshot renders the window to a PNG to look at without a display. It
@@ -230,7 +314,7 @@ func TestScreenshot(t *testing.T) {
 	shot(out, s)
 
 	// A second shot of a row chosen, so the status line shows it.
-	s.podIdx = 1
+	s.rowIdx = 1
 	s.selectRow()
 	shot(strings.TrimSuffix(out, ".png")+"-selected.png", s)
 
@@ -239,6 +323,12 @@ func TestScreenshot(t *testing.T) {
 	shot(strings.TrimSuffix(out, ".png")+"-detail.png", s)
 	s.detailTab = 1
 	shot(strings.TrimSuffix(out, ".png")+"-yaml.png", s)
+
+	// And one of another kind, which the catalog switches to.
+	s.detailTab, s.detailOpen = 0, false
+	s.setKind(kube.KindDeployments)
+	waitForPods(t, s, 3)
+	shot(strings.TrimSuffix(out, ".png")+"-deployments.png", s)
 
 	// And one of a context that does not answer, the state a laptop shows
 	// before its cluster is up.

@@ -3,9 +3,13 @@ package kube
 import (
 	"fmt"
 	"sort"
+	"strings"
 	"time"
 
+	appsv1 "k8s.io/api/apps/v1"
+	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
+	networkingv1 "k8s.io/api/networking/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/duration"
 	sigyaml "sigs.k8s.io/yaml"
@@ -13,31 +17,33 @@ import (
 	"github.com/xushc/kubelens/internal/model"
 )
 
-// PodDetail reads the panel's view of one pod, including its YAML. The caller
-// builds it once when the panel opens: marshalling an object is not work for a
-// frame (DESIGN §4.2).
-func PodDetail(pod *corev1.Pod) model.PodDetail {
-	ready, total, restarts := podCounts(pod)
-	age := duration.HumanDuration(time.Since(pod.CreationTimestamp.Time))
-	detail := model.PodDetail{
-		Namespace:      pod.Namespace,
-		Name:           pod.Name,
-		Status:         podStatus(pod),
-		Ready:          fmt.Sprintf("%d/%d", ready, total),
-		Restarts:       restarts,
-		Node:           orNone(pod.Spec.NodeName),
-		PodIP:          orNone(pod.Status.PodIP),
-		HostIP:         orNone(pod.Status.HostIP),
-		QoS:            orNone(string(pod.Status.QOSClass)),
-		ServiceAccount: orNone(pod.Spec.ServiceAccountName),
-		Created:        pod.CreationTimestamp.Time,
-		Age:            age,
-		Labels:         podLabels(pod),
-		Containers:     containerDetails(pod),
-		Conditions:     conditionDetails(pod),
-		YAML:           podYAML(pod),
+// detailOf fills the parts every kind's detail shares.
+func detailOf(object metav1.Object, kind, apiVersion, status string, fields []model.Label) model.Detail {
+	return detailAt(object, kind, apiVersion, status, object.GetCreationTimestamp().Time, fields)
+}
+
+// detailAt is detailOf for a kind whose headline time is not its creation, as
+// an event's last sighting.
+func detailAt(object metav1.Object, kind, apiVersion, status string, at time.Time, fields []model.Label) model.Detail {
+	return model.Detail{
+		Kind:      kind,
+		Namespace: object.GetNamespace(),
+		Name:      object.GetName(),
+		Status:    status,
+		Age:       ageOf(at),
+		Created:   at,
+		Fields:    fields,
+		Labels:    sortedLabels(object.GetLabels()),
+		YAML:      yamlOf(object, apiVersion, kind),
 	}
-	return detail
+}
+
+// ageOf renders how long ago t was, <none> when it never happened.
+func ageOf(t time.Time) string {
+	if t.IsZero() {
+		return "<none>"
+	}
+	return duration.HumanDuration(time.Since(t))
 }
 
 // orNone shows an empty field as kubectl does, rather than as a blank.
@@ -48,14 +54,53 @@ func orNone(s string) string {
 	return s
 }
 
-// podLabels lists the labels by name.
-func podLabels(pod *corev1.Pod) []model.Label {
-	labels := make([]model.Label, 0, len(pod.Labels))
-	for name, value := range pod.Labels {
-		labels = append(labels, model.Label{Name: name, Value: value})
+// sortedLabels lists an object's labels by name.
+func sortedLabels(labels map[string]string) []model.Label {
+	out := make([]model.Label, 0, len(labels))
+	for name, value := range labels {
+		out = append(out, model.Label{Name: name, Value: value})
 	}
-	sort.Slice(labels, func(i, j int) bool { return labels[i].Name < labels[j].Name })
-	return labels
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out
+}
+
+// yamlOf writes an object the way `kubectl get -o yaml` does. The typed client
+// leaves kind and apiVersion off the items it lists, so they are added here: a
+// YAML without them is not the object.
+func yamlOf(object any, apiVersion, kind string) string {
+	data, err := sigyaml.Marshal(object)
+	if err != nil {
+		return "# the object could not be written as YAML: " + err.Error()
+	}
+	text := string(data)
+	if strings.HasPrefix(text, "apiVersion:") {
+		return text
+	}
+	return "apiVersion: " + apiVersion + "\nkind: " + kind + "\n" + text
+}
+
+// ── Pods ─────────────────────────────────────────────────────────────────
+
+// podDetail reads the panel's view of one pod: where it runs, how its
+// containers and conditions stand, and the object as YAML.
+func podDetail(obj any) model.Detail {
+	pod, ok := obj.(*corev1.Pod)
+	if !ok {
+		return model.Detail{}
+	}
+	ready, total, restarts := podCounts(pod)
+	detail := detailOf(pod, "Pod", "v1", podStatus(pod), []model.Label{
+		{Name: "Node", Value: orNone(pod.Spec.NodeName)},
+		{Name: "Pod IP", Value: orNone(pod.Status.PodIP)},
+		{Name: "Host IP", Value: orNone(pod.Status.HostIP)},
+		{Name: "QoS", Value: orNone(string(pod.Status.QOSClass))},
+		{Name: "Service account", Value: orNone(pod.Spec.ServiceAccountName)},
+		{Name: "Ready", Value: fmt.Sprintf("%d/%d", ready, total)},
+		{Name: "Restarts", Value: fmt.Sprint(restarts)},
+	})
+	detail.Containers = containerDetails(pod)
+	detail.Conditions = conditionDetails(pod)
+	return detail
 }
 
 // containerDetails describes each container of the pod, its image and where it
@@ -112,15 +157,208 @@ func conditionDetails(pod *corev1.Pod) []model.ConditionDetail {
 	return details
 }
 
-// podYAML is the object as the cluster holds it, the way `kubectl get -o yaml`
-// prints it, for the read-only tab. The typed client leaves the item's kind and
-// version empty, so they are set here: a YAML without them is not the object.
-func podYAML(pod *corev1.Pod) string {
-	object := pod.DeepCopy()
-	object.TypeMeta = metav1.TypeMeta{APIVersion: "v1", Kind: "Pod"}
-	data, err := sigyaml.Marshal(object)
-	if err != nil {
-		return "# the object could not be written as YAML: " + err.Error()
+// ── Workloads ────────────────────────────────────────────────────────────
+
+func deploymentDetail(obj any) model.Detail {
+	deployment, ok := obj.(*appsv1.Deployment)
+	if !ok {
+		return model.Detail{}
 	}
-	return string(data)
+	fields := []model.Label{
+		{Name: "Ready", Value: fmt.Sprintf("%d/%d", deployment.Status.ReadyReplicas, replicas(deployment.Spec.Replicas))},
+		{Name: "Up-to-date", Value: fmt.Sprint(deployment.Status.UpdatedReplicas)},
+		{Name: "Available", Value: fmt.Sprint(deployment.Status.AvailableReplicas)},
+		{Name: "Strategy", Value: string(deployment.Spec.Strategy.Type)},
+		{Name: "Images", Value: orNone(images(deployment.Spec.Template.Spec.Containers))},
+	}
+	if revision := deployment.Annotations["deployment.kubernetes.io/revision"]; revision != "" {
+		fields = append(fields, model.Label{Name: "Revision", Value: revision})
+	}
+	return detailOf(deployment, "Deployment", "apps/v1", deploymentStatus(deployment), fields)
+}
+
+func statefulSetDetail(obj any) model.Detail {
+	set, ok := obj.(*appsv1.StatefulSet)
+	if !ok {
+		return model.Detail{}
+	}
+	return detailOf(set, "StatefulSet", "apps/v1", statefulSetRow(set).Status, []model.Label{
+		{Name: "Ready", Value: fmt.Sprintf("%d/%d", set.Status.ReadyReplicas, replicas(set.Spec.Replicas))},
+		{Name: "Current", Value: fmt.Sprint(set.Status.CurrentReplicas)},
+		{Name: "Service", Value: orNone(set.Spec.ServiceName)},
+		{Name: "Strategy", Value: string(set.Spec.UpdateStrategy.Type)},
+		{Name: "Images", Value: orNone(images(set.Spec.Template.Spec.Containers))},
+	})
+}
+
+func daemonSetDetail(obj any) model.Detail {
+	set, ok := obj.(*appsv1.DaemonSet)
+	if !ok {
+		return model.Detail{}
+	}
+	return detailOf(set, "DaemonSet", "apps/v1", daemonSetRow(set).Status, []model.Label{
+		{Name: "Desired", Value: fmt.Sprint(set.Status.DesiredNumberScheduled)},
+		{Name: "Ready", Value: fmt.Sprint(set.Status.NumberReady)},
+		{Name: "Available", Value: fmt.Sprint(set.Status.NumberAvailable)},
+		{Name: "Strategy", Value: string(set.Spec.UpdateStrategy.Type)},
+		{Name: "Images", Value: orNone(images(set.Spec.Template.Spec.Containers))},
+	})
+}
+
+func jobDetail(obj any) model.Detail {
+	job, ok := obj.(*batchv1.Job)
+	if !ok {
+		return model.Detail{}
+	}
+	want := int32(1)
+	if job.Spec.Completions != nil {
+		want = *job.Spec.Completions
+	}
+	started := "<none>"
+	if job.Status.StartTime != nil {
+		started = job.Status.StartTime.Format("2006-01-02 15:04:05")
+	}
+	return detailOf(job, "Job", "batch/v1", jobStatus(job), []model.Label{
+		{Name: "Completions", Value: fmt.Sprintf("%d/%d", job.Status.Succeeded, want)},
+		{Name: "Duration", Value: jobDuration(job)},
+		{Name: "Active", Value: fmt.Sprint(job.Status.Active)},
+		{Name: "Failed", Value: fmt.Sprint(job.Status.Failed)},
+		{Name: "Started", Value: started},
+		{Name: "Images", Value: orNone(images(job.Spec.Template.Spec.Containers))},
+	})
+}
+
+func cronJobDetail(obj any) model.Detail {
+	job, ok := obj.(*batchv1.CronJob)
+	if !ok {
+		return model.Detail{}
+	}
+	last := "<none>"
+	if job.Status.LastScheduleTime != nil {
+		last = job.Status.LastScheduleTime.Format("2006-01-02 15:04:05")
+	}
+	return detailOf(job, "CronJob", "batch/v1", cronJobRow(job).Status, []model.Label{
+		{Name: "Schedule", Value: job.Spec.Schedule},
+		{Name: "Suspend", Value: fmt.Sprint(job.Spec.Suspend != nil && *job.Spec.Suspend)},
+		{Name: "Active", Value: fmt.Sprint(len(job.Status.Active))},
+		{Name: "Last schedule", Value: last},
+		{Name: "Concurrency", Value: string(job.Spec.ConcurrencyPolicy)},
+		{Name: "Images", Value: orNone(images(job.Spec.JobTemplate.Spec.Template.Spec.Containers))},
+	})
+}
+
+// ── Networking ───────────────────────────────────────────────────────────
+
+func serviceDetail(obj any) model.Detail {
+	service, ok := obj.(*corev1.Service)
+	if !ok {
+		return model.Detail{}
+	}
+	return detailOf(service, "Service", "v1", string(service.Spec.Type), []model.Label{
+		{Name: "Type", Value: string(service.Spec.Type)},
+		{Name: "Cluster IP", Value: orNone(service.Spec.ClusterIP)},
+		{Name: "External IP", Value: externalAddresses(service)},
+		{Name: "Ports", Value: servicePorts(service.Spec.Ports)},
+		{Name: "Selector", Value: orNone(selectorText(service.Spec.Selector))},
+		{Name: "Session affinity", Value: orNone(string(service.Spec.SessionAffinity))},
+	})
+}
+
+// selectorText writes a selector the way kubectl shows one.
+func selectorText(selector map[string]string) string {
+	if len(selector) == 0 {
+		return ""
+	}
+	parts := make([]string, 0, len(selector))
+	for name, value := range selector {
+		parts = append(parts, name+"="+value)
+	}
+	sort.Strings(parts)
+	return strings.Join(parts, ",")
+}
+
+func ingressDetail(obj any) model.Detail {
+	ingress, ok := obj.(*networkingv1.Ingress)
+	if !ok {
+		return model.Detail{}
+	}
+	return detailOf(ingress, "Ingress", "networking.k8s.io/v1", ingressClass(ingress), []model.Label{
+		{Name: "Class", Value: orNone(ingressClass(ingress))},
+		{Name: "Hosts", Value: ingressHosts(ingress)},
+		{Name: "Address", Value: ingressAddress(ingress)},
+		{Name: "Paths", Value: orNone(ingressPaths(ingress))},
+		{Name: "TLS", Value: orNone(ingressTLS(ingress))},
+	})
+}
+
+// ingressPaths lists what each rule sends where.
+func ingressPaths(ingress *networkingv1.Ingress) string {
+	paths := make([]string, 0, 4)
+	for _, rule := range ingress.Spec.Rules {
+		if rule.HTTP == nil {
+			continue
+		}
+		for _, path := range rule.HTTP.Paths {
+			host := rule.Host
+			if host == "" {
+				host = "*"
+			}
+			paths = append(paths, fmt.Sprintf("%s%s → %s", host, path.Path, ingressBackend(path.Backend)))
+		}
+	}
+	return strings.Join(paths, ", ")
+}
+
+// ingressBackend names the service a path leads to.
+func ingressBackend(backend networkingv1.IngressBackend) string {
+	if backend.Service == nil {
+		return "?"
+	}
+	if backend.Service.Port.Name != "" {
+		return fmt.Sprintf("%s:%s", backend.Service.Name, backend.Service.Port.Name)
+	}
+	return fmt.Sprintf("%s:%d", backend.Service.Name, backend.Service.Port.Number)
+}
+
+// ingressTLS lists the hosts that get a certificate.
+func ingressTLS(ingress *networkingv1.Ingress) string {
+	hosts := make([]string, 0, len(ingress.Spec.TLS))
+	for _, tls := range ingress.Spec.TLS {
+		hosts = append(hosts, strings.Join(tls.Hosts, ","))
+	}
+	return strings.Join(hosts, ", ")
+}
+
+// ── Cluster ──────────────────────────────────────────────────────────────
+
+func nodeDetail(obj any) model.Detail {
+	node, ok := obj.(*corev1.Node)
+	if !ok {
+		return model.Detail{}
+	}
+	return detailOf(node, "Node", "v1", nodeStatus(node), []model.Label{
+		{Name: "Roles", Value: nodeRoles(node)},
+		{Name: "Version", Value: orNone(node.Status.NodeInfo.KubeletVersion)},
+		{Name: "Internal IP", Value: nodeAddress(node, corev1.NodeInternalIP)},
+		{Name: "OS image", Value: orNone(node.Status.NodeInfo.OSImage)},
+		{Name: "Kernel", Value: orNone(node.Status.NodeInfo.KernelVersion)},
+		{Name: "Runtime", Value: orNone(node.Status.NodeInfo.ContainerRuntimeVersion)},
+	})
+}
+
+func eventDetail(obj any) model.Detail {
+	event, ok := obj.(*corev1.Event)
+	if !ok {
+		return model.Detail{}
+	}
+	first := ageOf(event.FirstTimestamp.Time)
+	return detailAt(event, "Event", "v1", event.Type, eventTime(event), []model.Label{
+		{Name: "Type", Value: orNone(event.Type)},
+		{Name: "Reason", Value: orNone(event.Reason)},
+		{Name: "Object", Value: event.InvolvedObject.Kind + "/" + event.InvolvedObject.Name},
+		{Name: "Namespace", Value: orNone(event.InvolvedObject.Namespace)},
+		{Name: "Count", Value: fmt.Sprint(event.Count)},
+		{Name: "First seen", Value: first},
+		{Name: "Message", Value: orNone(event.Message)},
+	})
 }
