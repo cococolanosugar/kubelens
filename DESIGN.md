@@ -312,6 +312,7 @@ Clusters ─► Cluster Home ─┬─► Workloads ─► Detail ─┬─► L
 4. **只给被看见的 watch 发帧**：非当前 watch 收到事件只更新自己的缓存（`active` 原子标记），不 `Invalidate`，避免缓存池把没人在看的表也刷成帧。
 5. **命名空间过滤**：选定 ns 就只 watch 该 ns；切命名空间等价于换一个键，旧 watch 留在池里等淘汰。
 6. **只存行模型**：`resourceSource` 里的对象供详情面板按需读取，行模型只放展示字符串（DESIGN §7.4）。
+7. **标签页共用池**：一个标签页 = 一种资源 + 一个命名空间过滤（`internal/app/view_state.go`），同一 `(kind, namespace)` 只开一个标签、只用一个 watch；切标签就是把连接指向该标签的 kind 与 namespace，池里已有就直接出数据。**后台标签不重绘**（没人看），但它的 watch 若还在池里就一直在收事件，切回来是最新的；被 LRU 淘汰的标签切回时重新 list。当前标签的取数是每帧 `Take()` 一次，与单标签时代完全一致。
 
 ### 7.3 增量更新（进程内，无序列化）
 
@@ -558,7 +559,7 @@ YAML 标签「Edit」 ─► 可编辑 Buffer（内容 = 详情里那份 YAML，
 - [x] discovery + dynamic client 支持任意 CRD
 - [x] `additionalPrinterColumns` 动态列
 - [ ] 事件页 + 指标图表（`ui/chart` + Prometheus）
-- [ ] 多标签页、系统托盘、快捷键
+- [x] 多标签页、系统托盘、快捷键（`internal/app/tabs.go` / `shortcuts.go` / `internal/shell/tray.go`；关窗收进托盘，`Ctrl+Q` 或托盘菜单退出）
 - [x] informer 缓存池 + LRU（6 个槽，按 (kind, namespace) 缓存，切回一帧出数据）
 - **验收**：装个 CRD 不改代码就能浏览（`widgets.kubelens.test` 实测）✅；指标图有数据 ⏳
 
