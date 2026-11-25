@@ -526,14 +526,14 @@ YAML 标签「Edit」 ─► 可编辑 Buffer（内容 = 详情里那份 YAML，
 - [ ] 表格列设置（按资源类型记忆）
 - **验收**：真实集群下 Pod 列表秒级刷新，1 万行滚动不卡
 
-### M2 · 操作与流（2 周）
-- [x] 日志 tail（多容器、过滤、暂停、环形缓冲）
-- [ ] 内嵌容器终端（Ghostty + kubectl exec）
-- [ ] Port-forward 会话管理
-- [ ] 删除 / 扩缩容 / 滚动重启（含确认对话框）
-- [ ] YAML 编辑 → dry-run → DiffView 确认 → server-side apply
-- [ ] 新建资源（9 种模板 + dry-run 校验）
-- **验收**：排障闭环（看 Pod → 日志 → 进容器 → 转发端口）全在应用内完成
+### M2 · 操作与流（完成）
+- [x] 日志 tail（多容器、init 容器、过滤、暂停、环形缓冲 10 万行、安静容器即时出线）
+- [x] 内嵌容器终端（**libghostty-vt** + `remotecommand` SPDY，不经 kubectl；resize 走 `TerminalSizeQueue`）
+- [x] Port-forward 会话管理（`tools/portforward`，绑 127.0.0.1 与 ::1，端口占用先说）
+- [x] 删除 / 扩缩容 / 滚动重启（都带对话框；删除要打名字）
+- [x] YAML 编辑 → dry run（`DryRun: [All]`）→ `editor.DiffView` → server-side apply（`kubelens`）
+- [x] 新建资源（9 种模板，走同一条 dry run → diff → apply）
+- **验收**：排障闭环（看 Pod → 日志 → 进容器 → 转发端口）全在应用内完成 ✅（真集群 docker-desktop 上逐项跑过）
 
 ### M3 · 通用化（2 周）
 - [ ] discovery + dynamic client 支持任意 CRD
