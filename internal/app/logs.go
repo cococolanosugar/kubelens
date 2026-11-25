@@ -94,11 +94,13 @@ type logTab struct {
 }
 
 // logBatch is what a log reader brings the main thread: lines it just read, or
-// the end of the stream and why it ended.
+// the end of the stream and why it ended. Dropped counts the lines the window
+// was too far behind to take before these, so a tab can say it missed some.
 type logBatch struct {
-	lines []string
-	end   bool
-	err   string
+	lines   []string
+	dropped int
+	end     bool
+	err     string
 }
 
 // logOpened is a stream a background call opened, waiting for the main thread to
@@ -272,38 +274,69 @@ func (s *State) hasLogTab(tab *logTab) bool {
 	return false
 }
 
-// readLogs reads a stream into the channel it began with, on a goroutine: it
+// readLogs reads a stream into the channel it began with, on two goroutines: it
 // writes nothing but that channel, and asks for frames through wake.
 //
-// A batch goes out when it holds logBatchLines lines, and also when a line has
-// waited logFlushEvery since the last one left: a container that writes a line
-// a second would otherwise sit in a batch for minutes before the window saw it.
+// A batch goes out as soon as it holds logBatchLines lines, and on every tick of
+// logFlushEvery besides. The tick is not an optimisation: a container that
+// writes one line and then goes quiet — a web server between requests, a pod
+// that printed its banner and is waiting — would otherwise keep that line until
+// it wrote the next one, which may be hours later. So the reading waits on the
+// container while the batching waits on both, and neither holds up the other.
 func (s *State) readLogs(tab *logTab, stream io.ReadCloser, chunks chan logBatch) {
 	wake := s.wake
 	go func() {
 		defer stream.Close()
-		scanner := bufio.NewScanner(stream)
-		scanner.Buffer(make([]byte, 0, 64<<10), 1<<20)
+		lines := make(chan string)
+		var readErr error
+		go func() {
+			defer close(lines)
+			scanner := bufio.NewScanner(stream)
+			scanner.Buffer(make([]byte, 0, 64<<10), 1<<20)
+			for scanner.Scan() {
+				lines <- scanner.Text()
+			}
+			// Read after closing lines, which the batching waits for, so this
+			// is written before it is read.
+			readErr = scanner.Err()
+		}()
 		batch := make([]string, 0, logBatchLines)
-		read := time.Now()
+		// dropped counts what this reader could not hand over, and goes out
+		// with the next batch it does hand over.
+		dropped := 0
 		flush := func() {
 			if len(batch) == 0 {
 				return
 			}
-			sendLog(chunks, logBatch{lines: batch}, wake)
+			b := logBatch{lines: batch, dropped: dropped}
+			if sendLog(chunks, b, wake) {
+				dropped = 0
+			} else {
+				dropped += len(batch)
+			}
 			batch = make([]string, 0, logBatchLines)
-			read = time.Now()
 		}
-		for scanner.Scan() {
-			batch = append(batch, scanner.Text())
-			if len(batch) >= logBatchLines || time.Since(read) >= logFlushEvery {
+		ticker := time.NewTicker(logFlushEvery)
+		defer ticker.Stop()
+	read:
+		for {
+			select {
+			case line, ok := <-lines:
+				if !ok {
+					break read
+				}
+				batch = append(batch, line)
+				if len(batch) >= logBatchLines {
+					flush()
+				}
+			case <-ticker.C:
 				flush()
 			}
 		}
 		flush()
-		end := logBatch{end: true}
-		if err := scanner.Err(); err != nil {
-			end.err = err.Error()
+		end := logBatch{end: true, dropped: dropped}
+		if readErr != nil {
+			end.err = readErr.Error()
 		}
 		// The end is the one batch worth waiting for: a window that is behind
 		// must still learn that the stream stopped.
@@ -319,15 +352,18 @@ func (s *State) readLogs(tab *logTab, stream io.ReadCloser, chunks chan logBatch
 
 // sendLog hands a batch to the main thread, or drops it when the window is
 // behind or nothing reads the channel any more: a log tab shows what it can
-// rather than hold the container's stream.
-func sendLog(chunks chan logBatch, b logBatch, wake func()) {
+// rather than hold the container's stream. It reports whether the batch went.
+func sendLog(chunks chan logBatch, b logBatch, wake func()) bool {
+	sent := false
 	select {
 	case chunks <- b:
+		sent = true
 	default:
 	}
 	if wake != nil {
 		wake()
 	}
+	return sent
 }
 
 // send hands a batch to the tab's current stream channel, as the reader does.
@@ -358,15 +394,19 @@ func (t *logTab) drain() {
 	for {
 		select {
 		case b := <-t.chunks:
+			if !t.paused {
+				if b.dropped > 0 {
+					t.appendDropped(b.dropped)
+				}
+				if len(b.lines) > 0 {
+					t.append(b.lines)
+				}
+			}
 			if b.end {
 				t.ended = true
 				if b.err != "" {
 					t.err = b.err
 				}
-				continue
-			}
-			if !t.paused {
-				t.append(b.lines)
 			}
 		default:
 			return
@@ -438,6 +478,20 @@ func (t *logTab) append(lines []string) {
 	}
 }
 
+// appendDropped marks where the tab fell so far behind the stream that lines
+// were left out, so a log that jumps says why it jumped instead of looking
+// complete. The mark passes the filter: it is the tab talking, not the
+// container.
+func (t *logTab) appendDropped(n int) {
+	number := t.first + len(t.lines)
+	t.lines = append(t.lines, fmt.Sprintf("… %d lines dropped: the window fell behind", n))
+	t.shown = append(t.shown, number)
+	t.scanned = t.first + len(t.lines)
+	if over := len(t.lines) - maxLogLines; over > 0 {
+		t.drop(over)
+	}
+}
+
 // drop forgets the oldest n lines, and the numbers the filter kept among them.
 func (t *logTab) drop(n int) {
 	if n <= 0 {
@@ -495,14 +549,31 @@ func (t *logTab) clear() {
 	t.first, t.scanned = 0, 0
 }
 
-// tabLabel names a tab in the dock: the pod it reads and, when it reads the
-// last run of a container rather than the one running now, that it does.
+// tabLabel names a tab in the dock: the pod it reads, the container when the pod
+// has more than one, and whether it reads the last run of it rather than the run
+// going now.
 func (t *logTab) tabLabel() string {
 	label := "Logs · " + t.pod
+	if t.applied != "" && len(t.containers) > 1 {
+		label += "/" + t.applied
+		if t.initial() {
+			label += " (init)"
+		}
+	}
 	if t.previous {
 		label += " (previous)"
 	}
 	return label
+}
+
+// initial reports whether the container the tab reads is an init container.
+func (t *logTab) initial() bool {
+	for _, container := range t.containers {
+		if container.Name == t.applied {
+			return container.Init
+		}
+	}
+	return false
 }
 
 // summary says how the tab stands, as the dock's controls show it.

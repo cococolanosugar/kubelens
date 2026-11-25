@@ -19,18 +19,25 @@ import (
 // what it asks the cluster for decides what the tab shows: the chosen container,
 // the tail before following, and the stamps the tab can show or hide.
 
-// logsTestPod is the pod the tests read: two containers, one crash looping.
+// logsTestPod is the pod the tests read: an init container, then two
+// containers, one of them crash looping.
 func logsTestPod() corev1.Pod {
 	return corev1.Pod{
 		TypeMeta:   metav1.TypeMeta{APIVersion: "v1", Kind: "Pod"},
 		ObjectMeta: metav1.ObjectMeta{Name: "api-7d9f", Namespace: "default"},
 		Spec: corev1.PodSpec{
+			InitContainers: []corev1.Container{
+				{Name: "wait-for-db", Image: "ghcr.io/example/busybox:1"},
+			},
 			Containers: []corev1.Container{
 				{Name: "app", Image: "ghcr.io/example/app:1.4.2"},
 				{Name: "sidecar", Image: "ghcr.io/example/sidecar:0.9"},
 			},
 		},
 		Status: corev1.PodStatus{
+			InitContainerStatuses: []corev1.ContainerStatus{
+				{Name: "wait-for-db", Ready: true},
+			},
 			ContainerStatuses: []corev1.ContainerStatus{
 				{Name: "app", Ready: false, RestartCount: 7},
 				{Name: "sidecar", Ready: true},
@@ -73,14 +80,22 @@ func TestPodContainersReadsThePodsContainers(t *testing.T) {
 	if err != nil {
 		t.Fatalf("PodContainers: %v", err)
 	}
-	if len(containers) != 2 {
-		t.Fatalf("%d containers, want 2: %+v", len(containers), containers)
+	if len(containers) != 3 {
+		t.Fatalf("%d containers, want 3: %+v", len(containers), containers)
 	}
-	app := containers[0]
+	// The init container comes first, so a crash loop in it is read without
+	// looking for it among the containers that never started.
+	if init := containers[0]; init.Name != "wait-for-db" || !init.Init || !init.Ready {
+		t.Errorf("init container %+v, want wait-for-db, marked init, ready", init)
+	}
+	app := containers[1]
 	if app.Name != "app" || app.Image != "ghcr.io/example/app:1.4.2" || app.Ready || app.Restarts != 7 {
 		t.Errorf("app container %+v, want app, the image, not ready, 7 restarts", app)
 	}
-	if sidecar := containers[1]; sidecar.Name != "sidecar" || !sidecar.Ready {
+	if app.Init {
+		t.Error("a container of the pod is marked an init container")
+	}
+	if sidecar := containers[2]; sidecar.Name != "sidecar" || !sidecar.Ready {
 		t.Errorf("sidecar container %+v, want sidecar ready", sidecar)
 	}
 }

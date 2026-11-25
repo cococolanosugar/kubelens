@@ -318,6 +318,96 @@ func TestPausedLogsDropWhatTheContainerWrites(t *testing.T) {
 	}
 }
 
+// TestTheLinesArriveWhileTheContainerIsQuiet is the reason the batching waits
+// on a tick as well as on more lines: a container that writes and then goes
+// quiet — a web server between requests, a pod that printed its banner — would
+// otherwise keep what it wrote until it wrote the next line, which may be hours
+// later. The stream here writes its lines and is left open and silent.
+func TestTheLinesArriveWhileTheContainerIsQuiet(t *testing.T) {
+	s, src := testLogsState(t)
+	src.hold = true
+	s.openLogs("default", "api-7d9f2c-2kx")
+	tab := s.currentLog()
+	waitLogs(t, s, func() bool { return len(src.openedStreams()) == 1 && !tab.opening })
+
+	start := time.Now()
+	for len(tab.lines) < 3 {
+		s.flush()
+		if time.Since(start) > 250*time.Millisecond {
+			t.Fatalf("after %v the tab holds %d lines, want the 3 the container wrote", time.Since(start), len(tab.lines))
+		}
+		time.Sleep(time.Millisecond)
+	}
+	if tab.ended {
+		t.Error("the tab says the stream ended while the container is still open")
+	}
+	if len(tab.lines) != 3 {
+		t.Errorf("the tab holds %q, want the 3 lines and no mark", tab.lines)
+	}
+}
+
+// TestAWindowThatFellBehindSaysSo: a batch the window is too far behind to take
+// is dropped rather than queued, which keeps the container's stream moving; the
+// tab then carries the count to the next batch it does take, so the log says it
+// missed lines instead of looking whole.
+func TestAWindowThatFellBehindSaysSo(t *testing.T) {
+	tab := &logTab{chunks: make(chan logBatch, 1)}
+	if !sendLog(tab.chunks, logBatch{lines: []string{"first"}}, nil) {
+		t.Fatal("an empty channel refused a batch")
+	}
+	if sendLog(tab.chunks, logBatch{lines: []string{"lost"}}, nil) {
+		t.Fatal("a full channel took another batch")
+	}
+	tab.drain()
+	if !sendLog(tab.chunks, logBatch{lines: []string{"after"}, dropped: 1}, nil) {
+		t.Fatal("the drained channel refused a batch")
+	}
+	tab.drain()
+	want := []string{"first", "… 1 lines dropped: the window fell behind", "after"}
+	if len(tab.lines) != len(want) {
+		t.Fatalf("the tab holds %q, want %q", tab.lines, want)
+	}
+	for i := range want {
+		if tab.lines[i] != want[i] {
+			t.Errorf("line %d is %q, want %q", i, tab.lines[i], want[i])
+		}
+	}
+	if len(tab.shown) != len(want) {
+		t.Errorf("the filter keeps %v, want every line including the mark", tab.shown)
+	}
+}
+
+// TestTheTabLabelNamesTheContainerOfAMultiContainerPod: the dock says which
+// container a tab reads, and marks an init container, because a pod with two
+// containers otherwise shows the same label whichever one is read.
+func TestTheTabLabelNamesTheContainer(t *testing.T) {
+	tab := &logTab{
+		pod: "api-7d9f2c-2kx",
+		containers: []kube.Container{
+			{Name: "wait-for-db", Init: true},
+			{Name: "app"},
+			{Name: "sidecar"},
+		},
+	}
+	tab.container, tab.applied = "app", "app"
+	if got, want := tab.tabLabel(), "Logs · api-7d9f2c-2kx/app"; got != want {
+		t.Errorf("label %q, want %q", got, want)
+	}
+	tab.container, tab.applied = "wait-for-db", "wait-for-db"
+	if got, want := tab.tabLabel(), "Logs · api-7d9f2c-2kx/wait-for-db (init)"; got != want {
+		t.Errorf("label %q, want %q", got, want)
+	}
+	tab.previous = true
+	if got, want := tab.tabLabel(), "Logs · api-7d9f2c-2kx/wait-for-db (init) (previous)"; got != want {
+		t.Errorf("label %q, want %q", got, want)
+	}
+	// A pod with one container needs no container in its label.
+	tab.pod, tab.containers, tab.previous = "solo", []kube.Container{{Name: "app"}}, false
+	if got, want := tab.tabLabel(), "Logs · solo"; got != want {
+		t.Errorf("label %q, want %q", got, want)
+	}
+}
+
 func TestLeavingTheClusterClosesTheOpenLogs(t *testing.T) {
 	s, src := testLogsState(t)
 	src.hold = true

@@ -23,12 +23,16 @@ type LogOptions struct {
 }
 
 // Container is one container of a pod, as a log tab lists them: its name and
-// the image and restart count that explain what it is doing.
+// the image and restart count that explain what it is doing. Init containers
+// are listed first, marked as such: their logs say why a pod never got to run
+// the containers it is meant to serve with.
 type Container struct {
 	Name     string
 	Image    string
 	Ready    bool
 	Restarts int32
+	// Init reports an init container rather than one of the pod's own.
+	Init bool
 }
 
 // PodContainers reads a pod's containers from the API server rather than from
@@ -40,19 +44,27 @@ func (c *Connection) PodContainers(ctx context.Context, namespace, name string) 
 		return nil, err
 	}
 	status := map[string]corev1.ContainerStatus{}
+	for _, s := range pod.Status.InitContainerStatuses {
+		status[s.Name] = s
+	}
 	for _, s := range pod.Status.ContainerStatuses {
 		status[s.Name] = s
 	}
-	containers := make([]Container, 0, len(pod.Spec.Containers))
-	for _, spec := range pod.Spec.Containers {
-		s := status[spec.Name]
-		containers = append(containers, Container{
-			Name:     spec.Name,
-			Image:    spec.Image,
-			Ready:    s.Ready,
-			Restarts: s.RestartCount,
-		})
+	containers := make([]Container, 0, len(pod.Spec.InitContainers)+len(pod.Spec.Containers))
+	read := func(specs []corev1.Container, init bool) {
+		for _, spec := range specs {
+			s := status[spec.Name]
+			containers = append(containers, Container{
+				Name:     spec.Name,
+				Image:    spec.Image,
+				Ready:    s.Ready,
+				Restarts: s.RestartCount,
+				Init:     init,
+			})
+		}
 	}
+	read(pod.Spec.InitContainers, true)
+	read(pod.Spec.Containers, false)
 	return containers, nil
 }
 
