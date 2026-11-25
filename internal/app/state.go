@@ -162,18 +162,37 @@ type State struct {
 	typed     string
 	actionErr string
 
+	// The create dialog: what to make, what to call it, and the template the
+	// form writes until the user edits it.
+	creating    bool
+	createKind  string
+	createName  string
+	createNS    string
+	createEdit  editor.State
+	createDirty bool
+	createErr   string
+
 	// The YAML tab's edit: the object being changed, the dry run that checked
 	// it, and the diff the user confirms before it is written.
-	yamlEdit     editor.State
-	editing      bool
-	yamlErr      string
-	applyBusy    bool
-	pendingApply bool
-	diff         editor.DiffState
-	diffOld      string
-	diffOpen     bool
-	diffErr      string
-	applies      chan applyOutcome
+	yamlEdit   editor.State
+	editing    bool
+	yamlErr    string
+	previewing bool
+	// pending is the object the cluster checked, and pendingVerb and
+	// pendingWho say what writing it does and what to call it afterwards.
+	pending     kube.ApplyOptions
+	pendingVerb string
+	pendingWho  string
+	// diff is the change the user confirms: its two sides, whether the check
+	// passed (commit), and what the cluster said about it.
+	diff      editor.DiffState
+	diffOld   string
+	diffNew   string
+	diffOpen  bool
+	diffErr   string
+	commit    bool
+	applyBusy bool
+	applies   chan applyOutcome
 }
 
 // kindGroup is one heading of the sidebar's catalog, with the kinds under it.

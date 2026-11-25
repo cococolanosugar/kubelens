@@ -245,6 +245,11 @@ func (s *State) filterBar(c *ui.Context) {
 		}
 		ui.SearchField(c, &s.query).Width(220).Label("Filter " + strings.ToLower(s.kind))
 		s.columnsMenu(c)
+		if s.phase == phaseLive {
+			if ui.Button(c, "Create").Tooltip("Make a new object from a template").Clicked() {
+				s.openCreate()
+			}
+		}
 		if s.kind == kube.KindPods && s.phase == phaseLive {
 			if ui.Button(c, "Logs").Tooltip("Read the chosen pod's logs (Ctrl+Shift+L)").Clicked() {
 				s.openLogsSelected()

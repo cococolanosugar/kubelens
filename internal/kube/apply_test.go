@@ -47,8 +47,12 @@ func TestApplyWritesTheObject(t *testing.T) {
 	object := applyTestObject("api")
 	object["metadata"].(map[string]any)["labels"] = map[string]any{"edited": "yes"}
 
+	resource, ok := KindResource(KindPods)
+	if !ok {
+		t.Fatal("pods are not a kind")
+	}
 	applied, err := conn.Apply(context.Background(), ApplyOptions{
-		Kind: KindPods, Namespace: "default", Object: object,
+		Resource: resource, Namespace: "default", Object: object,
 	})
 	if err != nil {
 		t.Fatalf("apply: %v", err)
@@ -63,8 +67,9 @@ func TestApplyWritesTheObject(t *testing.T) {
 
 func TestADryRunIsAFlagAndNotAWrite(t *testing.T) {
 	conn, fake := applyTestConnection(t)
+	pods, _ := KindResource(KindPods)
 	if _, err := conn.Apply(context.Background(), ApplyOptions{
-		Kind: KindPods, Namespace: "default", Object: applyTestObject("api"), DryRun: true,
+		Resource: pods, Namespace: "default", Object: applyTestObject("api"), DryRun: true,
 	}); err != nil {
 		t.Fatalf("dry run: %v", err)
 	}
@@ -89,14 +94,13 @@ func TestADryRunIsAFlagAndNotAWrite(t *testing.T) {
 
 func TestApplySaysWhatTheObjectIsMissing(t *testing.T) {
 	conn, _ := applyTestConnection(t)
-	object := applyTestObject("")
-	_, err := conn.Apply(context.Background(), ApplyOptions{Kind: KindPods, Namespace: "default", Object: object})
+	pods, _ := KindResource(KindPods)
+	_, err := conn.Apply(context.Background(), ApplyOptions{Resource: pods, Namespace: "default", Object: applyTestObject("")})
 	if err == nil || !strings.Contains(err.Error(), "no name") {
 		t.Errorf("applying an object without a name said %v", err)
 	}
-	_, err = conn.Apply(context.Background(), ApplyOptions{Kind: "Gadgets", Object: applyTestObject("x")})
-	if err == nil || !strings.Contains(err.Error(), "not a kind") {
-		t.Errorf("applying an unknown kind said %v", err)
+	if _, ok := KindResource("Gadgets"); ok {
+		t.Error("an unknown kind has a resource")
 	}
 }
 
@@ -107,7 +111,8 @@ func TestClusterScopedKindsApplyWithoutANamespace(t *testing.T) {
 		"kind":       "Node",
 		"metadata":   map[string]any{"name": "desktop-control-plane"},
 	}
-	if _, err := conn.Apply(context.Background(), ApplyOptions{Kind: KindNodes, Object: object}); err != nil {
+	nodes, _ := KindResource(KindNodes)
+	if _, err := conn.Apply(context.Background(), ApplyOptions{Resource: nodes, Object: object}); err != nil {
 		t.Fatalf("apply a node: %v", err)
 	}
 }

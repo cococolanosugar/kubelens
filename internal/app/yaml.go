@@ -47,32 +47,50 @@ func (s *State) cancelEdit() {
 // as it would write it, and the diff the user is about to confirm shows both
 // sides, with what the cluster refused on it.
 func (s *State) previewEdit() {
-	object, err := s.editedObject()
+	resource, ok := kube.KindResource(s.kind)
+	if !ok {
+		s.yamlErr = "the window cannot write " + s.kind
+		return
+	}
+	object, err := objectFrom(s.yamlEdit.Buffer, "")
 	if err != nil {
 		s.yamlErr = err.Error()
 		return
 	}
-	s.applyInBackground(kube.ApplyOptions{
-		Kind:      s.kind,
+	before := ""
+	if s.detail != nil {
+		before = s.detail.YAML
+	}
+	after := ""
+	if s.yamlEdit.Buffer != nil {
+		after = s.yamlEdit.Buffer.String()
+	}
+	who := s.kind
+	if s.detail != nil {
+		who = s.detail.Kind + " " + s.detail.Name
+	}
+	s.check(kube.ApplyOptions{
+		Resource:  resource,
 		Namespace: s.detailNamespace(),
 		Object:    object,
-		DryRun:    true,
-	}, "check")
+	}, "apply", who, before, after)
 }
 
-// editedObject parses the edit buffer into an object the cluster can take.
-func (s *State) editedObject() (map[string]any, error) {
-	if s.yamlEdit.Buffer == nil {
+// objectFrom parses an edited object: the YAML the cluster can take, or why it
+// cannot take it.
+func objectFrom(buffer *editor.Buffer, _ string) (map[string]any, error) {
+	if buffer == nil {
 		return nil, fmt.Errorf("nothing is being edited")
 	}
 	var object map[string]any
-	if err := yaml.Unmarshal([]byte(s.yamlEdit.Buffer.String()), &object); err != nil {
+	if err := yaml.Unmarshal([]byte(buffer.String()), &object); err != nil {
 		return nil, fmt.Errorf("this is not YAML: %w", err)
 	}
 	if len(object) == 0 {
 		return nil, fmt.Errorf("the object is empty")
 	}
-	if name, ok := object["metadata"].(map[string]any)["name"].(string); !ok || name == "" {
+	meta, _ := object["metadata"].(map[string]any)
+	if name, _ := meta["name"].(string); name == "" {
 		return nil, fmt.Errorf("the object needs metadata.name")
 	}
 	return object, nil
@@ -86,22 +104,32 @@ func (s *State) detailNamespace() string {
 	return s.detail.Namespace
 }
 
+// check asks the cluster about an object before anything is written, and keeps
+// what it will write and both sides of the diff for the confirm.
+func (s *State) check(o kube.ApplyOptions, verb, who, before, after string) {
+	// What is checked is what will be written, and the check is a dry run of
+	// it: the cluster validates the object without keeping it.
+	o.DryRun = true
+	s.pending = o
+	s.pending.DryRun = false
+	s.pendingVerb, s.pendingWho = verb, who
+	s.diffOld, s.diffNew = before, after
+	s.previewing = true
+	s.applyInBackground(o, verb)
+}
+
 // applyInBackground checks or writes an object off the main thread.
-func (s *State) applyInBackground(o kube.ApplyOptions, what string) {
+func (s *State) applyInBackground(o kube.ApplyOptions, verb string) {
 	src, ok := s.src.(ApplySource)
 	if !ok {
 		s.yamlErr = "writing needs a live connection"
+		s.previewing = false
 		return
 	}
-	who := o.Kind
-	if s.detail != nil {
-		who += " " + s.detail.Name
-	}
-	s.applyBusy = true
 	gen := s.gen
 	go func() {
 		_, err := src.Apply(context.WithoutCancel(s.ctx), o)
-		outcome := applyOutcome{gen: gen, dry: o.DryRun, what: what + "ed " + who}
+		outcome := applyOutcome{gen: gen, dry: o.DryRun, what: pastTense(verb) + " " + s.pendingWho}
 		if err != nil {
 			outcome.error = err.Error()
 		}
@@ -112,18 +140,23 @@ func (s *State) applyInBackground(o kube.ApplyOptions, what string) {
 	}()
 }
 
-// applyEdit writes the object the diff showed, after the user confirmed it.
-func (s *State) applyEdit() {
-	object, err := s.editedObject()
-	if err != nil {
-		s.diffErr = err.Error()
-		return
+// pastTense says what was done, after it was done.
+func pastTense(verb string) string {
+	switch verb {
+	case "check":
+		return "checked"
+	case "create":
+		return "created"
 	}
-	s.applyInBackground(kube.ApplyOptions{
-		Kind:      s.kind,
-		Namespace: s.detailNamespace(),
-		Object:    object,
-	}, "apply")
+	return "applied"
+}
+
+// applyChecked writes the object the diff showed, after the user confirmed it.
+func (s *State) applyChecked() {
+	o := s.pending
+	o.DryRun = false
+	s.applyBusy = true
+	s.applyInBackground(o, s.pendingVerb)
 }
 
 // closeDiff drops the diff without writing.
@@ -131,25 +164,18 @@ func (s *State) closeDiff() {
 	s.diffOpen, s.diffErr, s.applyBusy = false, "", false
 }
 
-// openDiff shows the two sides of the edit, with what the cluster said about
-// it: a dry run that passed opens the diff to confirm, and one the cluster
-// refused opens it with the refusal on it, to fix or drop.
+// openDiff shows the two sides of what is about to be written, with what the
+// cluster said about it: a check that passed opens it to confirm, and one the
+// cluster refused opens it with the refusal on it, to fix or drop.
 func (s *State) openDiff(said string) {
-	before, after := "", ""
-	if s.detail != nil {
-		before = s.detail.YAML
-	}
-	if s.yamlEdit.Buffer != nil {
-		after = s.yamlEdit.Buffer.String()
-	}
 	s.diff = editor.DiffState{
-		Old:    editor.NewBuffer(before),
-		New:    editor.NewBuffer(after),
+		Old:    editor.NewBuffer(s.diffOld),
+		New:    editor.NewBuffer(s.diffNew),
 		Layout: editor.DiffSplit,
 	}
-	s.diffOld = before
 	s.diffErr = said
-	s.diffOpen, s.applyBusy = true, false
+	s.diffOpen, s.applyBusy, s.previewing = true, false, false
+	s.commit = said == ""
 }
 
 // applyOutcomeOf takes what a background check or write brought.
@@ -157,28 +183,24 @@ func (s *State) applyOutcomeOf(o applyOutcome) {
 	if o.gen != s.gen {
 		return
 	}
-	s.applyBusy = false
 	switch {
 	case o.dry:
 		// The check passed or was refused: either way the user sees the change
 		// and the cluster's words before anything is written.
-		s.yamlErr = ""
+		s.yamlErr, s.createErr = "", ""
 		s.openDiff(o.error)
-		s.pendingApply = o.error == ""
 	case o.error != "":
 		// The write was refused: the diff stays open with the refusal on it.
-		s.diffErr = o.error
+		s.applyBusy = false
+		s.diffErr, s.commit = o.error, false
 		if !s.diffOpen {
 			s.openDiff(o.error)
 		}
-		s.pendingApply = false
 	default:
-		s.diffOpen, s.diffErr, s.pendingApply = false, "", false
-		s.editing, s.yamlErr = false, ""
-		s.status = "applied " + s.kind
-		if s.detail != nil {
-			s.status = "applied " + s.kind + " " + s.detail.Name
-		}
+		s.diffOpen, s.diffErr, s.commit, s.applyBusy = false, "", false, false
+		s.editing, s.creating = false, false
+		s.yamlErr, s.createErr = "", ""
+		s.status = o.what
 	}
 }
 
@@ -221,14 +243,14 @@ func (s *State) yamlTab(c *ui.Context) {
 				s.cancelEdit()
 			}
 			preview := ui.PrimaryButton(c, "Preview")
-			if s.applyBusy {
+			if s.previewing {
 				preview.Disabled(true)
 			}
 			if preview.Tooltip("Check the object with the cluster, then review the change").Clicked() {
 				s.previewEdit()
 			}
 			ui.Spacer(c)
-			if s.applyBusy {
+			if s.previewing {
 				ui.Text(c, "checking with the cluster…").FontSize(10).TextColor(t.TextMuted)
 			}
 		})
@@ -253,12 +275,12 @@ func (s *State) diffDialog(c *ui.Context) {
 		if ui.Button(c, "Cancel").Clicked() {
 			s.closeDiff()
 		}
-		apply := ui.PrimaryButton(c, "Apply")
-		if !s.pendingApply || s.applyBusy || s.diffErr != "" {
-			apply.Disabled(true)
+		write := ui.PrimaryButton(c, "Write")
+		if !s.commit || s.diffErr != "" {
+			write.Disabled(true)
 		}
-		if apply.Clicked() {
-			s.applyEdit()
+		if write.Clicked() {
+			s.applyChecked()
 		}
 	})
 }

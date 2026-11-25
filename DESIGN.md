@@ -429,7 +429,23 @@ goroutine ─► kube.Delete / Scale / Restart ─► 结果经 actionResult 回
 - 危险操作的确认不跟随「关掉确认对话框」的设置项（UI.md §4.13）
 - 判权失败、冲突、对象已消失：错误字符串原样显示，动词与对象名由我们补在前面
 
-### 8.6 YAML 编辑 → apply
+### 8.6 新建资源（模板）
+
+```
+过滤条「Create」─► createTemplates（9 种：Namespace + 8 种可浏览资源）
+        │              └─ 模板是 (name, namespace) → YAML 的纯函数
+        ▼
+对话框：Kind 下拉 / Name / Namespace / YAML 编辑器（「Use the form」按表单重写模板）
+        │
+「Preview」─► 与 §8.7 同一条链路：dry run → diff（左边空）→「Write」server-side apply
+```
+
+- 模板里只放能跑起来的最小对象（nginx / busybox 之类），名字由表单填
+- 集群级模板（Namespace）不显示 Namespace 字段，`namespace` 也不写进对象
+- YAML 一旦被手动改过就不再被表单覆盖（按钮是显式的，避免打字时丢编辑）
+- 复用 §8.7 的 `ApplyOptions{Resource, Namespace, Object, DryRun}`：Namespace 不在 catalog 里，也要能写，所以 apply 按 `GroupVersionResource` 走而不是按 Kind 名
+
+### 8.7 YAML 编辑 → apply
 
 ```
 YAML 标签「Edit」 ─► 可编辑 Buffer（内容 = 详情里那份 YAML，带 apiVersion/kind）

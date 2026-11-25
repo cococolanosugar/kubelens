@@ -119,11 +119,20 @@ func (s *State) closeDialog() {
 
 // dialogs draws the dialog of the change being asked about, over the window.
 func (s *State) dialogs(c *ui.Context) {
+	// The diff sits over the dialog that asked for it: what the cluster says
+	// about the object is read before the form is back.
 	if s.diffOpen {
 		ui.Modal(c, &s.diffOpen, func() { s.diffDialog(c) })
 		if !s.diffOpen {
 			// Escape or a click outside closes the diff without writing.
 			s.closeDiff()
+		}
+		return
+	}
+	if s.creating {
+		ui.Modal(c, &s.creating, func() { s.createDialog(c) })
+		if !s.creating {
+			s.closeCreate()
 		}
 		return
 	}

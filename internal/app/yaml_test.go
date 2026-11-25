@@ -71,7 +71,7 @@ func waitApplies(t *testing.T, s *State, done func() bool) {
 		}
 		time.Sleep(time.Millisecond)
 	}
-	t.Fatalf("the write did not come back: busy %v, diff %v, error %q", s.applyBusy, s.diffOpen, s.diffErr)
+	t.Fatalf("the write did not come back: busy %v, diff %v, error %q, yaml %q, create %q", s.applyBusy, s.diffOpen, s.diffErr, s.yamlErr, s.createErr)
 }
 
 // editedYAML is the object's YAML with a label added, as a user would type it.
@@ -94,6 +94,7 @@ func TestEditingTheYAMLWritesItAfterTheDiff(t *testing.T) {
 	s.yamlEdit.Buffer.Reset(editedYAML(s))
 
 	s.previewEdit()
+
 	waitApplies(t, s, func() bool { return s.diffOpen })
 	asked := src.askedFor()
 	if len(asked) != 1 || !asked[0].DryRun {
@@ -102,17 +103,17 @@ func TestEditingTheYAMLWritesItAfterTheDiff(t *testing.T) {
 	if !strings.Contains(stringMap(t, asked[0].Object, "metadata", "labels", "edited"), "yes") {
 		t.Errorf("the checked object lacks the edit: %+v", asked[0].Object)
 	}
-	if !s.pendingApply {
+	if !s.commit {
 		t.Error("a check that passed left nothing to apply")
 	}
 	tt := ui.NewTester(s.View, 1440, 900)
-	for _, want := range []string{"Review the change", "Apply"} {
+	for _, want := range []string{"Review the change", "Write"} {
 		if !tt.HasText(want) {
 			t.Errorf("the diff does not show %q; texts %q", want, tt.Texts())
 		}
 	}
 
-	s.applyEdit()
+	s.applyChecked()
 	waitApplies(t, s, func() bool { return !s.diffOpen })
 	asked = src.askedFor()
 	if len(asked) != 2 || asked[1].DryRun {
@@ -153,14 +154,14 @@ func TestACheckTheClusterRefusesShowsOnTheDiff(t *testing.T) {
 	s.previewEdit()
 	waitApplies(t, s, func() bool { return s.diffOpen })
 
-	if s.pendingApply {
+	if s.commit {
 		t.Error("a check the cluster refused left something to apply")
 	}
 	tt := ui.NewTester(s.View, 1440, 900)
 	if !tt.HasText("must be an integer") {
 		t.Errorf("the diff does not show the cluster's refusal; texts %q", tt.Texts())
 	}
-	if !tt.HasText("Apply") {
+	if !tt.HasText("Write") {
 		t.Errorf("the diff has no Apply button; texts %q", tt.Texts())
 	}
 	// Nothing was written: only the check was asked for.
@@ -181,7 +182,7 @@ func TestAWriteRefusedAfterAGoodCheckKeepsTheDiff(t *testing.T) {
 	s.previewEdit()
 	waitApplies(t, s, func() bool { return s.diffOpen })
 	// The check passes (the fake fails only writes), so the write goes ahead.
-	s.applyEdit()
+	s.applyChecked()
 	waitApplies(t, s, func() bool { return s.diffErr != "" })
 
 	if !s.diffOpen {

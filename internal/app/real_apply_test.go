@@ -79,14 +79,14 @@ func TestRealClusterApply(t *testing.T) {
 	if s.diffErr != "" {
 		t.Fatalf("the cluster refused the dry run: %s", s.diffErr)
 	}
-	if !s.pendingApply {
+	if !s.commit {
 		t.Fatal("a dry run that passed left nothing to apply")
 	}
 	if base := repoPath(os.Getenv("KUBELENS_SHOT")); base != "" {
 		shot(t, strings.TrimSuffix(base, ".png")+"-diff.png", s)
 	}
 
-	s.applyEdit()
+	s.applyChecked()
 	deadline = time.Now().Add(60 * time.Second)
 	for time.Now().Before(deadline) {
 		s.flush()
@@ -136,7 +136,7 @@ func TestRealClusterApply(t *testing.T) {
 	if base := repoPath(os.Getenv("KUBELENS_SHOT")); base != "" {
 		shot(t, strings.TrimSuffix(base, ".png")+"-diff-refused.png", s)
 	}
-	if s.pendingApply {
+	if s.commit {
 		t.Error("a refused edit left something to apply")
 	}
 }

@@ -122,6 +122,10 @@ Clusters                          ← 集群列表（侧栏顶部）
 - 关联可点：Owner → 控制器；Node → 节点；PVC/Service → 对应详情
 
 ### 4.5 新建资源（Lens 的 Create）
+- 过滤条「Create」→ 对话框：Kind 下拉（9 种模板：Namespace / Pod / Deployment / StatefulSet / DaemonSet / Job / CronJob / Service / Ingress）、Name、Namespace、YAML
+- 表单变更后用「Use the form」重写模板；改过 YAML 就以 YAML 为准（不会被表单覆盖）
+- 「Preview」= 同 §4.6：服务端 dry run → diff（左边空 = 新对象）→「Write」
+- 写成功后关对话框、状态栏「created <Kind> <name>」，表格由 watch 自己出现新对象
 - `＋` 打开 YAML 编辑器，带模板下拉：Pod / Deployment / Service / ConfigMap / Secret / Ingress / PVC / Job / CronJob
 - 编辑器底部：命名空间选择、`创建` / `创建并关闭`
 - 创建前做 dry-run 校验，错误内联在编辑器里
