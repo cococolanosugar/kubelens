@@ -88,10 +88,13 @@ func testObjects() map[string]any {
 		KindServices: &corev1.Service{
 			ObjectMeta: meta("api"),
 			Spec: corev1.ServiceSpec{
-				Type:      corev1.ServiceTypeClusterIP,
+				Type:      corev1.ServiceTypeNodePort,
 				ClusterIP: "10.0.0.10",
-				Ports:     []corev1.ServicePort{{Port: 80, Protocol: corev1.ProtocolTCP}},
-				Selector:  labels,
+				Ports: []corev1.ServicePort{
+					{Port: 80, NodePort: 30080, Protocol: corev1.ProtocolTCP},
+					{Port: 443, Protocol: corev1.ProtocolTCP},
+				},
+				Selector: labels,
 			},
 		},
 		KindIngresses: &networkingv1.Ingress{
@@ -201,8 +204,9 @@ func TestKindRowsReadLikeKubectl(t *testing.T) {
 
 	service := objects[KindServices].(*corev1.Service)
 	row = serviceRow(service)
-	if row.Value(model.KeyClusterIP) != "10.0.0.10" || row.Value(model.KeyPorts) != "80/TCP" {
-		t.Errorf("service row %+v, want its IP and ports", row)
+	if row.Status != "NodePort" || row.Value(model.KeyClusterIP) != "10.0.0.10" ||
+		row.Value(model.KeyPorts) != "80:30080/TCP,443/TCP" {
+		t.Errorf("service row %+v, want its type, IP and ports", row)
 	}
 
 	ingress := objects[KindIngresses].(*networkingv1.Ingress)

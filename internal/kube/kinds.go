@@ -419,10 +419,15 @@ func externalAddresses(service *corev1.Service) string {
 	return strings.Join(addresses, ",")
 }
 
-// servicePorts writes ports as kubectl does: 80/TCP, 443/TCP.
+// servicePorts writes ports as kubectl does: 80/TCP, or 80:30080/TCP when the
+// service also opens a node port.
 func servicePorts(ports []corev1.ServicePort) string {
 	names := make([]string, 0, len(ports))
 	for _, port := range ports {
+		if port.NodePort != 0 {
+			names = append(names, fmt.Sprintf("%d:%d/%s", port.Port, port.NodePort, port.Protocol))
+			continue
+		}
 		names = append(names, fmt.Sprintf("%d/%s", port.Port, port.Protocol))
 	}
 	if len(names) == 0 {
