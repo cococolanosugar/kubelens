@@ -187,5 +187,6 @@ docs/DESIGN.md          架构事实来源
   - 详情面板是通用的：`model.Detail` = 头部（kind/状态/年龄）+ `Fields`（每种资源自己给的标签值）+ 容器/条件（Pod 专有）+ 标签 + YAML。
   - 排序是通用的：数字、"ready/total" 比例按数值排，`age`/`lastseen` 按创建（事件是最后发生）时间排，其余按文本。
 - 下一步：M2（日志 tail / 终端 / port-forward / 写操作 / YAML apply→diff）与把 Hotbar、列设置接进 `internal/store`。
-- **实测**（M1 后）：`go tool mygo build` → `Kubelens.exe` **35.0 MB** + 安装包 8.4 MB；窗口启动后工作集 **86 MB**（DESIGN §10 的目标是包体 <30 MB、空闲内存 <100 MB）。包体超了 5 MB（client-go + 反射解码），M4 打包阶段一起处理：减依赖、`-ldflags` 裁剪、或安装包层面压缩。
+- **实测**（M1 后）：`go tool mygo build` → `Kubelens.exe` **35.3 MB** + 安装包 8.4 MB；窗口启动后工作集 **93 MB**（DESIGN §10 的目标是包体 <30 MB、空闲内存 <100 MB）。包体超了 5 MB（client-go + 反射解码），M4 打包阶段一起处理：减依赖、`-ldflags` 裁剪、或安装包层面压缩。
 - 本机 `~/.kube/config` 里只有 `docker-desktop`（127.0.0.1:52327，Docker Desktop 没起时连不上），联调时注意；不要提交。
+
