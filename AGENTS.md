@@ -227,7 +227,8 @@ KUBELENS_CLUSTER=1 KUBELENS_SHOT=build/real-crd.png mise exec -- go test ./inter
 - **M3a 已完成（通用资源）**：`internal/kube/dynamic.go` —— discovery + dynamic client 把 **CRD 定义的资源**接进侧栏，一个 API group 一个分区；列取 `additionalPrinterColumns`（JSONPath 支持下标与等值过滤，`priority>0` 默认隐藏、可经 `Columns` 打开，无声明时退化为 Name/Age）；行、详情、YAML、apply、delete 全走 unstructured。只有 CRD 定义的资源会加进来（Secret 排除，见 DESIGN §9）。
   - discovery 在**拨号 goroutine 里同步做完**，第一帧就有完整目录；启动后一次 `debug.FreeOSMemory()`。这两条是内存纪律，见 DESIGN §10，别改回去。
   - 侧栏目录现在整体在 `ui.Scroll` 里，装多少 CRD 都不会把 Hotbar 顶掉。
-- 下一步：M3b（informer 缓存池 + LRU）、M3c（多标签页 / 托盘 / 快捷键）、M3d（事件页 + 指标图），以及把 Hotbar、列设置接进 `internal/store`。
+- **M3b 已完成（informer 缓存池）**：`internal/kube/pool.go` —— 键 `(kind, namespace)`，默认同时保留 **6** 个 watch，超出淘汰最久未用的（真的 stop + 丢对象和行），窗口正在看的不淘汰；切回去靠缓存的行一帧出数据，`fresh` 标记保证不会白屏等 list。非当前 watch 的事件只更新自己的缓存，不发 `Invalidate`（`active` 原子标记）。
+- 下一步：M3c（多标签页 / 托盘 / 快捷键）、M3d（事件页 + 指标图），以及把 Hotbar、列设置接进 `internal/store`。
 - **实测**（M3a 后）：`go tool mygo build` → `Kubelens.exe` **36.8 MB** + 安装包 9.6 MB（另有 2.1 MB `ghostty-vt.dll` 随包）；连上 `docker-desktop` 后工作集 **95–96 MB**（DESIGN §10 目标 <100 MB；M2 收尾时 94.7–95.0 MB）。包体超了 6.8 MB（client-go + 反射解码 + libghostty-vt），M4 打包阶段一起处理。
 - 本机 `~/.kube/config` 里只有 `docker-desktop`（127.0.0.1:52327，Docker Desktop 没起时连不上），联调时注意；不要提交。
 

@@ -304,10 +304,14 @@ Clusters ─► Cluster Home ─┬─► Workloads ─► Detail ─┬─► L
 
 ### 7.2 informer 缓存池
 
-1. **按需启动**：打开某资源页才启动对应 informer
-2. **LRU 回收**：保留最近 N（默认 8）个活跃 informer，超出停止最久未用
-3. **命名空间过滤**：选定 ns 就只 watch 该 ns
-4. **只存行模型**：informer 回调把对象压缩成 `Row`（展示所需字段），完整对象不进长期缓存
+已实现（`internal/kube/pool.go`）：
+
+1. **按需启动**：打开某资源页才启动对应 watch；键是 `(kind, namespace)`，集群级资源命名空间为空。
+2. **上限 + LRU**：默认同时保留 **6** 个 watch（`watchLimit`）。超出时停掉最久未用的那个：取消 ctx、丢 informer、清掉对象和行模型，内存真的还回去。窗口正在看的那一个永不淘汰。
+3. **切回即出数据**：每个 watch 连行模型一起缓存，切回去只置 `fresh`，下一帧 `Take` 直接把上一次的行交出去，不再白屏等一次 list（真集群实测一帧）。
+4. **只给被看见的 watch 发帧**：非当前 watch 收到事件只更新自己的缓存（`active` 原子标记），不 `Invalidate`，避免缓存池把没人在看的表也刷成帧。
+5. **命名空间过滤**：选定 ns 就只 watch 该 ns；切命名空间等价于换一个键，旧 watch 留在池里等淘汰。
+6. **只存行模型**：`resourceSource` 里的对象供详情面板按需读取，行模型只放展示字符串（DESIGN §7.4）。
 
 ### 7.3 增量更新（进程内，无序列化）
 
@@ -551,7 +555,7 @@ YAML 标签「Edit」 ─► 可编辑 Buffer（内容 = 详情里那份 YAML，
 - [x] `additionalPrinterColumns` 动态列
 - [ ] 事件页 + 指标图表（`ui/chart` + Prometheus）
 - [ ] 多标签页、系统托盘、快捷键
-- [ ] informer 缓存池 + LRU（按 (kind, namespace) 缓存，切回不再重新 list）
+- [x] informer 缓存池 + LRU（6 个槽，按 (kind, namespace) 缓存，切回一帧出数据）
 - **验收**：装个 CRD 不改代码就能浏览（`widgets.kubelens.test` 实测）✅；指标图有数据 ⏳
 
 ### M4 · 可发布（1–2 周）

@@ -14,7 +14,6 @@ import (
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
-	"k8s.io/client-go/tools/cache"
 	"k8s.io/client-go/tools/clientcmd"
 
 	"github.com/xushc/kubelens/internal/model"
@@ -47,10 +46,11 @@ type Connection struct {
 	signalled  atomic.Bool
 	kinds      []Kind // the catalog: the shipped kinds and the cluster's own
 	kind       Kind
-	src        *resourceSource
-	informer   cache.SharedIndexInformer
+	watches    map[watchKey]*watchEntry // the open watches, by kind and namespace
+	current    *watchEntry              // the one the window reads
+	clock      int64                    // orders the watches for eviction
+	limit      int                      // how many watches stay open
 	namespace  string
-	stop       context.CancelFunc
 	namespaces []string
 	nsErr      string
 }
@@ -92,7 +92,7 @@ func Connect(ctx context.Context, contextName string) (*Connection, error) {
 // newConnection wraps a client and reads its namespaces, so tests can pass a
 // fake one.
 func newConnection(ctx context.Context, client kubernetes.Interface) (*Connection, error) {
-	c := &Connection{client: client, ctx: ctx, kinds: Kinds()}
+	c := &Connection{client: client, ctx: ctx, kinds: Kinds(), watches: map[watchKey]*watchEntry{}, limit: watchLimit}
 	c.kind = c.kinds[0]
 	names, err := listNamespaces(ctx, client)
 	switch {
@@ -154,16 +154,24 @@ func KindNames() []string {
 
 // Synced reports whether the watch has listed what it watches. Until it has,
 // an empty table means "not yet", not "none".
-func (c *Connection) Synced() bool { return c.informer != nil && c.informer.HasSynced() }
+func (c *Connection) Synced() bool {
+	w := c.current
+	return w != nil && w.informer.HasSynced()
+}
 
 // SetWake hands the connection the way to ask for a frame once the watch has
 // something new. It must be called before the first watch starts.
 func (c *Connection) SetWake(wake func()) { c.wake = wake }
 
-// SetKind shows another kind: the watch of the kind left behind stops, and its
-// rows stay in the table until the new one lists.
+// SetKind shows another kind: the watch left behind stays open while there is
+// room for it, so coming back is instant; past the pool's limit the least
+// recently used one stops.
 func (c *Connection) SetKind(name string) {
 	if c.kind.Name == name {
+		// The first kind a fresh connection shows still needs its watch.
+		if c.current == nil {
+			c.activate()
+		}
 		return
 	}
 	kind, ok := c.kindNamed(name)
@@ -171,7 +179,7 @@ func (c *Connection) SetKind(name string) {
 		return
 	}
 	c.kind = kind
-	c.restart()
+	c.activate()
 }
 
 // kindNamed finds a kind of this connection's catalog by the name the sidebar
@@ -199,6 +207,10 @@ func (c *Connection) Resource(name string) (schema.GroupVersionResource, bool) {
 // then the ones the cluster defines.
 func (c *Connection) Kinds() []Kind { return append([]Kind(nil), c.kinds...) }
 
+// Watches reports how many watches the pool holds now, which no caller but a
+// test needs: the pool bounds itself (DESIGN §7.2).
+func (c *Connection) Watches() int { return len(c.watches) }
+
 // Discover lists the resource kinds the cluster defines beyond the ones
 // Kubelens ships, and adds them to this connection's catalog: a CRD installed
 // tomorrow is browsable without a new build.
@@ -223,86 +235,67 @@ func (c *Connection) Discover(ctx context.Context) ([]Kind, error) {
 
 // SetNamespace watches one namespace, or every namespace when ns is empty.
 func (c *Connection) SetNamespace(ns string) {
-	if c.src != nil && c.namespace == ns {
+	if c.current != nil && c.namespace == ns {
 		return
 	}
 	c.namespace = ns
-	c.restart()
-}
-
-// restart stops the watch and starts one for the kind and namespace the
-// connection shows now. A cluster-scoped kind watches everything.
-func (c *Connection) restart() {
-	if c.stop != nil {
-		c.stop()
-		c.stop = nil
-	}
-	namespace := c.namespace
-	if c.kind.ClusterScoped {
-		namespace = ""
-	}
-
-	src := newResourceSource()
-	c.src = src
-	watchCtx, stop := context.WithCancel(c.ctx)
-	c.stop = stop
-
-	informer := cache.NewSharedIndexInformer(
-		c.kind.listerWatcher(watchCtx, c.client, c.dyn, namespace),
-		c.kind.Object,
-		0, // no resync: the watch keeps the cache current
-		cache.Indexers{cache.NamespaceIndex: cache.MetaNamespaceIndexFunc},
-	)
-	c.informer = informer
-	informer.AddEventHandler(cache.ResourceEventHandlerFuncs{
-		AddFunc:    func(obj any) { src.onAdd(obj); c.signal() },
-		UpdateFunc: func(_, obj any) { src.onUpdate(nil, obj); c.signal() },
-		DeleteFunc: func(obj any) { src.onDelete(obj); c.signal() },
-	})
-	go informer.Run(watchCtx.Done())
+	c.activate()
 }
 
 // Take returns the rows the watch holds now and whether anything changed since
-// the last call: the frame's one chance to rebuild its table (DESIGN §4.2).
+// the last call: the frame's one chance to rebuild its table (DESIGN §4.2). A
+// watch the window comes back to reports what it holds, even if nothing has
+// changed since it was left, so the table fills at once.
 func (c *Connection) Take() ([]model.Row, bool) {
 	// Cleared before the rows are read: a change that lands in between signals
 	// the next frame, which then finds it.
 	c.signalled.Store(false)
-	if c.src == nil {
+	w := c.current
+	if w == nil {
 		return nil, false
 	}
-	return c.src.take(c.kind.Row)
+	rows, changed := w.src.take(w.kind.Row)
+	if changed {
+		w.rows = rows
+	}
+	if !changed && !w.fresh {
+		return w.rows, false
+	}
+	w.fresh = false
+	return w.rows, true
 }
 
 // Detail reads one object the watch holds, with its YAML, for the panel. It
 // runs when the panel opens, not per frame.
 func (c *Connection) Detail(namespace, name string) (model.Detail, bool) {
-	if c.src == nil {
+	w := c.current
+	if w == nil {
 		return model.Detail{}, false
 	}
-	obj, ok := c.src.get(namespace, name)
+	obj, ok := w.src.get(namespace, name)
 	if !ok {
 		return model.Detail{}, false
 	}
-	return c.kind.Detail(obj), true
+	return w.kind.Detail(obj), true
 }
 
 // signal asks for a frame once per batch of changes rather than once per
-// event: the flag stays set until a frame takes the rows.
-func (c *Connection) signal() {
-	if c.wake == nil || !c.signalled.CompareAndSwap(false, true) {
+// event: the flag stays set until a frame takes the rows. A watch the window is
+// not showing changes a table nobody looks at, so it asks for no frame.
+func (c *Connection) signal(w *watchEntry) {
+	if !w.active.Load() || c.wake == nil || !c.signalled.CompareAndSwap(false, true) {
 		return
 	}
 	c.wake()
 }
 
-// Close stops the watch. The client holds no goroutines of its own, and its
+// Close stops every watch. The client holds no goroutines of its own, and its
 // pooled connections go with the process.
 func (c *Connection) Close() error {
-	if c.stop != nil {
-		c.stop()
-		c.stop = nil
+	for _, w := range c.watches {
+		w.close()
 	}
-	c.src, c.informer = nil, nil
+	c.watches = map[watchKey]*watchEntry{}
+	c.current = nil
 	return nil
 }
