@@ -162,7 +162,19 @@ func TestRealClusterDump(t *testing.T) {
 		t.Logf("%s: %d rows → %s", kind.Name, len(s.shown), path)
 
 		if shotBase != "" {
-			shot(t, strings.TrimSuffix(shotBase, ".png")+"-"+name+".png", s)
+			base := strings.TrimSuffix(shotBase, ".png") + "-" + name
+			shot(t, base+".png", s)
+			// A pod's panel shows a real object's overview and YAML, which no
+			// fixture stands in for.
+			if kind.Name == kube.KindPods && len(s.shown) > 0 {
+				s.rowIdx = 0
+				s.selectRow()
+				s.openDetail()
+				shot(t, base+"-detail.png", s)
+				s.detailTab = 1
+				shot(t, base+"-yaml.png", s)
+				s.closeDetail()
+			}
 		}
 	}
 }
