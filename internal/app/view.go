@@ -21,31 +21,48 @@ func (s *State) View(c *ui.Context) {
 	if s.detailOpen && c.Shortcut(0, ui.KeyEscape) {
 		s.closeDetail()
 	}
-	// Ctrl+L reads the chosen pod's logs, as the filter bar's button does.
-	if c.Shortcut(ui.Ctrl, ui.KeyL) {
+	// Ctrl+Shift+L reads the chosen pod's logs, as the filter bar's button
+	// does, and Ctrl+J shows or hides the dock (docs/UI.md §6.1).
+	if c.Shortcut(ui.Ctrl|ui.Shift, ui.KeyL) {
 		s.openLogsSelected()
+	}
+	if c.Shortcut(ui.Ctrl, ui.KeyJ) {
+		s.toggleDock()
 	}
 	t := c.Theme()
 	ui.Column(c).Fill().Children(func() {
 		s.titleBar(c)
 		ui.Divider(c)
-		ui.Row(c).Grow(1).Children(func() {
-			s.sidebar(c)
-			ui.Box(c).Width(1).FillHeight().Background(t.Border)
-			if s.detailOpen {
-				// The panel keeps its width while the table takes the rest.
-				// mygo v0.10.0 cannot make a Split's size its second pane's,
-				// so the panel is fixed until the framework is upgraded.
-				s.main(c)
+		// The sidebar and the table, which the dock takes the bottom of; the
+		// dock alone while it takes the window.
+		body := func() {
+			ui.Row(c).Fill().Children(func() {
+				s.sidebar(c)
 				ui.Box(c).Width(1).FillHeight().Background(t.Border)
-				s.detailPanel(c)
-			} else {
-				s.main(c)
-			}
-		})
-		if s.dockOpen && len(s.logs) > 0 {
-			ui.Divider(c)
-			s.logsDock(c)
+				if s.detailOpen {
+					// The panel keeps its width while the table takes the rest.
+					// mygo v0.10.0 cannot make a Split's size its second pane's,
+					// so the panel is fixed until the framework is upgraded.
+					s.main(c)
+					ui.Box(c).Width(1).FillHeight().Background(t.Border)
+					s.detailPanel(c)
+				} else {
+					s.main(c)
+				}
+			})
+		}
+		switch {
+		case s.dockOpenable() && s.dockFull:
+			s.dockView(c)
+		case s.dockOpenable():
+			// The line between the table and the dock moves with the pointer,
+			// and a double click puts the dock back where it started: the table
+			// keeps the share of the window the split remembers (docs/UI.md §3:
+			// 折叠/30%/60%/全屏).
+			ui.SplitVerticalPercent(c, &s.dockPct, body, func() { s.dockView(c) }).Grow(1).
+				SplitReset(67)
+		default:
+			body()
 		}
 		ui.Divider(c)
 		s.statusBar(c)
@@ -229,8 +246,11 @@ func (s *State) filterBar(c *ui.Context) {
 		ui.SearchField(c, &s.query).Width(220).Label("Filter " + strings.ToLower(s.kind))
 		s.columnsMenu(c)
 		if s.kind == kube.KindPods && s.phase == phaseLive {
-			if ui.Button(c, "Logs").Tooltip("Read the chosen pod's logs (Ctrl+L)").Clicked() {
+			if ui.Button(c, "Logs").Tooltip("Read the chosen pod's logs (Ctrl+Shift+L)").Clicked() {
 				s.openLogsSelected()
+			}
+			if ui.Button(c, "Terminal").Tooltip("Run a command in the chosen pod").Clicked() {
+				s.openTerminalSelected()
 			}
 		}
 		ui.Spacer(c)

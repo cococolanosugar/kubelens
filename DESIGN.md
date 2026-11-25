@@ -380,12 +380,21 @@ main() ─► shell.NewWindow(Content: ui.View(app.view))
 ### 8.3 容器终端（内嵌）
 
 ```
-用户点「终端」 ─► kube.OpenShell(ctx) ─► terminal.New(Options{Command: kubectl exec …})
-                                      └─► 视图切换为 terminal.View(c, term)
+点「Terminal」/ 右键 ─► kube.Exec(ctx, {ns, pod, container, argv})
+        │                └─► remotecommand.NewSPDYExecutor → StreamWithContext（TTY: true）
+        ▼
+Session（io.ReadWriteCloser）─► terminal.Options{Conn: session, ResizeByConn: true}
+        │                         └─ 键位/滚屏/alt-screen 由 libghostty-vt 处理
+        └─► Resize(cols, rows) ─► TerminalSizeQueue ─► 集群
 ```
 
-- v1 用 `kubectl --context <ctx> -n <ns> exec -it <pod> [-c <container>] -- <shell>`（文档标注 kubectl 为可选依赖）
-- v2 直接用 `remotecommand` 在 Go 侧建 SPDY/WebSocket 通道，把 PTY 接到 terminal 视图，彻底去掉 kubectl 依赖
+- **不用 kubectl 二进制**：client-go 的 `remotecommand` 直接建 SPDY 通道（M2 定稿，原计划 v1 走 kubectl 作废）
+- 会话的四个方向都由 `kube.Session` 承担：程序输出 `Read`、键位 `Write`、窗口大小 `Resize`、结束 `Done/Err`；键位走 256 深的队列，主线程打字不等网络
+- `TTY: true`：集群把 stderr 并进 stdout（与 `kubectl -t` 一致）
+- 默认命令 `sh`，可改成 `bash`/任意 argv；镜像里没有 shell（scratch/distroless）时把集群的 `OCI runtime exec failed: …` 原样显示在标签里并给「Try again」
+- 容器下拉切换 = 停旧会话、清屏、开新会话；「Reconnect」才按新命令重开（打字过程中不重启）
+- 关闭标签 / 切集群 / 关窗口 → cancel context → SPDY 流关闭；`Session.Close` 幂等
+- 未做（M4 再说）：本地终端标签、会话分离为新窗口、复制粘贴菜单、Attach
 
 ### 8.4 Port-forward
 

@@ -1,0 +1,387 @@
+package app
+
+import (
+	"context"
+	"strings"
+
+	"github.com/egoist/mygo/plugins/terminal"
+	"github.com/egoist/mygo/ui"
+
+	"github.com/xushc/kubelens/internal/kube"
+)
+
+// ContainerSource reads a pod's containers, for the tabs that choose one.
+type ContainerSource interface {
+	PodContainers(ctx context.Context, namespace, pod string) ([]kube.Container, error)
+}
+
+// ExecSource is a Source that can run a program in a container. The window
+// takes the connection as one when it answers this call, so a test source
+// without it has no terminals.
+type ExecSource interface {
+	Exec(ctx context.Context, o kube.ExecOptions) (kube.Session, error)
+}
+
+// defaultShell is what a terminal runs in a container when the user does not
+// say. sh is in most images, and an image without it fails with the cluster's
+// own message rather than a guess of ours.
+const defaultShell = "sh"
+
+// terminalScreen is what the dock draws to show a session: the terminal widget
+// of mygo, or a test's stand-in, which needs no native library.
+type terminalScreen interface {
+	view(c *ui.Context) ui.Element
+	close() error
+}
+
+// newTerminalScreen builds the screen of a session. A test replaces it with one
+// that draws nothing: the real one loads the terminal's native library.
+var newTerminalScreen = func(session kube.Session) (terminalScreen, error) {
+	term, err := terminal.New(terminal.Options{
+		Conn:         session,
+		ResizeByConn: true,
+		Font:         terminal.Font{Size: 12},
+	})
+	if err != nil {
+		return nil, err
+	}
+	return widgetScreen{term: term}, nil
+}
+
+// widgetScreen is the terminal widget as a terminalScreen.
+type widgetScreen struct{ term *terminal.Terminal }
+
+func (w widgetScreen) view(c *ui.Context) ui.Element { return terminal.View(c, w.term) }
+func (w widgetScreen) close() error                  { return w.term.Close() }
+
+// termTab is one terminal in the dock: a program in one container of a pod, the
+// session it talks over and the terminal that draws it.
+type termTab struct {
+	namespace string
+	pod       string
+
+	containers []kube.Container
+	container  string // the container the controls show
+	applied    string // the container the program runs in
+	// command is what runs, as typed, and commandApplied is what the session
+	// was opened with: the container choice starts again, a typed command
+	// waits for Reconnect.
+	command        string
+	commandApplied string
+
+	term    terminalScreen
+	session kube.Session
+	cancel  context.CancelFunc
+	opening bool
+	err     string
+	ended   bool
+}
+
+// tabLabel names the tab: the pod, the container when there is a choice of
+// more than one, and the command it runs.
+func (t *termTab) tabLabel() string {
+	label := "Terminal · " + t.pod
+	if t.applied != "" && len(t.containers) > 1 {
+		label += "/" + t.applied
+	}
+	if t.commandApplied != "" && t.commandApplied != defaultShell {
+		label += " · " + t.commandApplied
+	}
+	return label
+}
+
+// draw fills the dock with the terminal, or why there is none.
+func (t *termTab) draw(c *ui.Context, s *State) {
+	t.controls(c, s)
+	ui.Divider(c)
+	theme := c.Theme()
+	switch {
+	case t.opening:
+		s.note(c, "Opening a terminal in "+t.pod+"…", "Reading the pod's containers, then starting the command in one.")
+	case t.err != "":
+		ui.Column(c).Grow(1).AlignItems(ui.Center).Justify(ui.Center).Gap(10).Padding(20).Children(func() {
+			ui.Text(c, t.err).FontSize(12).TextColor(theme.Danger).MaxWidth(760)
+			if ui.Button(c, "Try again").Clicked() {
+				s.startTerminal(t, t.container, t.command)
+			}
+		})
+	case t.term != nil:
+		t.term.view(c).Grow(1).FillWidth().AutoFocus()
+	default:
+		s.note(c, "No terminal", "Reconnect starts the command in the container chosen.")
+	}
+}
+
+// controls is the tab's row: the container, the command and how to start it
+// again.
+func (t *termTab) controls(c *ui.Context, s *State) {
+	theme := c.Theme()
+	ui.Row(c).Padding(5, 10).Gap(8).AlignItems(ui.Center).Children(func() {
+		names := make([]string, 0, len(t.containers))
+		for _, container := range t.containers {
+			names = append(names, container.Name)
+		}
+		switch {
+		case len(names) > 1:
+			ui.Select(c, &t.container, names).Width(170).Label("Container")
+		case len(names) == 1:
+			ui.Text(c, names[0]).FontSize(11).TextColor(theme.TextMuted)
+		}
+		ui.TextInput(c, &t.command).Width(170).Label("Command")
+		if ui.Button(c, "Reconnect").Tooltip("Run the command in the container now").Clicked() {
+			s.startTerminal(t, t.container, t.command)
+		}
+		ui.Spacer(c)
+		ui.Text(c, t.summary()).FontSize(11).TextColor(theme.TextMuted).SingleLine()
+	})
+	s.applyTermControls(t)
+}
+
+// applyTermControls starts the command again when the container choice changed.
+// The command typed is not acted on until Reconnect: restarting on every key
+// would kill the session mid-word.
+func (s *State) applyTermControls(t *termTab) {
+	if t.opening {
+		return
+	}
+	if t.container != t.applied && t.container != "" {
+		t.clear()
+		s.startTerminal(t, t.container, t.command)
+	}
+}
+
+// summary says how the tab stands, as the dock's controls show it.
+func (t *termTab) summary() string {
+	switch {
+	case t.opening:
+		return "opening"
+	case t.err != "":
+		return "failed"
+	case t.ended:
+		return "ended"
+	case t.term != nil:
+		return "running " + t.commandApplied
+	}
+	return ""
+}
+
+// stop ends the terminal and the session behind it.
+func (t *termTab) stop() {
+	t.stopSession()
+	if t.term != nil {
+		t.term.close()
+		t.term = nil
+	}
+}
+
+// stopSession ends the program and drops the connection the cluster opened.
+func (t *termTab) stopSession() {
+	if t.cancel != nil {
+		t.cancel()
+		t.cancel = nil
+	}
+	if t.session != nil {
+		t.session.Close()
+		t.session = nil
+	}
+	t.opening = false
+}
+
+// clear forgets the screen and the session left behind.
+func (t *termTab) clear() {
+	t.stopSession()
+	if t.term != nil {
+		t.term.close()
+		t.term = nil
+	}
+	t.err, t.ended = "", false
+}
+
+// termOpened is a session the background opened, waiting for the main thread:
+// the terminal widget is built here, on the thread that draws.
+type termOpened struct {
+	gen        int
+	tab        *termTab
+	containers []kube.Container
+	container  string
+	session    kube.Session
+	err        error
+}
+
+// openTerminal shows a terminal in the pod, in the tab it already has or a new
+// one: a pod keeps one terminal, as it keeps one log.
+func (s *State) openTerminal(namespace, pod string) {
+	if namespace == "" || pod == "" {
+		return
+	}
+	for i, tab := range s.tabs {
+		if other, ok := tab.(*termTab); ok && other.namespace == namespace && other.pod == pod {
+			s.tab, s.dockOpen = i, true
+			return
+		}
+	}
+	if _, _, ok := s.terminalSource(); !ok {
+		s.status = "terminals need a live cluster"
+		return
+	}
+	tab := &termTab{namespace: namespace, pod: pod, command: defaultShell}
+	s.tabs = append(s.tabs, tab)
+	s.tab, s.dockOpen = len(s.tabs)-1, true
+	s.startTerminal(tab, "", defaultShell)
+}
+
+// openTerminalSelected runs a terminal in the chosen row, when it is a pod.
+func (s *State) openTerminalSelected() {
+	if s.kind != kube.KindPods {
+		s.status = "terminals run in pods: choose one in the catalog"
+		return
+	}
+	if s.rowIdx < 0 || s.rowIdx >= len(s.shown) {
+		s.status = "choose a pod first"
+		return
+	}
+	row := s.shown[s.rowIdx]
+	s.openTerminal(row.Namespace, row.Name)
+}
+
+// terminalSource reports the live connection as a container lister and a
+// runner, when it is both.
+func (s *State) terminalSource() (ContainerSource, ExecSource, bool) {
+	containers, ok := s.src.(ContainerSource)
+	if !ok {
+		return nil, nil, false
+	}
+	exec, ok := s.src.(ExecSource)
+	if !ok {
+		return nil, nil, false
+	}
+	return containers, exec, true
+}
+
+// startTerminal opens a tab's session in the background: the pod's containers
+// first, then the command in the one chosen. A session already open is stopped:
+// its screen is not the new one's.
+func (s *State) startTerminal(tab *termTab, container, command string) {
+	csrc, xsrc, ok := s.terminalSource()
+	if !ok {
+		tab.err = "no cluster to run a terminal in"
+		return
+	}
+	tab.stopSession()
+	if tab.term != nil {
+		tab.term.close()
+		tab.term = nil
+	}
+	command = strings.TrimSpace(command)
+	if command == "" {
+		command = defaultShell
+	}
+	tab.command, tab.commandApplied = command, command
+	tab.applied = container
+	tab.opening, tab.err, tab.ended = true, "", false
+	ctx, cancel := context.WithCancel(s.ctx)
+	tab.cancel = cancel
+	gen := s.gen
+	namespace, pod := tab.namespace, tab.pod
+	argv := strings.Fields(command)
+	go func() {
+		opened := termOpened{gen: gen, tab: tab}
+		containers, err := csrc.PodContainers(ctx, namespace, pod)
+		if err == nil {
+			opened.containers = containers
+			chosen := container
+			if chosen == "" && len(containers) > 0 {
+				chosen = containers[0].Name
+			}
+			opened.container = chosen
+			opened.session, err = xsrc.Exec(ctx, kube.ExecOptions{
+				Namespace: namespace,
+				Pod:       pod,
+				Container: chosen,
+				Command:   argv,
+			})
+		}
+		opened.err = err
+		s.execs <- opened
+		if wake := s.wake; wake != nil {
+			wake()
+		}
+	}()
+}
+
+// applyTermOpened takes a session the background opened and builds the terminal
+// that talks over it. A session that arrives for another cluster, or for a tab
+// that was closed meanwhile, is dropped here: a stream must not outlive what
+// asked for it.
+func (s *State) applyTermOpened(o termOpened) {
+	if o.session != nil && (o.gen != s.gen || !s.hasTab(o.tab)) {
+		o.session.Close()
+		o.session = nil
+	}
+	if o.gen != s.gen || !s.hasTab(o.tab) {
+		return
+	}
+	tab := o.tab
+	tab.opening = false
+	if len(o.containers) > 0 {
+		tab.containers = o.containers
+	}
+	if o.err != nil {
+		tab.err = o.err.Error()
+		return
+	}
+	if len(tab.containers) > 0 {
+		if tab.container == "" || !containerNamed(tab.containers, tab.container) {
+			tab.container = o.container
+		}
+	}
+	tab.applied = o.container
+	tab.err, tab.ended = "", false
+	tab.session = o.session
+	screen, err := newTerminalScreen(o.session)
+	if err != nil {
+		tab.err = err.Error()
+		o.session.Close()
+		tab.session = nil
+		return
+	}
+	tab.term = screen
+}
+
+// containerNamed reports whether a list holds a container called name.
+func containerNamed(containers []kube.Container, name string) bool {
+	for _, container := range containers {
+		if container.Name == name {
+			return true
+		}
+	}
+	return false
+}
+
+// flushTerminals takes the sessions the background opened and notes the ones
+// that ended, so the dock says the program stopped instead of showing it
+// running.
+func (s *State) flushTerminals() {
+	for drained := false; !drained; {
+		select {
+		case o := <-s.execs:
+			s.applyTermOpened(o)
+		default:
+			drained = true
+		}
+	}
+	for _, tab := range s.tabs {
+		term, ok := tab.(*termTab)
+		if !ok || term.session == nil || term.ended {
+			continue
+		}
+		select {
+		case <-term.session.Done():
+			term.ended = true
+			if err := term.session.Err(); err != nil {
+				term.err = err.Error()
+			}
+		default:
+		}
+	}
+}

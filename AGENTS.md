@@ -134,10 +134,16 @@ KUBELENS_CLUSTER=1 KUBELENS_CLUSTER_KIND=Services KUBELENS_SHOT=build/real.png m
 KUBELENS_CLUSTER=1 mise exec -- go test ./internal/app -run TestRealClusterFollowsChanges -v
 # 活体：建两容器 Pod → 读 app 日志并跟随 → 切 sidecar → 试 previous（应被集群拒绝）
 KUBELENS_CLUSTER=1 KUBELENS_SHOT=build/real-logs.png mise exec -- go test ./internal/app -run TestRealClusterLogs -v
+# 活体：SPDY exec 进容器 → 读输出 → Resize → Close（不建窗口，失败能分清是集群还是界面）
+KUBELENS_CLUSTER=1 mise exec -- go test ./internal/app -run TestRealClusterTerminal -v
+# 活体 + 截图：真终端控件 + 真会话，窗口里能看到 shell 的回显
+KUBELENS_CLUSTER=1 KUBELENS_SHOT=build/real-term.png mise exec -- go test ./internal/app -run TestRealClusterTerminalShot -v
 ```
 
+- 终端测试要先有 libghostty-vt：`go tool mygo build` 会把它下载到 `build/windows-amd64/ghostty-vt.dll`，测试时 `MYGO_GHOSTTY_VT` 指过去即可（`go test` 的临时目录里没有它，不会自己去下载）。
+
 - 三个测试都只在 `KUBELENS_CLUSTER` 非空时跑，平时 `just ci` 不需要集群。
-- `TestRealClusterFollowsChanges` **会真的写集群**（建 `kubelens-e2e-<n>` 命名空间、2 副本 Deployment、扩缩容、删除，最后删命名空间）。`TestRealClusterLogs` 同样会建 `kubelens-logs-<n>` 命名空间和两容器 Pod（busybox，两个容器都能 exec 出 `sh`），测完删掉。运行前确认当前 context 是测试集群。
+- `TestRealClusterFollowsChanges` **会真的写集群**（建 `kubelens-e2e-<n>` 命名空间、2 副本 Deployment、扩缩容、删除，最后删命名空间）。`TestRealClusterLogs` 与两个终端测试共用 `startTalker`：建 `kubelens-talker-<n>` 命名空间和两容器 Pod（busybox，两个容器都能 exec 出 `sh`），测完删掉。运行前确认当前 context 是测试集群。
 - 本机另有一个常驻的 `kubelens-test` 命名空间和 `talker` Pod（app + sidecar，每秒各写一行），给终端/多容器联调用，不是测试依赖，删了不影响 CI。
 - 导出的 TSV 拿来和 `kubectl get <res> -A` 逐格对照；发现口径差异（例如 NodePort 要写成 `80:30080/TCP`）先修代码再更新这里。
 - 桌面截屏在本机是全黑的，看界面只能靠 `KUBELENS_SHOT` + `ui.Render`。

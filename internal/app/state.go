@@ -137,16 +137,21 @@ type State struct {
 
 	status string
 
-	// The log dock: a tab per stream, the tab shown, and how tall the dock is.
-	// Tabs live until they are closed, or the cluster they read is left.
-	logs     []*logTab
-	logTab   int
+	// The bottom dock: a tab per stream, the tab shown, whether the dock is
+	// open and whether it takes the window, and the share of the window the
+	// table keeps. Tabs live until they are closed, or the cluster they read is
+	// left.
+	tabs     []dockTab
+	tab      int
 	dockOpen bool
-	dock     float32
+	dockFull bool
+	dockPct  float32
 
 	// openings carries the streams the background opened back to the main
-	// thread, as results carries the dialled connections.
+	// thread, as results carries the dialled connections; execs carries the
+	// sessions a terminal runs in.
 	openings chan logOpened
+	execs    chan termOpened
 }
 
 // kindGroup is one heading of the sidebar's catalog, with the kinds under it.
@@ -189,10 +194,11 @@ func newState(load func() ([]kube.Context, string, error), dial Fetcher) *State 
 		dial:      dial,
 		results:   make(chan dialResult, 4),
 		openings:  make(chan logOpened, 4),
+		execs:     make(chan termOpened, 4),
 		nsOptions: []string{allNamespaces},
 		nsValue:   allNamespaces,
 		drawer:    360,
-		dock:      300,
+		dockPct:   67,
 		pins:      map[string][]Pin{},
 		hidden:    map[string]map[string]bool{},
 	}
@@ -356,7 +362,7 @@ func (s *State) Close() {
 		s.src.Close()
 		s.src = nil
 	}
-	s.closeAllLogs()
+	s.closeAllTabs()
 	if s.cancel != nil {
 		s.cancel()
 	}
@@ -376,7 +382,7 @@ func (s *State) connect(name string) {
 	s.rowIdx, s.lastRowIdx, s.selectedID = -1, -1, ""
 	s.closeDetail()
 	// The logs of the cluster left behind are not the new one's logs.
-	s.closeAllLogs()
+	s.closeAllTabs()
 	s.status = "connecting to " + name + "…"
 	ctx, dial := s.ctx, s.dial
 	go func() {
@@ -468,7 +474,7 @@ func (s *State) flush() {
 	if s.nsValue != s.nsApplied {
 		s.watchNamespace(false)
 	}
-	s.flushLogs()
+	s.flushStreams()
 	s.refresh()
 }
 

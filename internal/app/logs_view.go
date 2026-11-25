@@ -4,52 +4,11 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-// logsDock is the bottom dock: a tab per stream, the controls of the tab shown
-// and its lines. It spans the window under the sidebar and the table, so a log
-// is read without leaving the pod it belongs to, as the layout asks for.
-func (s *State) logsDock(c *ui.Context) {
-	t := c.Theme()
-	ui.Column(c).Height(s.dock).Shrink(0).Background(t.Surface).Children(func() {
-		ui.Row(c).Padding(4, 8).Gap(4).AlignItems(ui.Center).Children(func() {
-			for i, tab := range s.logs {
-				s.logTabRow(c, i, tab)
-			}
-			ui.Spacer(c)
-			if ui.Button(c, "▾").Width(26).Tooltip("Hide the dock; the tabs stay").Clicked() {
-				s.dockOpen = false
-			}
-		})
-		ui.Divider(c)
-		tab := s.currentLog()
-		if tab == nil {
-			return
-		}
-		s.logControls(c, tab)
-		ui.Divider(c)
-		s.logLines(c, tab)
-	})
-}
-
-// logTabRow is one tab of the dock: the pod it reads, and a way to close it.
-// The row reports its own click, the ✕ takes its own.
-func (s *State) logTabRow(c *ui.Context, i int, tab *logTab) {
-	t := c.Theme()
-	background, ink := t.Surface, t.TextMuted
-	if i == s.logTab {
-		background, ink = t.SurfaceHover, t.Text
-	}
-	label := tab.tabLabel()
-	row := ui.Row(c).Gap(8).AlignItems(ui.Center).Padding(3, 9).Radius(6).
-		Background(background).Children(func() {
-		ui.Text(c, label).FontSize(11).TextColor(ink).SingleLine().MaxWidth(280)
-		if ui.Text(c, "×").FontSize(11).TextColor(t.TextMuted.Alpha(0.7)).
-			Tooltip("Close these logs").Clicked() {
-			s.closeLogTab(i)
-		}
-	})
-	if row.RowClicked() {
-		s.logTab, s.dockOpen = i, true
-	}
+// draw fills the dock with the tab's controls over the lines it reads.
+func (t *logTab) draw(c *ui.Context, s *State) {
+	s.logControls(c, t)
+	ui.Divider(c)
+	s.logLines(c, t)
 }
 
 // logControls is the tab's row of controls: which container to read, what to
@@ -67,7 +26,10 @@ func (s *State) logControls(c *ui.Context, tab *logTab) {
 		case len(names) == 1:
 			ui.Text(c, names[0]).FontSize(11).TextColor(t.TextMuted)
 		}
-		ui.SearchField(c, &tab.filter).Width(180).Label("Filter logs")
+		// The field shows what it filters, not "Search": the dock's own word,
+		// which ui.SearchField cannot say.
+		ui.TextInput(c, &tab.filter).Search().Placeholder("Filter logs").
+			Width(180).Label("Filter logs")
 		if ui.Button(c, pauseLabel(tab.paused)).Tooltip("Stop applying what the container writes").Clicked() {
 			tab.paused = !tab.paused
 		}
@@ -128,9 +90,9 @@ func (s *State) logLine(c *ui.Context, tab *logTab, i int) {
 		return
 	}
 	stamp, message := splitLogStamp(line)
-	ui.Row(c).Gap(10).AlignItems(ui.Start).Padding(0, 10).Children(func() {
+	ui.Row(c).Gap(10).AlignItems(ui.Start).Padding(1, 10).Children(func() {
 		if tab.timestamps && stamp != "" {
-			ui.Text(c, stamp).Font("monospace").FontSize(11).TextColor(t.TextMuted).Shrink(0)
+			ui.Text(c, stamp).Font("monospace").FontSize(10.5).TextColor(t.TextMuted.Alpha(0.8)).Shrink(0)
 		}
 		text := ui.Text(c, message).Font("monospace").FontSize(11.5).Grow(1)
 		if !tab.wrap {

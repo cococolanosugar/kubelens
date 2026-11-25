@@ -179,7 +179,7 @@ func waitLogs(t *testing.T, s *State, done func() bool) {
 func TestOpeningLogsReadsThePodsFirstContainer(t *testing.T) {
 	s, src := testLogsState(t)
 	s.openLogs("default", "api-7d9f2c-2kx")
-	tab := s.currentLog()
+	tab := s.currentLogTab()
 	if tab == nil {
 		t.Fatal("no log tab opened")
 	}
@@ -215,7 +215,7 @@ func TestOpeningLogsReadsThePodsFirstContainer(t *testing.T) {
 func TestTheDockShowsTheLinesAndHidesWhatTheFilterRejects(t *testing.T) {
 	s, _ := testLogsState(t)
 	s.openLogs("default", "api-7d9f2c-2kx")
-	tab := s.currentLog()
+	tab := s.currentLogTab()
 	waitLogs(t, s, func() bool { return tab.ended })
 
 	tt := ui.NewTester(s.View, 1440, 900)
@@ -238,19 +238,19 @@ func TestTheDockShowsTheLinesAndHidesWhatTheFilterRejects(t *testing.T) {
 	}
 }
 
-func TestCtrlLOpensTheChosenPodsLogs(t *testing.T) {
+func TestCtrlShiftLOpensTheChosenPodsLogs(t *testing.T) {
 	s, src := testLogsState(t)
 	tt := ui.NewTester(s.View, 1440, 900)
 	if err := tt.Click("api-7d9f2c-2kx"); err != nil {
 		t.Fatal(err)
 	}
-	tt.Key(ui.Ctrl, ui.KeyL)
+	tt.Key(ui.Ctrl|ui.Shift, ui.KeyL)
 	waitLogs(t, s, func() bool {
 		opened := src.openedStreams()
 		return len(opened) == 1 && opened[0].Pod == "api-7d9f2c-2kx"
 	})
-	if s.logs[0].namespace != "default" {
-		t.Errorf("logs opened in %q, want default", s.logs[0].namespace)
+	if got := s.currentLogTab().namespace; got != "default" {
+		t.Errorf("logs opened in %q, want default", got)
 	}
 }
 
@@ -269,7 +269,7 @@ func TestTheLogsButtonReadsTheChosenPod(t *testing.T) {
 func TestChoosingAnotherContainerRestartsTheStream(t *testing.T) {
 	s, src := testLogsState(t)
 	s.openLogs("default", "api-7d9f2c-2kx")
-	tab := s.currentLog()
+	tab := s.currentLogTab()
 	waitLogs(t, s, func() bool { return len(src.openedStreams()) == 1 && !tab.opening })
 
 	tab.container = "sidecar"
@@ -289,7 +289,7 @@ func TestChoosingAnotherContainerRestartsTheStream(t *testing.T) {
 func TestPreviousReadsTheLastRunOfTheContainer(t *testing.T) {
 	s, src := testLogsState(t)
 	s.openLogs("default", "api-7d9f2c-2kx")
-	tab := s.currentLog()
+	tab := s.currentLogTab()
 	waitLogs(t, s, func() bool { return len(src.openedStreams()) == 1 && !tab.opening })
 
 	tab.previous = true
@@ -327,7 +327,7 @@ func TestTheLinesArriveWhileTheContainerIsQuiet(t *testing.T) {
 	s, src := testLogsState(t)
 	src.hold = true
 	s.openLogs("default", "api-7d9f2c-2kx")
-	tab := s.currentLog()
+	tab := s.currentLogTab()
 	waitLogs(t, s, func() bool { return len(src.openedStreams()) == 1 && !tab.opening })
 
 	start := time.Now()
@@ -412,13 +412,13 @@ func TestLeavingTheClusterClosesTheOpenLogs(t *testing.T) {
 	s, src := testLogsState(t)
 	src.hold = true
 	s.openLogs("default", "api-7d9f2c-2kx")
-	tab := s.currentLog()
+	tab := s.currentLogTab()
 	waitLogs(t, s, func() bool { return !tab.opening })
 
 	s.connect("dev")
 	s.flush()
-	if len(s.logs) != 0 || s.dockOpen {
-		t.Errorf("a reconnected window kept %d tabs, dock %v", len(s.logs), s.dockOpen)
+	if len(s.tabs) != 0 || s.dockOpen {
+		t.Errorf("a reconnected window kept %d tabs, dock %v", len(s.tabs), s.dockOpen)
 	}
 	waitClosed(t, src, 0)
 }
@@ -427,11 +427,11 @@ func TestClosingATabStopsItsStream(t *testing.T) {
 	s, src := testLogsState(t)
 	src.hold = true
 	s.openLogs("default", "api-7d9f2c-2kx")
-	waitLogs(t, s, func() bool { return !s.currentLog().opening })
+	waitLogs(t, s, func() bool { return !s.currentLogTab().opening })
 
-	s.closeLogTab(0)
-	if len(s.logs) != 0 || s.dockOpen {
-		t.Errorf("after closing the tab: %d tabs, dock %v", len(s.logs), s.dockOpen)
+	s.closeTab(0)
+	if len(s.tabs) != 0 || s.dockOpen {
+		t.Errorf("after closing the tab: %d tabs, dock %v", len(s.tabs), s.dockOpen)
 	}
 	waitClosed(t, src, 0)
 }

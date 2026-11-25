@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"fmt"
 	"os"
 	"runtime/pprof"
 	"strings"
@@ -27,45 +26,8 @@ import (
 func TestRealClusterLogs(t *testing.T) {
 	realClusterSkip(t)
 
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
-	defer cancel()
 	client := realClient(t)
-
-	namespace := fmt.Sprintf("kubelens-logs-%d", time.Now().Unix()%1000000)
-	if _, err := client.CoreV1().Namespaces().Create(ctx, &corev1.Namespace{
-		ObjectMeta: metav1.ObjectMeta{Name: namespace},
-	}, metav1.CreateOptions{}); err != nil {
-		t.Fatalf("create namespace: %v", err)
-	}
-	t.Cleanup(func() {
-		police := metav1.DeletePropagationForeground
-		if err := client.CoreV1().Namespaces().Delete(context.Background(), namespace,
-			metav1.DeleteOptions{PropagationPolicy: &police}); err != nil {
-			t.Logf("remove namespace %s: %v", namespace, err)
-		}
-	})
-
-	// Two containers that write forever, both able to run a shell: the log tab
-	// can switch between them, and a later terminal test can exec into them.
-	writer := func(name, prefix string) corev1.Container {
-		return corev1.Container{
-			Name:    name,
-			Image:   "busybox:1.36",
-			Command: []string{"sh", "-c", fmt.Sprintf(`i=0; while true; do echo "%s line $i"; i=$((i+1)); sleep 1; done`, prefix)},
-		}
-	}
-	podName := "talker"
-	pod := &corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{Name: podName, Namespace: namespace},
-		Spec: corev1.PodSpec{
-			RestartPolicy: corev1.RestartPolicyNever,
-			Containers:    []corev1.Container{writer("app", "app"), writer("sidecar", "sidecar")},
-		},
-	}
-	if _, err := client.CoreV1().Pods(namespace).Create(ctx, pod, metav1.CreateOptions{}); err != nil {
-		t.Fatalf("create pod: %v", err)
-	}
-	waitPodRunning(t, client, namespace, podName, 90*time.Second)
+	namespace, podName := startTalker(t, client)
 
 	s := New()
 	defer s.Close()
@@ -79,7 +41,7 @@ func TestRealClusterLogs(t *testing.T) {
 	s.rowIdx = 0
 	s.selectRow()
 	s.openLogs(namespace, podName)
-	tab := s.currentLog()
+	tab := s.currentLogTab()
 	if tab == nil {
 		t.Fatal("no log tab opened")
 	}

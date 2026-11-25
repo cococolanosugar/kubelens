@@ -85,7 +85,7 @@ type logTab struct {
 	// channel it began with, which nothing reads, and drops what will not fit
 	// rather than wait for a reader that will never come.
 	chunks  chan logBatch
-	stop    context.CancelFunc
+	cancel  context.CancelFunc
 	opening bool
 	err     string
 	ended   bool
@@ -122,23 +122,15 @@ func (s *State) logSource() (LogSource, bool) {
 	return src, ok
 }
 
-// currentLog is the tab the dock shows.
-func (s *State) currentLog() *logTab {
-	if s.logTab < 0 || s.logTab >= len(s.logs) {
-		return nil
-	}
-	return s.logs[s.logTab]
-}
-
 // openLogs reads a pod's logs in the tab it already has, or in a new one. A pod
 // keeps one tab: asking again for the same pod shows what was read before.
 func (s *State) openLogs(namespace, pod string) {
 	if namespace == "" || pod == "" {
 		return
 	}
-	for i, tab := range s.logs {
-		if tab.namespace == namespace && tab.pod == pod {
-			s.logTab, s.dockOpen = i, true
+	for i, tab := range s.tabs {
+		if other, ok := tab.(*logTab); ok && other.namespace == namespace && other.pod == pod {
+			s.tab, s.dockOpen = i, true
 			return
 		}
 	}
@@ -153,10 +145,9 @@ func (s *State) openLogs(namespace, pod string) {
 		wrap:       true,
 		timestamps: true,
 	}
-	s.logs = append(s.logs, tab)
-	s.logTab, s.dockOpen = len(s.logs)-1, true
+	s.tabs = append(s.tabs, tab)
+	s.tab, s.dockOpen = len(s.tabs)-1, true
 	s.startLogs(tab, "", false)
-	s.status = "reading logs of " + pod
 }
 
 // openLogsSelected reads the logs of the chosen row, when it is a pod.
@@ -188,7 +179,7 @@ func (s *State) startLogs(tab *logTab, container string, previous bool) {
 	chunks := make(chan logBatch, logQueuedBatches)
 	tab.chunks = chunks
 	ctx, cancel := context.WithCancel(s.ctx)
-	tab.stop = cancel
+	tab.cancel = cancel
 	gen := s.gen
 	namespace, pod := tab.namespace, tab.pod
 	go func() {
@@ -219,9 +210,9 @@ func (s *State) startLogs(tab *logTab, container string, previous bool) {
 
 // stopLogs stops the stream a tab reads, if one is open.
 func (t *logTab) stopLogs() {
-	if t.stop != nil {
-		t.stop()
-		t.stop = nil
+	if t.cancel != nil {
+		t.cancel()
+		t.cancel = nil
 	}
 	t.opening = false
 }
@@ -230,11 +221,11 @@ func (t *logTab) stopLogs() {
 // another cluster, or for a tab that was closed meanwhile, is closed here: a
 // stream must not outlive what asked for it.
 func (s *State) applyOpened(o logOpened) {
-	if o.stream != nil && (o.gen != s.gen || !s.hasLogTab(o.tab)) {
+	if o.stream != nil && (o.gen != s.gen || !s.hasTab(o.tab)) {
 		o.stream.Close()
 		o.stream = nil
 	}
-	if o.gen != s.gen || !s.hasLogTab(o.tab) {
+	if o.gen != s.gen || !s.hasTab(o.tab) {
 		return
 	}
 	tab := o.tab
@@ -258,16 +249,6 @@ func (s *State) applyOpened(o logOpened) {
 func (s *State) hasContainer(tab *logTab, name string) bool {
 	for _, container := range tab.containers {
 		if container.Name == name {
-			return true
-		}
-	}
-	return false
-}
-
-// hasLogTab reports whether a tab is still open.
-func (s *State) hasLogTab(tab *logTab) bool {
-	for _, open := range s.logs {
-		if open == tab {
 			return true
 		}
 	}
@@ -369,9 +350,10 @@ func sendLog(chunks chan logBatch, b logBatch, wake func()) bool {
 // send hands a batch to the tab's current stream channel, as the reader does.
 func (t *logTab) send(b logBatch, wake func()) { sendLog(t.chunks, b, wake) }
 
-// flushLogs opens the streams the background brought and applies the lines they
-// read: once per frame, though a fast container can write many batches in one.
-func (s *State) flushLogs() {
+// flushStreams opens the streams the background brought, applies the lines they
+// read and takes the sessions it opened: once per frame, though a fast container
+// can write many batches in one.
+func (s *State) flushStreams() {
 	for drained := false; !drained; {
 		select {
 		case o := <-s.openings:
@@ -380,9 +362,12 @@ func (s *State) flushLogs() {
 			drained = true
 		}
 	}
-	for _, tab := range s.logs {
-		tab.drain()
+	for _, tab := range s.tabs {
+		if log, ok := tab.(*logTab); ok {
+			log.drain()
+		}
 	}
+	s.flushTerminals()
 }
 
 // drain applies what one stream read since the last frame. A paused tab drops
@@ -425,36 +410,11 @@ func (s *State) applyLogControls(tab *logTab) {
 		// lines this stream writes: the tab starts over.
 		tab.clear()
 		s.startLogs(tab, tab.container, tab.previous)
-		s.status = "reading logs of " + tab.container
 	}
 }
 
-// closeLogTab stops a tab's stream and forgets it.
-func (s *State) closeLogTab(i int) {
-	if i < 0 || i >= len(s.logs) {
-		return
-	}
-	s.logs[i].stopLogs()
-	s.logs = append(s.logs[:i:i], s.logs[i+1:]...)
-	if s.logTab >= len(s.logs) {
-		s.logTab = len(s.logs) - 1
-	}
-	if s.logTab < 0 {
-		s.logTab = 0
-	}
-	if len(s.logs) == 0 {
-		s.dockOpen = false
-	}
-}
-
-// closeAllLogs stops every stream, as leaving a cluster or closing the window
-// does.
-func (s *State) closeAllLogs() {
-	for _, tab := range s.logs {
-		tab.stopLogs()
-	}
-	s.logs, s.logTab, s.dockOpen = nil, 0, false
-}
+// stop ends the stream the tab reads, as closing the tab does.
+func (t *logTab) stop() { t.stopLogs() }
 
 // ── The ring and its filter ──────────────────────────────────────────────
 

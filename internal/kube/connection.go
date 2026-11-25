@@ -10,6 +10,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/cache"
 	"k8s.io/client-go/tools/clientcmd"
 
@@ -27,7 +28,10 @@ const connectTimeout = 8 * time.Second
 // Detail and Close from its main thread only. The watch goroutine touches
 // nothing but the source its handlers were given and signal.
 type Connection struct {
-	client     kubernetes.Interface
+	client kubernetes.Interface
+	// rest is the configuration the client was made from, kept for the calls
+	// that open a stream of their own: exec and port-forward.
+	rest       *rest.Config
 	ctx        context.Context
 	wake       func() // set before the first watch starts
 	signalled  atomic.Bool
@@ -55,6 +59,9 @@ func Connect(ctx context.Context, contextName string) (*Connection, error) {
 		return nil, fmt.Errorf("context %q: %w", contextName, err)
 	}
 	conn, err := newConnection(ctx, client)
+	if err == nil {
+		conn.rest = cfg
+	}
 	if err != nil {
 		return nil, fmt.Errorf("context %q: %w", contextName, err)
 	}
