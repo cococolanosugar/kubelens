@@ -1,0 +1,4 @@
+/build/
+/.mygo/
+/.bootstrap/
+mygo_windows_*.syso

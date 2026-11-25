@@ -17,9 +17,10 @@ toolchain: ## 安装 mise 管理的工具链（Go / just）
 
 bootstrap: ## 首次初始化 mygo 原生项目骨架（已初始化则跳过）
 	@if [ -f go.mod ]; then echo "go.mod 已存在，跳过 bootstrap"; exit 0; fi; \
-	go run github.com/egoist/mygo/cmd/mygo@latest init -template native . && \
-	go mod edit -module github.com/xushc/kubelens && \
-	echo "✓ 骨架完成；请检查 mygo.json 的 name / identifier / version"
+	rm -rf .bootstrap && mkdir -p .bootstrap && \
+	go run github.com/egoist/mygo/cmd/mygo@latest init -template native -module github.com/xushc/kubelens -name Kubelens .bootstrap && \
+	cp -R .bootstrap/. . && rm -rf .bootstrap && \
+	echo "✓ 骨架完成；请检查 mygo.json 的 identifier / version"
 
 dev: ## 开发模式（热重启）
 	go tool mygo dev

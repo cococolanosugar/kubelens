@@ -159,6 +159,8 @@ docs/DESIGN.md          架构事实来源
 
 ## 12. 当前状态
 
-- 架构：v0.2 native-first，已定稿（commit `6a45ce7`）。
-- M0 未开始：仓库目前只有设计和工具链文件。下一步是 `just bootstrap` 生成骨架，再做根状态 + 路由 + 一张假数据表验证手感。
+- 架构：v0.2 native-first（commit `6a45ce7`）；界面与功能范围见 `docs/UI.md`。
+- **M0 已完成**：mygo 原生骨架 + 三个包——`internal/shell`（唯一接触 mygo 的一层）、`internal/kube`（kubeconfig 读取，可注入脚本测试）、`internal/app`（根状态、上下文列表、占位 Pod 表格、状态栏）。`just test`、`just vet`、`just fmt-check` 全过；`go tool mygo build` 产出 `Kubelens.exe` 14.7 MB 与安装包 4.7 MB。
+- 交互约定：`ui.List`/`ui.Table` 自己消费点击并写入 `ListState.Selected`，**不要**在行上另挂 `OnClick`（会被吃掉）；视图里检测选择变化再触发动作，参考 `internal/app/view.go` 的 sidebar。
+- 下一步 M1：接 client-go informer，把占位行换成真实 Pod 列表；加命名空间切换与详情抽屉。
 - 本机已有 `~/.kube/config` 可用于联调，注意不要提交。

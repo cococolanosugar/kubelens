@@ -17,11 +17,14 @@ toolchain:
     mise ls --current
 
 # 首次初始化 mygo 原生项目骨架；已初始化则跳过
+# mygo init 只接受空目录，所以先生成到 .bootstrap 再搬进来。
 bootstrap:
     @if [ -f go.mod ]; then echo "go.mod 已存在，跳过 bootstrap"; exit 0; fi
-    go run github.com/egoist/mygo/cmd/mygo@latest init -template native .
-    go mod edit -module github.com/xushc/kubelens
-    @echo "✓ 骨架完成；请检查 mygo.json 的 name / identifier / version"
+    rm -rf .bootstrap && mkdir -p .bootstrap
+    go run github.com/egoist/mygo/cmd/mygo@latest init -template native -module github.com/xushc/kubelens -name Kubelens .bootstrap
+    cp -R .bootstrap/. .
+    rm -rf .bootstrap
+    @echo "✓ 骨架完成；请检查 mygo.json 的 identifier / version"
 
 # ── 开发 ────────────────────────────────────────────────────────────
 
