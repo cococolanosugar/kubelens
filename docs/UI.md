@@ -197,12 +197,26 @@ Clusters                          ← 集群列表（侧栏顶部）
 - 涉及对象是目录里没有的 kind（例如 ReplicaSet）时：打开事件自己的详情，状态栏说明为什么不能跳
 - 对象在事件之后被删掉：等 5 秒后状态栏说「不在列表里」，不会一直等
 
-### 4.13 设置
-- kubeconfig 路径（多路径）、默认 context、默认命名空间
-- 外观：跟随系统/深/浅、密度（紧凑/标准）、是否启用半透明
-- 指标：Prometheus 地址与超时
-- 行为：watch 重连策略、确认对话框开关（危险操作始终确认）
-- 关于：版本、更新检查
+### 4.13 设置（Ctrl+,）
+标题栏右侧 `Settings` 与快捷键都打开这一页，页面是盖在窗口上的模态，内容可滚动：
+
+- **METRICS**：Prometheus 地址（可编辑）+ `Test connection`（后台发一次 `vector(1)` 范围查询，成功/失败的原话都显示在页面上）+ `Save`（保存后立即生效，并写进配置文件）。`Test connection` 不会保存。
+- **CLUSTER**：当前 context、命名空间、连接状态（只读展示）。
+- **FILES**：配置文件绝对路径、`Copy the path`、`Reset what it keeps`（把 Hotbar、隐藏列、地址恢复默认，文件保留）；并说明 `KUBELENS_CONFIG` / `KUBELENS_PROMETHEUS` 可对单次运行覆盖。
+- **KEYS**：窗口认识的快捷键一览（见 §6.1）。
+- **ABOUT**：版本号。
+
+关闭页面（`Close` / `Esc` / 点外部）不保存草稿：下次打开从已保存的值开始。
+
+尚未做（M4 之后打磨）：kubeconfig 多路径、默认 context/命名空间、外观（跟随系统/深/浅、密度、半透明）、watch 重连策略、更新检查。
+
+### 4.14 首次启动引导
+配置里没有 `onboarded` 标记时，第一帧就在窗口上盖一张欢迎页：
+
+- **CLUSTER**：选 context 打开（只有一个时显示名字，没有时说明 kubeconfig 里没有可用的 context）；选定的 context 就是窗口要连的那个。
+- **METRICS (OPTIONAL)**：可选填 Prometheus 地址，留空即不启用。
+- **WHAT TO TRY FIRST**：三行上手提示（侧栏开标签、回车开详情、右键是操作入口）。
+- `Start` 按选择打开；`Skip`（或 `Esc` / 点外部）直接跳过。两种回答都会把 `onboarded: true` 写进配置文件，下次不再出现。页面里能做的事，设置页里都能再做一遍。
 
 ---
 
@@ -241,27 +255,33 @@ Clusters                          ← 集群列表（侧栏顶部）
 ### 6.1 键盘
 | 快捷键 | 动作 |
 |---|---|
-| `Ctrl+K` | 命令面板（跳资源/集群/操作） |
+| `Ctrl+K` | 命令面板（**未实现**，P1：跳资源/集群/操作） |
 | `Ctrl+B` / `Ctrl+J` | 折叠侧栏 / 显示或隐藏 Dock |
 | `Ctrl+F` | 聚焦过滤框 |
 | `Ctrl+Tab` / `Ctrl+Shift+Tab` | 下一个 / 上一个标签（也可 `Ctrl+PageDown/PageUp`） |
 | `Ctrl+1` … `Ctrl+9` | 跳到第 N 个标签 |
 | `Ctrl+T` | 新标签：键盘进 Catalog，选中哪种资源就开哪个标签 |
 | `Ctrl+W` | 关闭当前标签（只开一个时保留它） |
-| `Ctrl+Shift+K` | 命令面板（终端里也能用） |
+| `Ctrl+,` | 设置页 |
+| `Shift+F10` / `Menu` 键 | 打开当前选中行的右键菜单（表格有焦点时） |
 | `↑/↓` `Enter` | 表格行移动 / 打开详情 |
-| `Esc` | 关闭抽屉 → Dock → 标签页（逐层） |
+| `Esc` | 关闭抽屉 → Dock → 标签页 → 对话框（逐层） |
 | `Ctrl+L` / `Ctrl+Shift+L` | 选中 Pod 的日志 |
 | `Ctrl+Q` | 退出应用 |
-| `F5` | 手动重连（异常时） |
+| `F5` | 手动重连（未实现，P1；异常时用 `Try again` 按钮） |
 
 ### 6.2 右键菜单
-- 通用：查看 YAML、编辑、复制（名称/命名空间/YAML）、删除、事件
-- Pod：日志、终端、端口转发、Attach（P1）、重启
-- Deployment/STS：扩缩容、滚动重启、查看关联 Pod
-- Service：端口转发、查看 Endpoints、查看 Pods
-- Node：其上的 Pods、Cordon（P1）、详情
-- CRD 实例：与核心资源一致
+菜单项按 kind 生成，动作永远作用于**右键点中的那一行**（右键会先选中它），而不是之前选中的行。菜单项的点击在帧之间执行，不会在绘制中途改动界面。
+
+- **表格行（Pod）**：Open、Edit YAML…、Logs、Terminal、Port forward…、Copy（Name / Namespace / YAML）、Delete…
+- **表格行（Deployment / StatefulSet / DaemonSet）**：Open、Edit YAML…、Scale…、Restart…、Copy（同上）、Delete…
+- **表格行（其他 kind，含 CRD 实例）**：Open、Edit YAML…、Copy（同上）、Delete…
+- **事件行**：Go to <对象 kind>、Copy message、Copy（Name / Reason）、Open the event
+- **标签**：Close、Close the others（窗口始终保留一个标签）
+- **Catalog 里的 kind**：Open、Pin to the hotbar（按当前命名空间过滤固定）
+- **表格空白处**：Refresh（重跑过滤与排序）、Create…、Columns（子菜单，同 `Columns` 按钮）、Namespace（子菜单）、Settings…
+
+不做：Service 的 port-forward、Node 的 cordon、Deprecated Attach（都留 P1）；菜单项的禁用态表示当前不可用（例如没有连接时）。
 
 ### 6.3 选择与刷新
 - 单选不自动开详情，双击/回车才开（防误触）
@@ -375,6 +395,9 @@ status.ok / warn / danger / neutral
 
 - [ ] 冷启动 < 1s，选集群到有数据 < 2s
 - [ ] 1 万行表格滚动 60fps，过滤输入不卡
+- [x] 右键菜单覆盖表格行、事件行、标签、Catalog 与表格空白处（§6.2）
+- [x] 设置页可改 Prometheus 地址并即时 `Test connection`；配置文件路径可复制；可重置
+- [x] 首次启动显示欢迎页，Start / Skip 都写 `onboarded`，之后不再出现
 - [ ] Hotbar 可拖拽排序、改色、改名（重启后保留已实现；拖拽/改色留到 M4 之后的打磨）
 - [ ] 表格列可开关，配置按资源类型记忆
 - [ ] 详情抽屉切对象内容即时替换，滚动复位
