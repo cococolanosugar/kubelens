@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
@@ -188,16 +189,22 @@ func (s *State) applyOutcomeOf(o applyOutcome) {
 		// The check passed or was refused: either way the user sees the change
 		// and the cluster's words before anything is written.
 		s.yamlErr, s.createErr = "", ""
+		s.conflict = conflictIn(o.error)
 		s.openDiff(o.error)
 	case o.error != "":
 		// The write was refused: the diff stays open with the refusal on it.
 		s.applyBusy = false
 		s.diffErr, s.commit = o.error, false
+		s.conflict = conflictIn(o.error)
 		if !s.diffOpen {
 			s.openDiff(o.error)
 		}
 	default:
 		s.diffOpen, s.diffErr, s.commit, s.applyBusy = false, "", false, false
+		s.conflict = false
+		// The write is done: nothing keeps the force it may have been given,
+		// so the next change starts from the user's decision again.
+		s.pending.Force = false
 		s.editing, s.creating = false, false
 		s.yamlErr, s.createErr = "", ""
 		s.status = o.what
@@ -257,6 +264,30 @@ func (s *State) yamlTab(c *ui.Context) {
 	})
 }
 
+// conflictIn reports whether the cluster refused a write because another
+// manager owns fields of the object: its words say so, as a 409 does.
+func conflictIn(said string) bool {
+	return strings.Contains(strings.ToLower(said), "conflict")
+}
+
+// takeOverFields runs the check again with force, after the user decided to take
+// the fields another manager wrote over. The write itself keeps Force, so the
+// confirmation that follows writes what the forced check showed.
+func (s *State) takeOverFields() {
+	if s.applyBusy {
+		return
+	}
+	o := s.pending
+	o.Force, o.DryRun = true, true
+	s.pending.Force = true
+	s.previewing, s.conflict = true, false
+	// The check runs again: the conflict the page showed is not what the
+	// forced check says, so it stays off the page until that one answers.
+	s.diffErr, s.commit = "", false
+	s.status = "taking the fields over"
+	s.applyInBackground(o, s.pendingVerb)
+}
+
 // diffDialog shows the change the cluster checked, and the button that writes
 // it: a check that failed leaves the button disabled and the cluster's words on
 // the page.
@@ -271,11 +302,26 @@ func (s *State) diffDialog(c *ui.Context) {
 	if s.diffErr != "" {
 		ui.Text(c, s.diffErr).FontSize(11).TextColor(t.Danger).MaxWidth(920)
 	}
+	// A conflict is somebody else's fields, not a mistake: the user decides
+	// whether to take them over, and the window never does it on its own.
+	if s.conflict && !s.pending.Force {
+		ui.Text(c, "Another tool owns some of these fields (kubectl, helm or an operator wrote them). "+
+			"Taking them over makes this change the owner: the values they wrote are replaced.").
+			FontSize(11).TextColor(t.Warning).MaxWidth(920)
+		if ui.Button(c, "Take the fields over").
+			Tooltip("Check again with force-conflicts; the fields another manager wrote become this change's").
+			Clicked() {
+			s.takeOverFields()
+		}
+	}
 	ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
 		if ui.Button(c, "Cancel").Clicked() {
 			s.closeDiff()
 		}
 		write := ui.PrimaryButton(c, "Write")
+		if s.pending.Force && s.commit && s.diffErr == "" {
+			write.Tooltip("Write, taking the fields another manager owns over")
+		}
 		if !s.commit || s.diffErr != "" {
 			write.Disabled(true)
 		}

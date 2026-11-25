@@ -465,14 +465,18 @@ YAML 标签「Edit」 ─► 可编辑 Buffer（内容 = 详情里那份 YAML，
     │                                        └─ 拒绝 → 同一个 diff 上显示集群原文，Apply 灰
     ▼
 「Apply」 ─► server-side apply（FieldManager: kubelens）─► 关 diff、退编辑、状态栏一句
-                                                       └─ 失败（如 409 冲突）→ diff 不关，原文留在页面上
+                                                       ├─ 失败（如 409 冲突）→ diff 不关，原文留在页面上
+                                                       └─ 冲突且用户点「Take the fields over」
+                                                          ─► 再跑一次 dry run（Force）→ 通过则 Apply 带 Force
 ```
 
 - 对象按 resource 写：`Kind` 自带 `schema.GroupVersionResource`，走 dynamic client 的 `Apply`，不为每种资源写一遍 apply
 - 校验与写入是同一份对象：dry run 通过的那份 `map[string]any` 就是随后写进去的
 - YAML → JSON 在 Go 侧用 `sigs.k8s.io/yaml`；缺 `metadata.name` / `apiVersion` / `kind` 时在本地就拒绝，不发请求
 - `Apply` 按钮只在「dry run 通过」且「没有错误」时可点（UI.md：没看过 diff 不给点）
-- 未做（M4）：冲突的「重新拉取并合并」按钮（现在只显示原文，由用户 Cancel 后重来）
+- **冲突不自动强制**：集群说 `conflict with "kubectl" …` 时，diff 上出现一句说明（字段的所有权会转到这次修改，对方写下的值会被替换）+「Take the fields over」按钮；点了才用 `Force` 再 check 一次，check 通过才允许写，写入同样带 `Force`。非冲突的拒绝（字段类型不对、RBAC）不给这个按钮；写完即清掉 `Force`，下一次修改重新由用户决定
+- `Force` 走 `ApplyOptions.Force` → `metav1.ApplyOptions.Force`，只有 `takeOverFields` 能置位
+- 未做（M4）：冲突的「重新拉取并合并」按钮（现在只能 Cancel 后重来，或整体接管）
 
 - 用 `types.ApplyPatchType`（server-side apply），不用全量 `Update`，避免覆盖他人字段
 - `fieldManager` 固定为 `kubelens`，便于审计排查

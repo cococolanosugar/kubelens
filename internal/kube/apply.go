@@ -23,6 +23,10 @@ type ApplyOptions struct {
 	// DryRun checks the object without writing it: the cluster validates it as
 	// it would write it, and says what it would refuse.
 	DryRun bool
+	// Force takes over the fields another manager owns, which is what a
+	// server-side apply conflict asks the user to decide. It is never set
+	// without that decision.
+	Force bool
 }
 
 // applyFieldManager names who wrote the fields: the window, so a later apply
@@ -58,6 +62,9 @@ func (c *Connection) Apply(ctx context.Context, o ApplyOptions) (map[string]any,
 		return nil, fmt.Errorf("apply %s: nothing says where the object goes", name)
 	}
 	options := metav1.ApplyOptions{FieldManager: applyFieldManager}
+	if o.Force {
+		options.Force = true
+	}
 	verb := "apply"
 	if o.DryRun {
 		options.DryRun = []string{metav1.DryRunAll}

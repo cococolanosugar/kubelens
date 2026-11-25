@@ -185,12 +185,16 @@ type State struct {
 	pendingWho  string
 	// diff is the change the user confirms: its two sides, whether the check
 	// passed (commit), and what the cluster said about it.
-	diff      editor.DiffState
-	diffOld   string
-	diffNew   string
-	diffOpen  bool
-	diffErr   string
-	commit    bool
+	diff     editor.DiffState
+	diffOld  string
+	diffNew  string
+	diffOpen bool
+	diffErr  string
+	commit   bool
+	// conflict says the cluster refused the write because another manager owns
+	// fields of the object. The diff then offers to take them over, and only
+	// that offer forces the write (docs/UI.md §6.2).
+	conflict  bool
 	applyBusy bool
 	applies   chan applyOutcome
 }
