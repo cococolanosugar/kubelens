@@ -614,6 +614,10 @@ Events 标签 ─► 表格（按最后发生时间倒序）
 - 自动更新：框架内置签名更新（支持 delta），更新源可放 GitHub Releases
 - 签名证书与更新基础设施后续再投入（见 §14）
 
+**安装包实测（M4c，`tools/verify-install.ps1`，15 项检查 0 失败）**：脚本先构建，然后静默装进一个临时目录（`/S /D=<临时目录>`，不动本机已装的那份，检测到已有安装就直接拒绝运行），装完核对 `Kubelens.exe`、`ghostty-vt.dll`、`Uninstall.exe`、`HKCU\...\Uninstall\com.example.kubelens` 与开始菜单快捷方式；接着让**装好的那份**回答两个只有它能回答的问题——`KUBELENS_SELFTEST=ghostty` 加载 exe 旁边的 libghostty-vt、`KUBELENS_SELFTEST=exec` 经 SPDY 在 `kubelens-test/talker` 容器里真跑一条命令；最后静默卸载，核对目录、注册表项、快捷方式全部消失。
+
+自检为什么要有：窗口化构建没有 stdout，GUI 进程里谁也看不到打印；把答案写进 `KUBELENS_SELFTEST_OUT` 指定的文件、用退出码表达成败，脚本才读得到。这也顺手证明了「dll 在安装目录里能加载」这条以前只能靠推理的结论。
+
 ---
 
 ## 12. 里程碑
@@ -654,13 +658,13 @@ Events 标签 ─► 表格（按最后发生时间倒序）
 - **验收**：装个 CRD 不改代码就能浏览（`widgets.kubelens.test` 实测）✅；指标图有数据 ✅（Docker 里的真 Prometheus 3.6.0，`build/m3d-metrics.png`）；事件页跳到对象 ✅（kubelet 的 Failed 事件 → 那个 Pod，`build/m3d-jump.png`）
 
 ### M4 · 可发布（1–2 周）
-- [ ] 安装包、自动更新、崩溃日志（安装包已有并实测；自动更新与签名等凭证，见 §14）
-- [x] 首次启动引导、设置页（`internal/app/pages.go`：欢迎页按 `onboarded` 标记出现；设置页 Ctrl+,，Prometheus 地址 + `Test connection` + 保存，配置文件路径、重置、快捷键一览）
+- [x] 安装包与崩溃日志（安装包已装真机实测：`tools/verify-install.ps1` 15/15；崩溃日志见 §4.15 与 `internal/crashlog`。**自动更新与代码签名仍缺**：需要凭证与发布渠道，见 §14）
+- [x] 首次启动引导、设置页（`internal/app/pages.go`：欢迎页按 `onboarded` 标记出现；设置页 Ctrl+,，Prometheus 地址 + `Test connection` + 保存，配置文件路径、日志目录与打开、重置、快捷键一览）
 - [x] 右键菜单（`internal/app/menus.go`：表格行按 kind、事件行、标签、Catalog、表格空白处；菜单键/Shift+F10 同样可用；菜单动作在帧之间执行）
 - [x] 压测（1 万行合成数据 + 200 Pod 真集群；结果见 §10.1、§10.2）
-- [ ] 视图测试补齐（`ui.Tester`）+ `mygo vet` 进 CI（`mygo vet` 已在 `just ci` 里；视图测试已有 40+，还差 Dock/终端/转发的交互用例）
+- [x] 视图测试补齐（`ui.Tester`）+ `mygo vet` 进 CI（`mygo vet` 已在 `just ci`；`internal/app` 覆盖率 81.7%，没有低于 60% 的函数，见 AGENTS §12）
 - [ ] 包体 < 30 MB：**v1 不再追这个数**。裸包 37.0 MB + `ghostty-vt.dll` 2.1 MB，安装包 9.6 MB；30 MB 的唯一路径是内置资源也改 dynamic client（代价见 §10.2），降级为 v1.1 的可选优化。v1 的包体验收改为「安装包 < 10 MB，装出来的 exe + dll 能跑完整功能」
-- **验收**：可发给同事日常使用（真装一次安装包后验证托盘、终端与卸载，仍是发布前的最后一步）
+- **验收**：可发给同事日常使用（安装包已装真机验证过终端与卸载；仍缺的是人在真桌面瞄一眼托盘图标——本机截屏全黑，只能验到关窗后进程存活、窗口不可见）
 
 **合计：约 9–12 周**产出可用 v1（比原 7–10 周多约 1.5–2 周：按 `docs/UI.md` §5 对齐 Lens 开源核心，新增 Hotbar、表格列设置、新建资源、状态栏与指标页；分屏不做）。
 

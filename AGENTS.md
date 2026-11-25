@@ -61,6 +61,17 @@
 
 **新仓库第一次进来：先 `just bootstrap`**（等价 `make bootstrap`），它会跑 `mygo init -template native .` 并把 module 改成 `github.com/xushc/kubelens`。之后 `just dev` / `just build` 才可用。
 
+**安装包验收**（不在 `just ci` 里，它装机、改注册表、要真集群）：`pwsh -File tools\verify-install.ps1`。构建 → 静默装进临时目录（`/S /D=`，检测到本机已装就直接拒绝运行）→ 核对 exe/dll/Uninstall.exe/注册表/快捷方式 → 让装好的那份跑两个自检 → 静默卸载 → 核对全部删干净。两个自检也手跑得到：
+
+```powershell
+$env:KUBELENS_SELFTEST='ghostty'; $env:KUBELENS_SELFTEST_OUT="$env:TEMP\st.txt"; <安装目录>\Kubelens.exe
+# 读 $env:TEMP\st.txt：ok 表示 exe 旁边的 libghostty-vt 能加载
+$env:KUBELENS_SELFTEST='exec'   # 经 SPDY 在 kubelens-test/talker 的 app 容器里跑一条命令
+# 可选 KUBELENS_SELFTEST_NAMESPACE / _POD / _CONTAINER 换目标
+```
+
+窗口化构建没有 stdout，所以自检把答案写进 `KUBELENS_SELFTEST_OUT`、用退出码表达成败；`KUBELENS_LOGS` 可把窗口日志目录指到别处（测试都靠它，别写用户真实目录）。
+
 ---
 
 ## 5. 目录与分层（硬性约束）
@@ -237,7 +248,12 @@ KUBELENS_CLUSTER=1 KUBELENS_SHOT=build/real-metrics.png mise exec -- go test ./i
   - discovery 在**拨号 goroutine 里同步做完**，第一帧就有完整目录；启动后一次 `debug.FreeOSMemory()`。这两条是内存纪律，见 DESIGN §10，别改回去。
   - 侧栏目录现在整体在 `ui.Scroll` 里，装多少 CRD 都不会把 Hotbar 顶掉。
 - **M3b 已完成（informer 缓存池）**：`internal/kube/pool.go` —— 键 `(kind, namespace)`，默认同时保留 **6** 个 watch，超出淘汰最久未用的（真的 stop + 丢对象和行），窗口正在看的不淘汰；切回去靠缓存的行一帧出数据，`fresh` 标记保证不会白屏等 list。非当前 watch 的事件只更新自己的缓存，不发 `Invalidate`（`active` 原子标记）。
-- 下一步：M4（可发布：安装包/自动更新/崩溃日志、首次启动引导与设置页、压测、视图测试补齐、包体瘦身），以及把 Hotbar、列设置接进 `internal/store` 的后续项（已在 M3d 完成）。
+- **M4c 已完成（崩溃日志 / 安装验证 / 视图测试）**：见 §4 的自检命令与下方实测。
+  - `internal/crashlog`：`kubelens.log` 记窗口显示过的错误（按 1 MB 轮转、留 3 份），`crash-<时间>.log` 记每次绘制失败（版本/时间/步骤/panic/全 goroutine 栈）。目录 = mygo 的 `PathLogs`，`KUBELENS_LOGS` 可覆盖。
+  - `State.View` 包了 recover：失败不杀窗口，改画崩溃页（报告路径、复制、打开日志目录、`Draw again`，连续 5 次后不再提供）。窗口里说过的错误（连接、命名空间 403、apply 被拒、日志流断、exec 出错、转发失败、Prometheus 不可达）同时写日志——**只记错误事件，不要逐行日志**。
+  - 安装包实测：`tools/verify-install.ps1` 15 项全过（装到临时目录、核对 exe/dll/Uninstall/注册表/快捷方式、装好的那份跑 `ghostty` 与 `exec` 两个自检、静默卸载后核对全部清除）。
+  - 视图测试：app 覆盖率 81.7%，没有低于 60% 的函数；本轮补了崩溃页/日志/selftest 的测试。Dock、终端、转发、删除确认、菜单分发原本就有测试，不要重复造。
+- 下一步（M4 收尾）：托盘图标是否真出现在 Windows 通知区需要人肉瞄一眼（本机桌面截屏全黑，只能验到「关窗后进程活着、窗口不可见」）；自动更新与代码签名依赖发布渠道，等用户决定；其余 M4 项（引导、设置页、右键菜单、压测、崩溃日志、安装验证）已完成。
 - **M3 已完成（通用化）**：M3a CRD 通用表 + `additionalPrinterColumns`；M3b informer 缓存池（6 槽 LRU）；M3c 多标签页 / 托盘 / 快捷键 / 关窗进托盘；M3d 本地偏好（`internal/store`）、事件页（类型/原因过滤 + 跳到对象）、指标图（`internal/metrics` 直连 Prometheus HTTP API + `ui/chart`）。
   - `internal/store`：`%APPDATA%\Kubelens\config.json`，异步原子写、塌缩快照、坏文件改名留证；**不用 SQLite**（DESIGN §9 第 2 条）。
   - 事件页：行的 `objectkind/objectapi/objectname/objectnamespace` 供跳转；kind 不在目录里（如 ReplicaSet）就打开事件本身并说明；等对象最多 5 秒。
@@ -247,6 +263,7 @@ KUBELENS_CLUSTER=1 KUBELENS_SHOT=build/real-metrics.png mise exec -- go test ./i
   - 内存：连上 `docker-desktop` 工作集 **95.5 MB**，空 kubeconfig（无集群）90.9 MB；差 4.6 MB 是 client-go/discovery/缓存行。`GOGC=50/20` 无变化（95.9/95.8 MB），后备缓冲 19.8 MB 是固有开销。DESIGN §10 的 100 MB 线仍有余量。
   - 1 万行（离线，`ui.Tester`）：首帧 19 ms、排序 1.7–5.8 ms、逐键过滤平均 1.2 ms、滚动 1000 帧 p50 4.0 ms / 最差 12.8 ms / 超过 16 ms 的帧 0、行内存 1087 B。真集群：watch→表格 5–6 ms，200 个 Pod 同时出现时单帧 flush 最慢 2.2 ms。
   - 测试入口：`KUBELENS_PERF=1 go test ./internal/app -run TestTenThousandCosts -v`、`KUBELENS_PERF_OUT=build/perf` 可落盘；`KUBELENS_CLUSTER=1 go test ./internal/app -run TestRealClusterWatchLatency -v`（会在临时命名空间建 200 个 Pod，跑完删掉）。
+- **实测**（M4c 后，2026-11-26）：真窗口连 `docker-desktop`，8 秒后工作集 **95.6–96.1 MB**（三次），与 M4a 的 95.5 MB 一致；冷启动的第一次曾测得 99.7 MB，复测没有复现（记在这里，免得下次误判成回归）。`just ci` 全绿（含新包 `internal/crashlog`）；`KUBELENS_CLUSTER=1` 真集群套件 141 秒全过；安装验证 15/15。
 - **测试不碰你本机的设置**：`internal/app/main_test.go` 的 `TestMain` 把 `KUBELENS_CONFIG` 指到临时目录，`realClusterSkip` 给每个真集群测试一份自己的配置；`store.Path()` 认这个环境变量（也可用来跑一个独立 profile）。别在测试里直接写 `%APPDATA%`。
 - 本机 `~/.kube/config` 里只有 `docker-desktop`（127.0.0.1:52327，Docker Desktop 没起时连不上），联调时注意；不要提交。
 

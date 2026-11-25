@@ -203,6 +203,7 @@ Clusters                          ← 集群列表（侧栏顶部）
 - **METRICS**：Prometheus 地址（可编辑）+ `Test connection`（后台发一次 `vector(1)` 范围查询，成功/失败的原话都显示在页面上）+ `Save`（保存后立即生效，并写进配置文件）。`Test connection` 不会保存。
 - **CLUSTER**：当前 context、命名空间、连接状态（只读展示）。
 - **FILES**：配置文件绝对路径、`Copy the path`、`Reset what it keeps`（把 Hotbar、隐藏列、地址恢复默认，文件保留）；并说明 `KUBELENS_CONFIG` / `KUBELENS_PROMETHEUS` 可对单次运行覆盖。
+- **LOGS**：日志目录绝对路径、`Open the log folder`（交给系统文件管理器）、`Copy the path`；说明 `kubelens.log` 存窗口显示过的错误，`crash-<时间>.log` 是每次绘制失败的报告（见 §4.15）。
 - **KEYS**：窗口认识的快捷键一览（见 §6.1）。
 - **ABOUT**：版本号。
 
@@ -217,6 +218,17 @@ Clusters                          ← 集群列表（侧栏顶部）
 - **METRICS (OPTIONAL)**：可选填 Prometheus 地址，留空即不启用。
 - **WHAT TO TRY FIRST**：三行上手提示（侧栏开标签、回车开详情、右键是操作入口）。
 - `Start` 按选择打开；`Skip`（或 `Esc` / 点外部）直接跳过。两种回答都会把 `onboarded: true` 写进配置文件，下次不再出现。页面里能做的事，设置页里都能再做一遍。
+
+### 4.15 崩溃页与日志
+一帧画不出来不代表窗口该消失。绘制路径（`State.View`）包了一层 recover：抛出的 panic 写进 `crash-<时间>.log`（版本、时间、失败的步骤、panic 值、所有 goroutine 的栈），窗口改成显示这一页——
+
+- 说明发生了什么，以及「集群仍然连接、标签还在」；
+- 报告文件的绝对路径，`Copy the path` / `Open the log folder`；
+- `Draw again` 回到表格；连续失败到 5 次后按钮不再出现，页面改为说明「这个构建画不出窗口，日志里有每份报告」，并提供退出提示。
+
+窗口显示过的错误（连接失败、命名空间 403、apply 被拒、日志流断、exec 结束于错误、端口转发失败、Prometheus 不可达）同时写进 `kubelens.log`，一行一条、按 1 MB 轮转、保留最近 3 份。日志目录是 mygo 的日志目录（Windows 为 `%LOCALAPPDATA%\Kubelens\logs`），和运行时在 panic 结束进程时写的 `crash.log` 在同一处；`KUBELENS_LOGS` 可对单次运行覆盖。
+
+**日志目录不可写时也必须能开窗口**：写不进去就把原话打到 stderr，窗口照常运行，崩溃页会说明报告没能写下来。
 
 ---
 
