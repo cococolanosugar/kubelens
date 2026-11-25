@@ -1,0 +1,98 @@
+package app
+
+import (
+	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/editor"
+
+	"github.com/xushc/kubelens/internal/kube"
+	"github.com/xushc/kubelens/internal/model"
+)
+
+// viewState is one tab of the window: the kind it shows, the filter and the
+// sort over its rows, the row it chose and the detail panel it opened.
+//
+// The window keeps one viewState per tab, and State embeds the one it shows, so
+// the view code asks s.kind and reads "the kind of the tab drawn now". Every
+// write to it happens on the main thread, as every write to State does. Work
+// that must reach a tab other than the one shown takes its *viewState
+// explicitly instead of going through State.
+type viewState struct {
+	// The kind the table shows, and the namespace filter it was asked for
+	// (nsValue), the one its rows came from (nsApplied) and the one the watch
+	// is pointed at (ns, empty for every namespace of the cluster).
+	kind      string
+	nsValue   string
+	nsApplied string
+	ns        string
+
+	// The rows and the table showing them.
+	rows         []model.Row // every row the watch holds for this tab
+	shown        []model.Row // rows after the filter and the sort
+	rowsDirty    bool
+	query        string
+	queryApplied string
+	sortOrder    ui.SortOrder // the table header writes the sort here
+	sortApplied  ui.SortOrder
+
+	rowList    ui.ListState
+	rowIdx     int
+	lastRowIdx int
+	selectedID string
+
+	// The detail panel on the right, open on one object of this tab.
+	detail     *model.Detail
+	detailOpen bool
+	detailTab  int
+	drawer     float32 // width of the panel in DIPs
+	yaml       editor.State
+}
+
+// newView returns the state of a tab showing kind, empty for the tab that is
+// still to be told which kind it shows.
+func newView(kind string) *viewState {
+	v := &viewState{
+		kind:       kind,
+		nsValue:    allNamespaces,
+		nsApplied:  allNamespaces,
+		rowIdx:     -1,
+		lastRowIdx: -1,
+		drawer:     360,
+	}
+	v.yaml = editor.State{ReadOnly: true, Label: "YAML"}
+	v.yaml.Buffer = editor.NewBuffer("")
+	v.yaml.Buffer.SetLanguage(editor.LanguageFor("object.yaml"))
+	v.rowList.Selected = &v.rowIdx
+	v.rowList.Sort = &v.sortOrder
+	// Rows come and go as objects do: the list follows the row it chose by ID,
+	// within this tab's table alone.
+	v.rowList.Key = func(row int) any {
+		if row < 0 || row >= len(v.shown) {
+			return nil
+		}
+		return v.shown[row].ID()
+	}
+	v.sortOrder = defaultSortFor(kind)
+	return v
+}
+
+// newViews returns the tabs a window opens with: one, showing no kind yet, which
+// initKinds fills with pods.
+func newViews() []*viewState { return []*viewState{newView("")} }
+
+// clearRows forgets the rows of a tab whose cluster or namespace changed: they
+// are another cluster's objects, not this one's.
+func (v *viewState) clearRows() {
+	v.rows, v.shown, v.rowsDirty = nil, nil, true
+	v.rowIdx, v.lastRowIdx, v.selectedID = -1, -1, ""
+	v.detail, v.detailOpen = nil, false
+}
+
+// defaultSortFor is the order a kind's table starts in: events by when they last
+// happened, newest first, so what just went wrong is at the top; everything else
+// by name.
+func defaultSortFor(kind string) ui.SortOrder {
+	if kind == kube.KindEvents {
+		return ui.SortOrder{Column: model.KeyAge, Descending: true}
+	}
+	return ui.SortOrder{Column: model.KeyName}
+}

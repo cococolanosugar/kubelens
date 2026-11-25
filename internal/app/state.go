@@ -106,37 +106,20 @@ type State struct {
 	// cluster that is still listing from one that never will.
 	connectedAt time.Time
 
-	// The namespace filter and what the watch is pointed at.
+	// The namespace choices of this cluster, shared by every tab; the choice
+	// of one tab lives in its viewState.
 	nsOptions []string
-	nsValue   string // the filter's choice, as the select shows it
-	nsApplied string // the choice the watch was last pointed at
-	ns        string // the namespace watched, empty for all
 
-	// The resource kind the table shows, and the sidebar's catalog of them.
-	kind   string
+	// The tabs, and the one shown: the embedded viewState is that tab's, so
+	// the view code reads s.kind, s.rows and the rest of the tab it draws.
+	*viewState
+	views  []*viewState
+	tabIdx int
+
+	// The resource kinds the sidebar catalogs, from the shipped table and what
+	// the cluster defines.
 	kinds  []kube.Kind
 	groups []kindGroup
-
-	// The rows and the table showing them.
-	rows         []model.Row // every row the watch holds
-	shown        []model.Row // rows after the filter and the sort
-	rowsDirty    bool
-	query        string
-	queryApplied string
-	sortOrder    ui.SortOrder // the table header writes the sort here
-	sortApplied  ui.SortOrder
-
-	rowList    ui.ListState
-	rowIdx     int
-	lastRowIdx int
-	selectedID string
-
-	// The detail panel on the right, open on one object.
-	detail     *model.Detail
-	detailOpen bool
-	detailTab  int
-	drawer     float32 // width of the panel in DIPs
-	yaml       editor.State
 
 	// Hotbar pins, by context: each is a kind in a namespace.
 	pins    map[string][]Pin
@@ -248,34 +231,22 @@ func dialCluster(ctx context.Context, name string) (Source, error) {
 // so tests need no kubeconfig and no cluster.
 func newState(load func() ([]kube.Context, string, error), dial Fetcher) *State {
 	s := &State{
-		ctx:       context.Background(),
-		dial:      dial,
-		results:   make(chan dialResult, 4),
-		openings:  make(chan logOpened, 4),
-		execs:     make(chan termOpened, 4),
-		forwards:  make(chan forwardOpened, 4),
-		actions:   make(chan actionResult, 4),
-		applies:   make(chan applyOutcome, 4),
-		nsOptions: []string{allNamespaces},
-		nsValue:   allNamespaces,
-		drawer:    360,
-		dockPct:   67,
-		pins:      map[string][]Pin{},
-		hidden:    map[string]map[string]bool{},
+		ctx:      context.Background(),
+		dial:     dial,
+		results:  make(chan dialResult, 4),
+		openings: make(chan logOpened, 4),
+		execs:    make(chan termOpened, 4),
+		forwards: make(chan forwardOpened, 4),
+		actions:  make(chan actionResult, 4),
+		applies:  make(chan applyOutcome, 4),
+		dockPct:  67,
+		pins:     map[string][]Pin{},
+		hidden:   map[string]map[string]bool{},
 	}
-	s.yaml = editor.State{ReadOnly: true, Label: "YAML"}
-	s.yaml.Buffer = editor.NewBuffer("")
-	s.yaml.Buffer.SetLanguage(editor.LanguageFor("object.yaml"))
+	s.nsOptions = []string{allNamespaces}
+	s.views, s.tabIdx = newViews(), 0
+	s.viewState = s.views[0]
 	s.contextList.Selected = &s.contextIdx
-	s.rowList.Selected = &s.rowIdx
-	s.rowList.Sort = &s.sortOrder
-	// Rows come and go as objects do: the list follows the row it chose by ID.
-	s.rowList.Key = func(row int) any {
-		if row < 0 || row >= len(s.shown) {
-			return nil
-		}
-		return s.shown[row].ID()
-	}
 	s.initKinds()
 	s.reload(load)
 	return s
@@ -376,15 +347,8 @@ func (s *State) kindShown() kube.Kind {
 // nodes do: the namespace filter does not apply to it.
 func (s *State) clusterScoped() bool { return s.kindShown().ClusterScoped }
 
-// defaultSort is the order a kind's table starts in: events by when they last
-// happened, newest first, so what just went wrong is at the top; everything
-// else by name.
-func (s *State) defaultSort() ui.SortOrder {
-	if s.kind == kube.KindEvents {
-		return ui.SortOrder{Column: model.KeyAge, Descending: true}
-	}
-	return ui.SortOrder{Column: model.KeyName}
-}
+// defaultSort is the order the table starts in for the kind shown.
+func (s *State) defaultSort() ui.SortOrder { return defaultSortFor(s.kind) }
 
 // reload fills the context list from load.
 func (s *State) reload(load func() ([]kube.Context, string, error)) {
