@@ -161,6 +161,19 @@ type State struct {
 	target    actionTarget
 	typed     string
 	actionErr string
+
+	// The YAML tab's edit: the object being changed, the dry run that checked
+	// it, and the diff the user confirms before it is written.
+	yamlEdit     editor.State
+	editing      bool
+	yamlErr      string
+	applyBusy    bool
+	pendingApply bool
+	diff         editor.DiffState
+	diffOld      string
+	diffOpen     bool
+	diffErr      string
+	applies      chan applyOutcome
 }
 
 // kindGroup is one heading of the sidebar's catalog, with the kinds under it.
@@ -206,6 +219,7 @@ func newState(load func() ([]kube.Context, string, error), dial Fetcher) *State 
 		execs:     make(chan termOpened, 4),
 		forwards:  make(chan forwardOpened, 4),
 		actions:   make(chan actionResult, 4),
+		applies:   make(chan applyOutcome, 4),
 		nsOptions: []string{allNamespaces},
 		nsValue:   allNamespaces,
 		drawer:    360,

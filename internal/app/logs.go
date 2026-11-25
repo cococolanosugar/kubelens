@@ -370,6 +370,7 @@ func (s *State) flushStreams() {
 	s.flushTerminals()
 	s.flushForwards()
 	s.flushActions()
+	s.flushApplies()
 }
 
 // drain applies what one stream read since the last frame. A paused tab drops

@@ -9,6 +9,7 @@ import (
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/cache"
@@ -31,7 +32,10 @@ type Connection struct {
 	client kubernetes.Interface
 	// rest is the configuration the client was made from, kept for the calls
 	// that open a stream of their own: exec and port-forward.
-	rest       *rest.Config
+	rest *rest.Config
+	// dyn writes objects by their resource, which is what server-side apply
+	// needs: any kind, without a typed client per kind.
+	dyn        dynamic.Interface
 	ctx        context.Context
 	wake       func() // set before the first watch starts
 	signalled  atomic.Bool
@@ -61,6 +65,11 @@ func Connect(ctx context.Context, contextName string) (*Connection, error) {
 	conn, err := newConnection(ctx, client)
 	if err == nil {
 		conn.rest = cfg
+		conn.dyn, err = dynamic.NewForConfig(cfg)
+		if err != nil {
+			conn.Close()
+			return nil, fmt.Errorf("context %q: %w", contextName, err)
+		}
 	}
 	if err != nil {
 		return nil, fmt.Errorf("context %q: %w", contextName, err)

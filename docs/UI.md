@@ -127,6 +127,9 @@ Clusters                          ← 集群列表（侧栏顶部）
 - 创建前做 dry-run 校验，错误内联在编辑器里
 
 ### 4.6 YAML 编辑与 apply
+- 详情 YAML 标签：只读 →「Edit」进入编辑 →「Preview」做服务端 dry run → 并排 diff（左原/右改）→「Apply」写库
+- dry run 被拒时同一个 diff 页面上显示集群原文，Apply 置灰；写入失败（409 冲突、字段校验）也不关页面
+- 写用 server-side apply，`fieldManager=kubelens`
 - 语法高亮、折叠、查找替换、行号
 - 顶部：`预览 diff` / `应用` / `丢弃`
 - 流程：dry-run → 并排 diff（左原/右试算，词级高亮）→ 确认 → server-side apply

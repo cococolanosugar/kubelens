@@ -138,6 +138,46 @@ func startHTTP(t *testing.T, client kubernetes.Interface) (namespace, pod string
 	return namespace, pod
 }
 
+// startDeployment puts a deployment of one sleeping pod in a namespace of its
+// own, and returns the namespace and the deployment's name: the tests that
+// change and write objects use it, and it goes away with the namespace.
+func startDeployment(t *testing.T, client kubernetes.Interface) (namespace, name string) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
+	namespace = fmt.Sprintf("kubelens-deploy-%d", time.Now().UnixNano()%1000000)
+	if _, err := client.CoreV1().Namespaces().Create(ctx, &corev1.Namespace{
+		ObjectMeta: metav1.ObjectMeta{Name: namespace},
+	}, metav1.CreateOptions{}); err != nil {
+		t.Fatalf("create namespace: %v", err)
+	}
+	t.Cleanup(func() {
+		police := metav1.DeletePropagationForeground
+		if err := client.CoreV1().Namespaces().Delete(context.Background(), namespace,
+			metav1.DeleteOptions{PropagationPolicy: &police}); err != nil {
+			t.Logf("remove namespace %s: %v", namespace, err)
+		}
+	})
+	name = "worker"
+	replicas := int32(1)
+	if _, err := client.AppsV1().Deployments(namespace).Create(ctx, &appsv1.Deployment{
+		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: namespace},
+		Spec: appsv1.DeploymentSpec{
+			Replicas: &replicas,
+			Selector: &metav1.LabelSelector{MatchLabels: map[string]string{"app": name}},
+			Template: corev1.PodTemplateSpec{
+				ObjectMeta: metav1.ObjectMeta{Labels: map[string]string{"app": name}},
+				Spec: corev1.PodSpec{Containers: []corev1.Container{{
+					Name: "worker", Image: "busybox:1.36", Command: []string{"sh", "-c", "sleep 3600"},
+				}}},
+			},
+		},
+	}, metav1.CreateOptions{}); err != nil {
+		t.Fatalf("create deployment: %v", err)
+	}
+	return namespace, name
+}
+
 // waitSynced drives the state until its connection has listed what it watches
 // and the table has rows to show, or fails after timeout.
 func waitSynced(t *testing.T, s *State, timeout time.Duration) {

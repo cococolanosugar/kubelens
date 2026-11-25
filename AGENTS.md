@@ -142,6 +142,8 @@ KUBELENS_CLUSTER=1 KUBELENS_SHOT=build/real-term.png mise exec -- go test ./inte
 KUBELENS_CLUSTER=1 KUBELENS_SHOT=build/real-pf.png mise exec -- go test ./internal/app -run TestRealClusterPortForward -v
 # 活体 + 截图：建 Deployment → 面板扩到 2 → 重启（看 annotation）→ 删除（打名字确认）→ 表格自己变
 KUBELENS_CLUSTER=1 KUBELENS_SHOT=build/real-act.png mise exec -- go test ./internal/app -run TestRealClusterActions -v
+# 活体 + 截图：改真对象 YAML → dry run → diff → server-side apply（核对集群上的 label），再来一次被拒的编辑
+KUBELENS_CLUSTER=1 KUBELENS_SHOT=build/real-apply.png mise exec -- go test ./internal/app -run TestRealClusterApply -v
 ```
 
 - 终端测试要先有 libghostty-vt：`go tool mygo build` 会把它下载到 `build/windows-amd64/ghostty-vt.dll`，测试时 `MYGO_GHOSTTY_VT` 指过去即可（`go test` 的临时目录里没有它，不会自己去下载）。

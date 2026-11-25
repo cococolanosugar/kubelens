@@ -1,0 +1,113 @@
+package kube
+
+import (
+	"context"
+	"encoding/json"
+	"strings"
+	"testing"
+
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/types"
+	dynamicfake "k8s.io/client-go/dynamic/fake"
+	k8stesting "k8s.io/client-go/testing"
+)
+
+// Server-side apply is how the window writes an edited object: the cluster
+// decides what the object becomes, and a dry run is that decision without the
+// write.
+
+func applyTestObject(name string) map[string]any {
+	return map[string]any{
+		"apiVersion": "v1",
+		"kind":       "Pod",
+		"metadata":   map[string]any{"name": name, "namespace": "default"},
+	}
+}
+
+// applyTestConnection is a cluster that answers an apply with the object it was
+// sent, as a server-side apply does, and keeps the action for the test to read.
+func applyTestConnection(t *testing.T) (*Connection, *dynamicfake.FakeDynamicClient) {
+	t.Helper()
+	client := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme())
+	client.PrependReactor("patch", "*", func(action k8stesting.Action) (bool, runtime.Object, error) {
+		patch := action.(k8stesting.PatchAction)
+		object := map[string]any{}
+		if err := json.Unmarshal(patch.GetPatch(), &object); err != nil {
+			return true, nil, err
+		}
+		return true, &unstructured.Unstructured{Object: object}, nil
+	})
+	return &Connection{dyn: client}, client
+}
+
+func TestApplyWritesTheObject(t *testing.T) {
+	conn, _ := applyTestConnection(t)
+	object := applyTestObject("api")
+	object["metadata"].(map[string]any)["labels"] = map[string]any{"edited": "yes"}
+
+	applied, err := conn.Apply(context.Background(), ApplyOptions{
+		Kind: KindPods, Namespace: "default", Object: object,
+	})
+	if err != nil {
+		t.Fatalf("apply: %v", err)
+	}
+	if applied == nil {
+		t.Fatal("apply returned no object")
+	}
+	if name, _, _ := unstructured.NestedString(applied, "metadata", "name"); name != "api" {
+		t.Errorf("applied %q, want api", name)
+	}
+}
+
+func TestADryRunIsAFlagAndNotAWrite(t *testing.T) {
+	conn, fake := applyTestConnection(t)
+	if _, err := conn.Apply(context.Background(), ApplyOptions{
+		Kind: KindPods, Namespace: "default", Object: applyTestObject("api"), DryRun: true,
+	}); err != nil {
+		t.Fatalf("dry run: %v", err)
+	}
+	actions := fake.Actions()
+	if len(actions) != 1 {
+		t.Fatalf("%d actions, want one apply", len(actions))
+	}
+	patch, ok := actions[0].(k8stesting.PatchActionImpl)
+	if !ok {
+		t.Fatalf("the action is %T, want a patch", actions[0])
+	}
+	if patch.GetPatchType() != types.ApplyPatchType {
+		t.Errorf("the patch is %q, want server-side apply", patch.GetPatchType())
+	}
+	if len(patch.PatchOptions.DryRun) != 1 || patch.PatchOptions.DryRun[0] != metav1.DryRunAll {
+		t.Errorf("the dry run flag is %v, want DryRunAll", patch.PatchOptions.DryRun)
+	}
+	if patch.PatchOptions.FieldManager != applyFieldManager {
+		t.Errorf("the field manager is %q, want %q", patch.PatchOptions.FieldManager, applyFieldManager)
+	}
+}
+
+func TestApplySaysWhatTheObjectIsMissing(t *testing.T) {
+	conn, _ := applyTestConnection(t)
+	object := applyTestObject("")
+	_, err := conn.Apply(context.Background(), ApplyOptions{Kind: KindPods, Namespace: "default", Object: object})
+	if err == nil || !strings.Contains(err.Error(), "no name") {
+		t.Errorf("applying an object without a name said %v", err)
+	}
+	_, err = conn.Apply(context.Background(), ApplyOptions{Kind: "Gadgets", Object: applyTestObject("x")})
+	if err == nil || !strings.Contains(err.Error(), "not a kind") {
+		t.Errorf("applying an unknown kind said %v", err)
+	}
+}
+
+func TestClusterScopedKindsApplyWithoutANamespace(t *testing.T) {
+	conn, _ := applyTestConnection(t)
+	object := map[string]any{
+		"apiVersion": "v1",
+		"kind":       "Node",
+		"metadata":   map[string]any{"name": "desktop-control-plane"},
+	}
+	if _, err := conn.Apply(context.Background(), ApplyOptions{Kind: KindNodes, Object: object}); err != nil {
+		t.Fatalf("apply a node: %v", err)
+	}
+}

@@ -119,6 +119,14 @@ func (s *State) closeDialog() {
 
 // dialogs draws the dialog of the change being asked about, over the window.
 func (s *State) dialogs(c *ui.Context) {
+	if s.diffOpen {
+		ui.Modal(c, &s.diffOpen, func() { s.diffDialog(c) })
+		if !s.diffOpen {
+			// Escape or a click outside closes the diff without writing.
+			s.closeDiff()
+		}
+		return
+	}
 	if s.confirm == confirmNone {
 		return
 	}

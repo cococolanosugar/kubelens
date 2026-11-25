@@ -13,6 +13,7 @@ import (
 	networkingv1 "k8s.io/api/networking/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/util/duration"
 	"k8s.io/apimachinery/pkg/watch"
 	"k8s.io/client-go/kubernetes"
@@ -39,6 +40,9 @@ type Kind struct {
 	Row func(any) model.Row
 	// Detail is what the panel shows of one object of the kind.
 	Detail func(any) model.Detail
+	// Resource is where the API serves the kind, for the calls that are not
+	// typed: server-side apply reads and writes almost anything by it.
+	Resource schema.GroupVersionResource
 }
 
 // Sidebar headings, in the order the catalog shows them.
@@ -64,25 +68,25 @@ const (
 
 // kinds are every resource kind the window browses, in sidebar order.
 var kinds = []Kind{
-	{Name: KindPods, Group: GroupWorkloads, Object: &corev1.Pod{},
+	{Name: KindPods, Group: GroupWorkloads, Object: &corev1.Pod{}, Resource: corev1.SchemeGroupVersion.WithResource("pods"),
 		Watch: watchPods, Row: podRow, Detail: podDetail},
-	{Name: KindDeployments, Group: GroupWorkloads, Object: &appsv1.Deployment{},
+	{Name: KindDeployments, Group: GroupWorkloads, Object: &appsv1.Deployment{}, Resource: appsv1.SchemeGroupVersion.WithResource("deployments"),
 		Watch: watchDeployments, Row: deploymentRow, Detail: deploymentDetail},
-	{Name: KindStatefulSets, Group: GroupWorkloads, Object: &appsv1.StatefulSet{},
+	{Name: KindStatefulSets, Group: GroupWorkloads, Object: &appsv1.StatefulSet{}, Resource: appsv1.SchemeGroupVersion.WithResource("statefulsets"),
 		Watch: watchStatefulSets, Row: statefulSetRow, Detail: statefulSetDetail},
-	{Name: KindDaemonSets, Group: GroupWorkloads, Object: &appsv1.DaemonSet{},
+	{Name: KindDaemonSets, Group: GroupWorkloads, Object: &appsv1.DaemonSet{}, Resource: appsv1.SchemeGroupVersion.WithResource("daemonsets"),
 		Watch: watchDaemonSets, Row: daemonSetRow, Detail: daemonSetDetail},
-	{Name: KindJobs, Group: GroupWorkloads, Object: &batchv1.Job{},
+	{Name: KindJobs, Group: GroupWorkloads, Object: &batchv1.Job{}, Resource: batchv1.SchemeGroupVersion.WithResource("jobs"),
 		Watch: watchJobs, Row: jobRow, Detail: jobDetail},
-	{Name: KindCronJobs, Group: GroupWorkloads, Object: &batchv1.CronJob{},
+	{Name: KindCronJobs, Group: GroupWorkloads, Object: &batchv1.CronJob{}, Resource: batchv1.SchemeGroupVersion.WithResource("cronjobs"),
 		Watch: watchCronJobs, Row: cronJobRow, Detail: cronJobDetail},
-	{Name: KindServices, Group: GroupNetwork, Object: &corev1.Service{},
+	{Name: KindServices, Group: GroupNetwork, Object: &corev1.Service{}, Resource: corev1.SchemeGroupVersion.WithResource("services"),
 		Watch: watchServices, Row: serviceRow, Detail: serviceDetail},
-	{Name: KindIngresses, Group: GroupNetwork, Object: &networkingv1.Ingress{},
+	{Name: KindIngresses, Group: GroupNetwork, Object: &networkingv1.Ingress{}, Resource: networkingv1.SchemeGroupVersion.WithResource("ingresses"),
 		Watch: watchIngresses, Row: ingressRow, Detail: ingressDetail},
-	{Name: KindNodes, Group: GroupCluster, ClusterScoped: true, Object: &corev1.Node{},
+	{Name: KindNodes, Group: GroupCluster, ClusterScoped: true, Object: &corev1.Node{}, Resource: corev1.SchemeGroupVersion.WithResource("nodes"),
 		Watch: watchNodes, Row: nodeRow, Detail: nodeDetail},
-	{Name: KindEvents, Group: GroupCluster, Object: &corev1.Event{},
+	{Name: KindEvents, Group: GroupCluster, Object: &corev1.Event{}, Resource: corev1.SchemeGroupVersion.WithResource("events"),
 		Watch: watchEvents, Row: eventRow, Detail: eventDetail},
 }
 

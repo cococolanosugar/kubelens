@@ -432,13 +432,21 @@ goroutine ─► kube.Delete / Scale / Restart ─► 结果经 actionResult 回
 ### 8.6 YAML 编辑 → apply
 
 ```
-选中资源 ─► 拉对象 ─► editor.Buffer（JSON→YAML 在 Go 侧转换）
+YAML 标签「Edit」 ─► 可编辑 Buffer（内容 = 详情里那份 YAML，带 apiVersion/kind）
     │
-用户改完点「预览」 ─► Apply(dryRun=true) ─► DiffView(原 YAML, 试算后 YAML)
-    │
-用户确认 ─► Apply(dryRun=false, fieldManager="kubelens") ─► 成功刷新列表
-                                              └─► 409 冲突：提示重新拉取后再改
+「Preview」 ─► kube.Apply(DryRun: [All]) ─► 集群按写库的方式校验
+    │                                        ├─ 通过 → DiffView(原 YAML, 编辑后) + Apply 可点
+    │                                        └─ 拒绝 → 同一个 diff 上显示集群原文，Apply 灰
+    ▼
+「Apply」 ─► server-side apply（FieldManager: kubelens）─► 关 diff、退编辑、状态栏一句
+                                                       └─ 失败（如 409 冲突）→ diff 不关，原文留在页面上
 ```
+
+- 对象按 resource 写：`Kind` 自带 `schema.GroupVersionResource`，走 dynamic client 的 `Apply`，不为每种资源写一遍 apply
+- 校验与写入是同一份对象：dry run 通过的那份 `map[string]any` 就是随后写进去的
+- YAML → JSON 在 Go 侧用 `sigs.k8s.io/yaml`；缺 `metadata.name` / `apiVersion` / `kind` 时在本地就拒绝，不发请求
+- `Apply` 按钮只在「dry run 通过」且「没有错误」时可点（UI.md：没看过 diff 不给点）
+- 未做（M4）：冲突的「重新拉取并合并」按钮（现在只显示原文，由用户 Cancel 后重来）
 
 - 用 `types.ApplyPatchType`（server-side apply），不用全量 `Update`，避免覆盖他人字段
 - `fieldManager` 固定为 `kubelens`，便于审计排查

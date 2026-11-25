@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/editor"
 
 	"github.com/xushc/kubelens/internal/kube"
 	"github.com/xushc/kubelens/internal/model"
@@ -466,7 +465,7 @@ func (s *State) detailPanel(c *ui.Context) {
 		ui.Tabs(c, &s.detailTab, "Overview", "YAML")
 		ui.Divider(c)
 		if s.detailTab == 1 {
-			editor.View(c, &s.yaml).Grow(1).FillWidth()
+			s.yamlTab(c)
 			return
 		}
 		s.overview(c)
