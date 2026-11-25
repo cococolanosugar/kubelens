@@ -1,6 +1,8 @@
 package app
 
 import (
+	"time"
+
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 
@@ -45,6 +47,20 @@ type viewState struct {
 	detailTab  int
 	drawer     float32 // width of the panel in DIPs
 	yaml       editor.State
+
+	// The events page's own filters: the type and the reason shown, each
+	// "all" until chosen, and the reason menu the rows fill.
+	eventType          string
+	eventReason        string
+	reasonOptions      []string
+	eventTypeApplied   string
+	eventReasonApplied string
+
+	// pendingSelect is the object a jump asked this tab for, which it chooses
+	// once its rows hold it; pendingSince ends the wait for one that never
+	// arrives, as an object deleted since its event was written.
+	pendingSelect string
+	pendingSince  time.Time
 }
 
 // newView returns the state of a tab showing kind, empty for the tab that is
@@ -57,6 +73,9 @@ func newView(kind string) *viewState {
 		rowIdx:     -1,
 		lastRowIdx: -1,
 		drawer:     360,
+
+		eventType:   eventTypeAll,
+		eventReason: eventReasonAll,
 	}
 	v.yaml = editor.State{ReadOnly: true, Label: "YAML"}
 	v.yaml.Buffer = editor.NewBuffer("")

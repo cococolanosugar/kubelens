@@ -27,6 +27,9 @@ import (
 type Kind struct {
 	// Name is the kind as the sidebar lists it: "Pods", "Deployments".
 	Name string
+	// KindName is the kind as the API names it: "Pod", "Deployment". An event
+	// names what it is about by this, so its page can open that object.
+	KindName string
 	// Group is the sidebar heading it sits under.
 	Group string
 	// ClusterScoped kinds have no namespace, so the filter does not apply.
@@ -75,25 +78,25 @@ const (
 
 // kinds are every resource kind the window browses, in sidebar order.
 var kinds = []Kind{
-	{Name: KindPods, Group: GroupWorkloads, Object: &corev1.Pod{}, Resource: corev1.SchemeGroupVersion.WithResource("pods"),
+	{Name: KindPods, KindName: "Pod", Group: GroupWorkloads, Object: &corev1.Pod{}, Resource: corev1.SchemeGroupVersion.WithResource("pods"),
 		Watch: watchPods, Row: podRow, Detail: podDetail},
-	{Name: KindDeployments, Group: GroupWorkloads, Object: &appsv1.Deployment{}, Resource: appsv1.SchemeGroupVersion.WithResource("deployments"),
+	{Name: KindDeployments, KindName: "Deployment", Group: GroupWorkloads, Object: &appsv1.Deployment{}, Resource: appsv1.SchemeGroupVersion.WithResource("deployments"),
 		Watch: watchDeployments, Row: deploymentRow, Detail: deploymentDetail},
-	{Name: KindStatefulSets, Group: GroupWorkloads, Object: &appsv1.StatefulSet{}, Resource: appsv1.SchemeGroupVersion.WithResource("statefulsets"),
+	{Name: KindStatefulSets, KindName: "StatefulSet", Group: GroupWorkloads, Object: &appsv1.StatefulSet{}, Resource: appsv1.SchemeGroupVersion.WithResource("statefulsets"),
 		Watch: watchStatefulSets, Row: statefulSetRow, Detail: statefulSetDetail},
-	{Name: KindDaemonSets, Group: GroupWorkloads, Object: &appsv1.DaemonSet{}, Resource: appsv1.SchemeGroupVersion.WithResource("daemonsets"),
+	{Name: KindDaemonSets, KindName: "DaemonSet", Group: GroupWorkloads, Object: &appsv1.DaemonSet{}, Resource: appsv1.SchemeGroupVersion.WithResource("daemonsets"),
 		Watch: watchDaemonSets, Row: daemonSetRow, Detail: daemonSetDetail},
-	{Name: KindJobs, Group: GroupWorkloads, Object: &batchv1.Job{}, Resource: batchv1.SchemeGroupVersion.WithResource("jobs"),
+	{Name: KindJobs, KindName: "Job", Group: GroupWorkloads, Object: &batchv1.Job{}, Resource: batchv1.SchemeGroupVersion.WithResource("jobs"),
 		Watch: watchJobs, Row: jobRow, Detail: jobDetail},
-	{Name: KindCronJobs, Group: GroupWorkloads, Object: &batchv1.CronJob{}, Resource: batchv1.SchemeGroupVersion.WithResource("cronjobs"),
+	{Name: KindCronJobs, KindName: "CronJob", Group: GroupWorkloads, Object: &batchv1.CronJob{}, Resource: batchv1.SchemeGroupVersion.WithResource("cronjobs"),
 		Watch: watchCronJobs, Row: cronJobRow, Detail: cronJobDetail},
-	{Name: KindServices, Group: GroupNetwork, Object: &corev1.Service{}, Resource: corev1.SchemeGroupVersion.WithResource("services"),
+	{Name: KindServices, KindName: "Service", Group: GroupNetwork, Object: &corev1.Service{}, Resource: corev1.SchemeGroupVersion.WithResource("services"),
 		Watch: watchServices, Row: serviceRow, Detail: serviceDetail},
-	{Name: KindIngresses, Group: GroupNetwork, Object: &networkingv1.Ingress{}, Resource: networkingv1.SchemeGroupVersion.WithResource("ingresses"),
+	{Name: KindIngresses, KindName: "Ingress", Group: GroupNetwork, Object: &networkingv1.Ingress{}, Resource: networkingv1.SchemeGroupVersion.WithResource("ingresses"),
 		Watch: watchIngresses, Row: ingressRow, Detail: ingressDetail},
-	{Name: KindNodes, Group: GroupCluster, ClusterScoped: true, Object: &corev1.Node{}, Resource: corev1.SchemeGroupVersion.WithResource("nodes"),
+	{Name: KindNodes, KindName: "Node", Group: GroupCluster, ClusterScoped: true, Object: &corev1.Node{}, Resource: corev1.SchemeGroupVersion.WithResource("nodes"),
 		Watch: watchNodes, Row: nodeRow, Detail: nodeDetail},
-	{Name: KindEvents, Group: GroupCluster, Object: &corev1.Event{}, Resource: corev1.SchemeGroupVersion.WithResource("events"),
+	{Name: KindEvents, KindName: "Event", Group: GroupCluster, Object: &corev1.Event{}, Resource: corev1.SchemeGroupVersion.WithResource("events"),
 		Watch: watchEvents, Row: eventRow, Detail: eventDetail},
 }
 
@@ -571,11 +574,15 @@ func eventRow(obj any) model.Row {
 	}
 	last := eventTime(event)
 	return rowOf(event, event.Type, last, map[string]string{
-		model.KeyReason:   event.Reason,
-		model.KeyObject:   event.InvolvedObject.Kind + "/" + event.InvolvedObject.Name,
-		model.KeyCount:    fmt.Sprint(event.Count),
-		model.KeyMessage:  event.Message,
-		model.KeyLastSeen: ageOf(last),
+		model.KeyReason:          event.Reason,
+		model.KeyObject:          event.InvolvedObject.Kind + "/" + event.InvolvedObject.Name,
+		model.KeyCount:           fmt.Sprint(event.Count),
+		model.KeyMessage:         event.Message,
+		model.KeyLastSeen:        ageOf(last),
+		model.KeyObjectKind:      event.InvolvedObject.Kind,
+		model.KeyObjectAPI:       event.InvolvedObject.APIVersion,
+		model.KeyObjectName:      event.InvolvedObject.Name,
+		model.KeyObjectNamespace: event.InvolvedObject.Namespace,
 	})
 }
 

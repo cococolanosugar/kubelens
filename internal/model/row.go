@@ -54,6 +54,14 @@ const (
 	KeyCount    = "count"
 	KeyMessage  = "message"
 	KeyLastSeen = "lastseen"
+
+	// The object an event is about, which the jump to it reads: its kind as
+	// the API names it, the API version it lives in, its name and the
+	// namespace it sits in.
+	KeyObjectKind      = "objectkind"
+	KeyObjectAPI       = "objectapi"
+	KeyObjectName      = "objectname"
+	KeyObjectNamespace = "objectnamespace"
 )
 
 // Row is one object as a table shows it: display values only, so a thousand

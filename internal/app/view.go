@@ -252,6 +252,18 @@ func (s *State) filterBar(c *ui.Context) {
 		default:
 			ui.Text(c, s.namespaceLabel()).FontSize(12).TextColor(t.TextMuted)
 		}
+		if s.kind == kube.KindEvents && s.phase == phaseLive {
+			// The events page filters by type and reason before it searches:
+			// what just went wrong is a Warning long before it is a name.
+			if ui.Select(c, &s.eventType, eventTypeOptions).Width(120).Label("Type").Changed() {
+				s.status = "events: " + strings.ToLower(s.eventType)
+			}
+			if len(s.reasonOptions) > 1 {
+				if ui.Select(c, &s.eventReason, s.reasonOptions).Width(170).Label("Reason").Changed() {
+					s.status = "events: " + strings.ToLower(s.eventReason)
+				}
+			}
+		}
 		filter := ui.SearchField(c, &s.query).Width(220).Label("Filter " + strings.ToLower(s.kind))
 		if s.focusFilter {
 			// Ctrl+F put the keyboard in the filter of the tab shown.
@@ -364,6 +376,12 @@ func (s *State) table(c *ui.Context) {
 	if ui.Table(c, &s.rowList, columns, len(s.shown), func(row, col int) {
 		s.cell(c, row, columns[col].ID)
 	}).Grow(1).Submitted() {
+		if s.kind == kube.KindEvents {
+			// An event is a way to the object it is about rather than a thing
+			// to read: Enter and a double click both open that object.
+			s.jumpToObject()
+			return
+		}
 		s.openDetail()
 	}
 	// The table owns clicks and writes the row into rowIdx; the view reacts to

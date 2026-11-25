@@ -134,7 +134,7 @@ func testObjects() map[string]any {
 			Message:    "Back-off restarting failed container",
 			Count:      5,
 			InvolvedObject: corev1.ObjectReference{
-				Kind: "Pod", Name: "api-7d9", Namespace: "default",
+				Kind: "Pod", Name: "api-7d9", Namespace: "default", APIVersion: "v1",
 			},
 			LastTimestamp: metav1.NewTime(time.Now().Add(-5 * time.Minute)),
 		},
@@ -265,6 +265,12 @@ func TestKindRowsReadLikeKubectl(t *testing.T) {
 	}
 	if row.Value(model.KeyLastSeen) == "" || row.Created.IsZero() {
 		t.Errorf("event row %+v has no last sighting", row)
+	}
+	// The page opens the object the event is about, so the row names it the
+	// way the API does: kind, version, name and the namespace it sits in.
+	if row.Value(model.KeyObjectKind) != "Pod" || row.Value(model.KeyObjectAPI) != "v1" ||
+		row.Value(model.KeyObjectName) != "api-7d9" || row.Value(model.KeyObjectNamespace) != "default" {
+		t.Errorf("event row %+v, want the object it is about", row)
 	}
 }
 

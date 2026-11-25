@@ -609,19 +609,41 @@ func (s *State) flush() {
 	}
 	s.flushStreams()
 	s.refresh()
+	s.resolvePending()
 }
 
 // refresh applies the filter and the sort, when either or the rows changed.
 func (s *State) refresh() {
-	if !s.rowsDirty && s.query == s.queryApplied && s.sortOrder == s.sortApplied {
+	if !s.rowsDirty && s.query == s.queryApplied && s.sortOrder == s.sortApplied &&
+		s.eventType == s.eventTypeApplied && s.eventReason == s.eventReasonApplied {
 		return
 	}
 	s.queryApplied, s.sortApplied = s.query, s.sortOrder
+	s.eventTypeApplied, s.eventReasonApplied = s.eventType, s.eventReason
+
+	if s.kind == kube.KindEvents {
+		s.reasonOptions = reasonMenu(s.rows)
+		if filter := eventReasonFilter(s.eventReason); filter != "" && !slices.Contains(s.reasonOptions, filter) {
+			// The rows no longer hold the reason chosen: the page shows every
+			// reason again rather than an empty list with no way back.
+			s.eventReason = eventReasonAll
+			s.eventReasonApplied = eventReasonAll
+		}
+	} else if s.reasonOptions != nil {
+		s.reasonOptions = nil
+	}
 
 	query := strings.ToLower(strings.TrimSpace(s.query))
+	eventType, eventReason := s.eventFilters()
 	shown := s.shown[:0]
 	for _, row := range s.rows {
 		if query != "" && !matches(row, query) {
+			continue
+		}
+		if eventType != "" && row.Status != eventType {
+			continue
+		}
+		if eventReason != "" && row.Value(model.KeyReason) != eventReason {
 			continue
 		}
 		shown = append(shown, row)

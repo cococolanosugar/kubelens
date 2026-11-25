@@ -206,6 +206,7 @@ func dynamicKind(gv schema.GroupVersion, resource metav1.APIResource, declared [
 	gvr := gv.WithResource(resource.Name)
 	return Kind{
 		Name:          pluralOf(resource.Name, resource.Kind),
+		KindName:      resource.Kind,
 		Group:         groupHeading(gv.Group),
 		ClusterScoped: !resource.Namespaced,
 		Dynamic:       true,
