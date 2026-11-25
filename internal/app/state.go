@@ -95,6 +95,7 @@ type State struct {
 	cancel     context.CancelFunc
 	dial       Fetcher
 	wake       func() // asks for a frame; set by the shell
+	quit       func() // ends the app; set by the shell
 	results    chan dialResult
 	discovered chan discoveredKinds
 	gen        int
@@ -398,6 +399,10 @@ func (s *State) Start() {
 
 // SetWake hands the state the way to ask the shell for a frame.
 func (s *State) SetWake(wake func()) { s.wake = wake }
+
+// SetQuit hands the state the way to end the app, which Ctrl+Q and the tray's
+// Quit both take.
+func (s *State) SetQuit(quit func()) { s.quit = quit }
 
 // Close drops the connection and cancels the work behind it.
 func (s *State) Close() {

@@ -49,6 +49,17 @@ func (s *State) shortcuts(c *ui.Context) {
 	if c.Shortcut(ui.Ctrl, ui.KeyJ) {
 		s.toggleDock()
 	}
+	if c.Shortcut(ui.Ctrl, ui.KeyQ) {
+		s.requestQuit()
+	}
+}
+
+// requestQuit ends the app, when the shell gave the state a way to.
+func (s *State) requestQuit() {
+	if s.quit == nil {
+		return
+	}
+	s.quit()
 }
 
 // cycleView brings the next tab forward, or the last one when delta walks back

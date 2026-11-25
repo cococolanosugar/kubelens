@@ -10,8 +10,8 @@ import (
 )
 
 // NewMainWindow opens the main window on state, and wires the window to it:
-// the watch asks for a frame when it has something new, and closing the window
-// drops the connection.
+// the watch asks for a frame when it has something new, closing the window hides
+// it to the tray, and quitting drops the connection (docs/UI.md §3).
 func NewMainWindow(state *app.State) *mygo.Window {
 	win := mygo.NewWindow(mygo.WindowOptions{
 		Title:     "Kubelens",
@@ -25,6 +25,19 @@ func NewMainWindow(state *app.State) *mygo.Window {
 	// Watch events come from a goroutine of its own: the request for a frame
 	// hops to the main thread, where the frame will take the rows.
 	state.SetWake(func() { mygo.RunOnMain(win.Invalidate) })
-	win.OnClose(func(*mygo.CloseEvent) { state.Close() })
+
+	tray := newWindowTray(win, state)
+	state.SetQuit(func() { tray.quit(state) })
+	win.OnClose(func(e *mygo.CloseEvent) {
+		if tray.quitting.Load() || !tray.closesToTray() {
+			state.Close()
+			return
+		}
+		// The window goes to the tray rather than away: the cluster stays
+		// connected, and the tray brings the window back for as long as the
+		// app runs.
+		e.PreventDefault()
+		win.Hide()
+	})
 	return win
 }
