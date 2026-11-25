@@ -187,6 +187,19 @@ func (c *Connection) Take() ([]model.Row, bool) {
 	return c.src.take()
 }
 
+// Pod reads one pod the watch holds, with its YAML, for the detail panel. It
+// runs when the panel opens, not per frame.
+func (c *Connection) Pod(namespace, name string) (model.PodDetail, bool) {
+	if c.src == nil {
+		return model.PodDetail{}, false
+	}
+	pod, ok := c.src.get(namespace, name)
+	if !ok {
+		return model.PodDetail{}, false
+	}
+	return PodDetail(pod), true
+}
+
 // signal asks for a frame once per batch of changes rather than once per
 // event: the flag stays set until a frame takes the rows.
 func (c *Connection) signal() {

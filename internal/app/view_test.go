@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -34,6 +35,33 @@ func (f *fakeSource) SetNamespace(ns string) { f.ns = ns }
 func (f *fakeSource) Namespaces() []string   { return f.namespaces }
 func (f *fakeSource) Synced() bool           { return true }
 func (f *fakeSource) Close() error           { f.closed = true; return nil }
+
+// Pod answers the detail panel with a detail built from the row it holds.
+func (f *fakeSource) Pod(namespace, name string) (model.PodDetail, bool) {
+	for _, row := range f.rows {
+		if row.Namespace == namespace && row.Name == name {
+			return model.PodDetail{
+				Namespace: row.Namespace,
+				Name:      row.Name,
+				Status:    row.Status,
+				Ready:     row.Value(model.KeyReady),
+				Restarts:  int32(number(row.Value(model.KeyRestarts))),
+				Node:      row.Value(model.KeyNode),
+				PodIP:     "10.0.1.7",
+				QoS:       "Burstable",
+				Age:       row.Value(model.KeyAge),
+				Created:   row.Created,
+				Containers: []model.ContainerDetail{{
+					Name: "app", Image: "ghcr.io/example/app:1", State: "Running since 1h", Ready: true,
+				}},
+				Conditions: []model.ConditionDetail{{Type: "Ready", Status: "True"}},
+				Labels:     []model.Label{{Name: "app", Value: row.Name}},
+				YAML:       "apiVersion: v1\nkind: Pod\nmetadata:\n  name: " + row.Name + "\n",
+			}, true
+		}
+	}
+	return model.PodDetail{}, false
+}
 
 // dialer records what it was asked for and answers with a fresh source, as the
 // real dialler answers with a fresh connection.
@@ -256,5 +284,92 @@ func TestEmptyTableSaysWhy(t *testing.T) {
 	tt := ui.NewTester(s.View, 1280, 800)
 	if !tt.HasText("No pods here") {
 		t.Errorf("empty table says nothing about why; texts %q", tt.Texts())
+	}
+}
+
+// openFirstDetail chooses the first row with a click and opens it with Enter,
+// as the window does: a single click only chooses.
+func openFirstDetail(t *testing.T, s *State, tt *ui.Tester) {
+	t.Helper()
+	if err := tt.Click("api-7d9f2c-2kx"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Key(0, ui.KeyEnter)
+	if !s.detailOpen {
+		t.Fatalf("Enter did not open the detail panel; texts %q", tt.Texts())
+	}
+}
+
+func TestDetailPanelOpensOnEnter(t *testing.T) {
+	s, _ := testState(t)
+	tt := ui.NewTester(s.View, 1280, 800)
+	openFirstDetail(t, s, tt)
+
+	for _, want := range []string{"Overview", "YAML", "Containers", "ghcr.io/example/app:1", "10.0.1.7", "Ready"} {
+		if !tt.HasText(want) {
+			t.Errorf("detail panel has no %q; texts %q", want, tt.Texts())
+		}
+	}
+	if !strings.Contains(s.yaml.Buffer.String(), "kind: Pod") {
+		t.Errorf("YAML buffer holds %q, want the pod's YAML", s.yaml.Buffer.String())
+	}
+}
+
+func TestEscapeClosesTheDetailPanel(t *testing.T) {
+	s, _ := testState(t)
+	tt := ui.NewTester(s.View, 1280, 800)
+	openFirstDetail(t, s, tt)
+
+	tt.Key(0, ui.KeyEscape)
+	if s.detailOpen {
+		t.Error("Escape left the detail panel open")
+	}
+}
+
+func TestHotbarPinsAndAppliesNamespaces(t *testing.T) {
+	s, d := testState(t)
+	if len(s.currentPins()) != 1 {
+		t.Fatalf("%d pins at start, want the default one", len(s.currentPins()))
+	}
+
+	s.nsValue = "kube-system"
+	s.flush()
+	s.pinCurrent()
+	if len(s.currentPins()) != 2 {
+		t.Fatalf("%d pins after pinning, want 2", len(s.currentPins()))
+	}
+	s.pinCurrent() // the same pin twice stays one
+	if len(s.currentPins()) != 2 {
+		t.Errorf("%d pins after pinning twice, want 2", len(s.currentPins()))
+	}
+
+	s.nsValue = allNamespaces
+	s.flush()
+	s.applyPin(1)
+	s.flush()
+	if s.nsValue != "kube-system" {
+		t.Errorf("filter %q after applying the pin, want kube-system", s.nsValue)
+	}
+	if src := d.last(); src == nil || src.ns != "kube-system" {
+		t.Errorf("source watches %v, want kube-system", src)
+	}
+}
+
+func TestColumnMenuHidesAColumn(t *testing.T) {
+	s, _ := testState(t)
+	s.sortOrder = ui.SortOrder{Column: model.KeyNode}
+	s.toggleColumn(model.KeyNode)
+
+	if s.sortOrder.Column != model.KeyName {
+		t.Errorf("sort column %q after hiding it, want name", s.sortOrder.Column)
+	}
+	tt := ui.NewTester(s.View, 1280, 800)
+	if tt.HasText("worker-1") {
+		t.Errorf("hidden node column still shows a node; texts %q", tt.Texts())
+	}
+	for _, column := range s.columns() {
+		if column.ID == model.KeyNode {
+			t.Error("columns still hold the hidden node column")
+		}
 	}
 }

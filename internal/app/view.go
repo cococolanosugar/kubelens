@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/editor"
 
 	"github.com/xushc/kubelens/internal/model"
 )
@@ -15,6 +16,9 @@ import (
 // top, so the frame shows it at once.
 func (s *State) View(c *ui.Context) {
 	s.flush()
+	if s.detailOpen && c.Shortcut(0, ui.KeyEscape) {
+		s.closeDetail()
+	}
 	t := c.Theme()
 	ui.Column(c).Fill().Children(func() {
 		s.titleBar(c)
@@ -22,7 +26,16 @@ func (s *State) View(c *ui.Context) {
 		ui.Row(c).Grow(1).Children(func() {
 			s.sidebar(c)
 			ui.Box(c).Width(1).FillHeight().Background(t.Border)
-			s.main(c)
+			if s.detailOpen {
+				// The panel keeps its width while the table takes the rest.
+				// mygo v0.10.0 cannot make a Split's size its second pane's,
+				// so the panel is fixed until the framework is upgraded.
+				s.main(c)
+				ui.Box(c).Width(1).FillHeight().Background(t.Border)
+				s.detailPanel(c)
+			} else {
+				s.main(c)
+			}
 		})
 		ui.Divider(c)
 		s.statusBar(c)
@@ -61,7 +74,7 @@ func (s *State) clusterLine() string {
 // sidebar lists the kubeconfig contexts and the kinds the window can show.
 func (s *State) sidebar(c *ui.Context) {
 	t := c.Theme()
-	ui.Column(c).Width(240).FillHeight().Background(t.Surface).Children(func() {
+	ui.Column(c).Width(240).Shrink(0).FillHeight().Background(t.Surface).Children(func() {
 		ui.Text(c, "CLUSTERS").FontSize(10).Bold().TextColor(t.TextMuted).Padding(10, 14, 4, 14)
 		if s.contextErr != "" {
 			ui.Text(c, s.contextErr).FontSize(11).TextColor(t.Danger).Padding(2, 14)
@@ -85,7 +98,51 @@ func (s *State) sidebar(c *ui.Context) {
 				row.TextColor(t.TextMuted.Alpha(0.55))
 			}
 		}
+		ui.Divider(c)
+		s.hotbar(c)
 	})
+}
+
+// hotbar is the list of pinned shortcuts under the kinds: a kind in a
+// namespace, which the filter follows. The plus pins the namespace the filter
+// shows now.
+func (s *State) hotbar(c *ui.Context) {
+	t := c.Theme()
+	ui.Row(c).Padding(10, 14, 4, 8).Gap(6).AlignItems(ui.Center).Children(func() {
+		ui.Text(c, "HOTBAR").FontSize(10).Bold().TextColor(t.TextMuted).Grow(1)
+		if ui.Button(c, "+").Width(22).Tooltip("Pin the namespace shown now").Clicked() {
+			s.pinCurrent()
+		}
+	})
+	pins := s.currentPins()
+	if len(pins) == 0 {
+		ui.Text(c, "Nothing pinned yet").FontSize(11).TextColor(t.TextMuted.Alpha(0.7)).Padding(2, 14)
+		return
+	}
+	ui.List(c, &s.pinList, len(pins), func(i int) { s.pinRow(c, i) })
+}
+
+// pinRow shows one pin: its color, its kind, its namespace and a way to drop
+// it. The row reports its click with RowClicked; the ✕ takes its own.
+func (s *State) pinRow(c *ui.Context, i int) {
+	t := c.Theme()
+	pins := s.currentPins()
+	if i < 0 || i >= len(pins) {
+		return
+	}
+	pin := pins[i]
+	row := ui.Row(c).Gap(8).AlignItems(ui.Center).Padding(4, 14).Children(func() {
+		ui.Box(c).Width(3).Height(14).Radius(2).Background(pinColor(t, i))
+		ui.Text(c, pin.Kind).FontSize(12).SingleLine()
+		ui.Text(c, pinNamespaceLabel(pin.Namespace)).FontSize(11).TextColor(t.TextMuted).SingleLine().Grow(1)
+		if ui.Text(c, "×").FontSize(11).TextColor(t.TextMuted.Alpha(0.6)).
+			Tooltip("Unpin").Clicked() {
+			s.removePin(i)
+		}
+	})
+	if row.RowClicked() {
+		s.applyPin(i)
+	}
 }
 
 // contextRow shows one context, marked when it is the active one. The row
@@ -134,9 +191,29 @@ func (s *State) filterBar(c *ui.Context) {
 			ui.Text(c, s.namespaceLabel()).FontSize(12).TextColor(t.TextMuted)
 		}
 		ui.SearchField(c, &s.query).Width(220).Label("Filter pods")
+		s.columnsMenu(c)
 		ui.Spacer(c)
 		if s.phase == phaseLive {
 			ui.Text(c, fmt.Sprintf("%d of %d pods", len(s.shown), len(s.rows))).FontSize(11).TextColor(t.TextMuted)
+		}
+	})
+}
+
+// columnsMenu lists every column with a check mark, which hides or shows it.
+// The name stays: a table of unnamed rows says nothing.
+func (s *State) columnsMenu(c *ui.Context) {
+	if s.phase != phaseLive {
+		return
+	}
+	ui.MenuButton(c, "Columns", func(m *ui.Menu) {
+		for _, def := range podColumns {
+			item := m.Item(def.Title).Checked(!s.hidden[def.Key])
+			if def.Required {
+				item.Disabled(true)
+			}
+			if item.Chosen() {
+				s.toggleColumn(def.Key)
+			}
 		}
 	})
 }
@@ -186,14 +263,21 @@ func (s *State) noPodsHint() string {
 // table is the pod table.
 func (s *State) table(c *ui.Context) {
 	columns := s.columns()
-	ui.Table(c, &s.podList, columns, len(s.shown), func(row, col int) {
+	// A double click or Enter opens the panel, as a single click only chooses
+	// the row: opening on every click would flash the panel as one scans.
+	if ui.Table(c, &s.podList, columns, len(s.shown), func(row, col int) {
 		s.cell(c, row, columns[col].ID)
-	}).Grow(1)
+	}).Grow(1).Submitted() {
+		s.openDetail()
+	}
 	// The table owns clicks and writes the row into podIdx; the view reacts to
 	// the change here, as the context list does.
 	if s.podIdx != s.lastPodIdx {
 		s.lastPodIdx = s.podIdx
 		s.selectRow()
+		if s.detailOpen {
+			s.openDetail()
+		}
 	}
 }
 
@@ -213,25 +297,6 @@ func (s *State) cell(c *ui.Context, row int, key string) {
 	default:
 		ui.Text(c, value).FontSize(12).SingleLine()
 	}
-}
-
-// columns are the table's columns. The namespace joins them only while the
-// watch covers every namespace, as Lens shows it.
-func (s *State) columns() []ui.TableColumn {
-	columns := []ui.TableColumn{
-		{Title: "Name", ID: model.KeyName, Sortable: true},
-		{Title: "Ready", ID: model.KeyReady, Width: 70, Sortable: true},
-		{Title: "Status", ID: model.KeyStatus, Width: 160, Sortable: true},
-		{Title: "Restarts", ID: model.KeyRestarts, Width: 80, Align: ui.End, Sortable: true},
-		{Title: "Age", ID: model.KeyAge, Width: 70, Align: ui.End, Sortable: true},
-		{Title: "Node", ID: model.KeyNode, Width: 130, Sortable: true},
-	}
-	if s.ns == "" {
-		columns = append([]ui.TableColumn{
-			{Title: "Namespace", ID: model.KeyNamespace, Width: 140, Sortable: true},
-		}, columns...)
-	}
-	return columns
 }
 
 // note fills the body with a title and an explanation, as an empty state does.
@@ -290,6 +355,120 @@ func (s *State) contextName() string {
 		return "no context"
 	}
 	return s.active
+}
+
+// ── The detail panel ─────────────────────────────────────────────────────
+
+// detailPanel shows the chosen pod: its headline state, an overview of it and
+// its YAML, which the divider beside it may widen.
+func (s *State) detailPanel(c *ui.Context) {
+	t := c.Theme()
+	detail := s.detail
+	if detail == nil {
+		return
+	}
+	ui.Column(c).Width(s.drawer).Shrink(0).FillHeight().Background(t.Surface).Children(func() {
+		ui.Row(c).Padding(10, 12, 4, 12).Gap(8).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, detail.Name).FontSize(14).Bold().Grow(1).SingleLine()
+			if ui.Button(c, "×").Width(26).Shrink(0).Tooltip("Close").Clicked() {
+				s.closeDetail()
+			}
+		})
+		ui.Row(c).Padding(0, 12, 8, 12).Gap(8).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, "●").FontSize(8).TextColor(statusColor(t, detail.Status))
+			ui.Text(c, detail.Status).FontSize(12).SingleLine()
+			ui.Text(c, detail.Namespace).FontSize(11).TextColor(t.TextMuted).SingleLine()
+			ui.Spacer(c)
+			ui.Text(c, detail.Age).FontSize(11).TextColor(t.TextMuted)
+		})
+		ui.Tabs(c, &s.detailTab, "Overview", "YAML")
+		ui.Divider(c)
+		if s.detailTab == 1 {
+			editor.View(c, &s.yaml).Grow(1).FillWidth()
+			return
+		}
+		s.overview(c)
+	})
+}
+
+// overview lists the pod's fields, containers, conditions and labels.
+func (s *State) overview(c *ui.Context) {
+	detail := s.detail
+	if detail == nil {
+		return
+	}
+	t := c.Theme()
+	ui.Scroll(c).Grow(1).Children(func() {
+		ui.Column(c).Padding(12, 14).Gap(5).Children(func() {
+			s.field(c, "Node", detail.Node)
+			s.field(c, "Pod IP", detail.PodIP)
+			s.field(c, "Host IP", detail.HostIP)
+			s.field(c, "QoS", detail.QoS)
+			s.field(c, "Service account", detail.ServiceAccount)
+			s.field(c, "Ready", detail.Ready)
+			s.field(c, "Restarts", fmt.Sprint(detail.Restarts))
+			s.field(c, "Created", detail.Created.Format("2006-01-02 15:04:05"))
+
+			s.section(c, "Containers")
+			for _, container := range detail.Containers {
+				ui.Column(c).Gap(2).Padding(4, 0, 6, 0).Children(func() {
+					ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+						dot := t.Warning
+						if container.Ready {
+							dot = t.Success
+						}
+						ui.Text(c, "●").FontSize(8).TextColor(dot)
+						ui.Text(c, container.Name).FontSize(12).Bold().Grow(1).SingleLine()
+						ui.Text(c, fmt.Sprintf("%d restarts", container.Restarts)).
+							FontSize(11).TextColor(t.TextMuted)
+					})
+					ui.Text(c, container.Image).FontSize(11).TextColor(t.TextMuted).SingleLine()
+					ui.Text(c, container.State).FontSize(11).TextColor(t.TextMuted).SingleLine()
+				})
+			}
+
+			if len(detail.Conditions) > 0 {
+				s.section(c, "Conditions")
+				for _, condition := range detail.Conditions {
+					ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+						ui.Text(c, condition.Type).FontSize(12).Grow(1).SingleLine()
+						ui.Text(c, condition.Status).FontSize(11).TextColor(t.TextMuted)
+						if condition.Reason != "" {
+							ui.Text(c, condition.Reason).FontSize(11).TextColor(t.TextMuted).SingleLine()
+						}
+					})
+				}
+			}
+
+			if len(detail.Labels) > 0 {
+				s.section(c, "Labels")
+				for _, label := range detail.Labels {
+					ui.Text(c, label.Name+"="+label.Value).FontSize(11).TextColor(t.TextMuted).SingleLine()
+				}
+			}
+		})
+	})
+}
+
+// field is one label and its value in the panel.
+func (s *State) field(c *ui.Context, label, value string) {
+	t := c.Theme()
+	ui.Row(c).Gap(10).AlignItems(ui.Start).Children(func() {
+		ui.Text(c, label).FontSize(11).TextColor(t.TextMuted).Width(92)
+		ui.Text(c, value).FontSize(12).Grow(1).SingleLine()
+	})
+}
+
+// section titles a group inside the panel.
+func (s *State) section(c *ui.Context, title string) {
+	t := c.Theme()
+	ui.Text(c, title).FontSize(10).Bold().TextColor(t.TextMuted).Padding(10, 0, 0, 0)
+}
+
+// pinColor colors a hotbar row from the theme, cycling as pins come.
+func pinColor(t *ui.Theme, i int) ui.Color {
+	palette := []ui.Color{t.Accent, t.Success, t.Warning, t.Danger, t.TextMuted}
+	return palette[i%len(palette)]
 }
 
 // phaseColor colors the connection dot: green while live, amber while it

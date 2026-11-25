@@ -213,7 +213,7 @@ func TestScreenshot(t *testing.T) {
 	waitForPods(t, s, 5)
 
 	shot := func(path string, state *State) {
-		frame := ui.Render(state.View, 1280, 800, 1)
+		frame := ui.Render(state.View, 1440, 900, 1)
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -233,6 +233,12 @@ func TestScreenshot(t *testing.T) {
 	s.podIdx = 1
 	s.selectRow()
 	shot(strings.TrimSuffix(out, ".png")+"-selected.png", s)
+
+	// And one of the detail panel, on the pod that is failing.
+	s.openDetail()
+	shot(strings.TrimSuffix(out, ".png")+"-detail.png", s)
+	s.detailTab = 1
+	shot(strings.TrimSuffix(out, ".png")+"-yaml.png", s)
 
 	// And one of a context that does not answer, the state a laptop shows
 	// before its cluster is up.

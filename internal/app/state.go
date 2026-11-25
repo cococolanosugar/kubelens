@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/editor"
 
 	"github.com/xushc/kubelens/internal/kube"
 	"github.com/xushc/kubelens/internal/model"
@@ -44,6 +45,9 @@ type Source interface {
 	// Synced reports whether the watch has listed what it watches: until it
 	// has, an empty table means "not yet".
 	Synced() bool
+	// Pod reads one pod the watch holds, with its YAML, for the detail
+	// panel: called when the panel opens, not per frame.
+	Pod(namespace, name string) (model.PodDetail, bool)
 	// Close stops the watch.
 	Close() error
 }
@@ -109,7 +113,28 @@ type State struct {
 	lastPodIdx int
 	selectedID string
 
+	// The detail panel on the right, open on one pod.
+	detail     *model.PodDetail
+	detailOpen bool
+	detailTab  int
+	drawer     float32 // width of the panel in DIPs, which the divider moves
+	yaml       editor.State
+
+	// Hotbar pins, by context: each is a kind in a namespace.
+	pins    map[string][]Pin
+	pinList ui.ListState
+
+	// Columns the column menu hid, by key. Memory only until the store lands.
+	hidden map[string]bool
+
 	status string
+}
+
+// Pin is one hotbar shortcut: a kind in a namespace, empty for every namespace.
+// Only pods are browsable so far, so the kind is always Pods.
+type Pin struct {
+	Kind      string
+	Namespace string
 }
 
 // New reads the kubeconfig and returns the state of the main window.
@@ -139,7 +164,13 @@ func newState(load func() ([]kube.Context, string, error), dial Fetcher) *State 
 		nsOptions: []string{allNamespaces},
 		nsValue:   allNamespaces,
 		sortOrder: ui.SortOrder{Column: model.KeyName},
+		drawer:    360,
+		pins:      map[string][]Pin{},
+		hidden:    map[string]bool{},
 	}
+	s.yaml = editor.State{ReadOnly: true, Label: "Pod YAML"}
+	s.yaml.Buffer = editor.NewBuffer("")
+	s.yaml.Buffer.SetLanguage(editor.LanguageFor("pod.yaml"))
 	s.contextList.Selected = &s.contextIdx
 	s.podList.Selected = &s.podIdx
 	s.podList.Sort = &s.sortOrder
@@ -182,6 +213,7 @@ func (s *State) reload(load func() ([]kube.Context, string, error)) {
 		return
 	}
 	s.status = fmt.Sprintf("%d contexts · not connected yet", len(contexts))
+	s.ensurePins()
 }
 
 // Start connects to the active context. The window shows "connecting" while
@@ -221,6 +253,7 @@ func (s *State) connect(name string) {
 	s.phase, s.connErr = phaseConnecting, ""
 	s.rows, s.shown, s.rowsDirty = nil, nil, true
 	s.podIdx, s.lastPodIdx, s.selectedID = -1, -1, ""
+	s.closeDetail()
 	s.status = "connecting to " + name + "…"
 	ctx, dial := s.ctx, s.dial
 	go func() {
@@ -281,6 +314,7 @@ func (s *State) watchNamespace(force bool) {
 	// The rows of the namespace left behind do not belong in the new table.
 	s.rows, s.shown, s.rowsDirty = nil, nil, true
 	s.podIdx, s.lastPodIdx, s.selectedID = -1, -1, ""
+	s.closeDetail()
 	s.nsApplied = s.nsValue
 }
 
@@ -300,6 +334,8 @@ func (s *State) flush() {
 	if s.src != nil {
 		if rows, changed := s.src.Take(); changed {
 			s.rows, s.rowsDirty = rows, true
+			// A panel left open follows its pod as the cluster changes it.
+			s.refreshDetail()
 		}
 	}
 	if s.nsValue != s.nsApplied {
@@ -396,6 +432,7 @@ func (s *State) activate(i int) {
 	}
 	if name := s.contexts[i].Name; name != s.active {
 		s.active = name
+		s.ensurePins()
 		s.connect(name)
 	}
 }
@@ -421,3 +458,168 @@ func (s *State) namespaceLabel() string {
 
 // synced reports whether the watch has listed the pods it watches.
 func (s *State) synced() bool { return s.src != nil && s.src.Synced() }
+
+// ── The detail panel ─────────────────────────────────────────────────────
+
+// openDetail reads the chosen pod into the panel. A click on another row while
+// the panel is open reads that one instead.
+func (s *State) openDetail() {
+	if s.src == nil || s.podIdx < 0 || s.podIdx >= len(s.shown) {
+		return
+	}
+	row := s.shown[s.podIdx]
+	detail, ok := s.src.Pod(row.Namespace, row.Name)
+	if !ok {
+		s.status = row.Name + " is gone from the cluster"
+		return
+	}
+	s.detail, s.detailOpen = &detail, true
+	s.yaml.Buffer.Reset(detail.YAML)
+}
+
+// refreshDetail follows the open pod as the watch brings new versions of it,
+// and closes the panel when the pod goes away. The YAML buffer is only reset
+// when the object really changed, so a scroll position survives a no-op frame.
+func (s *State) refreshDetail() {
+	if !s.detailOpen || s.detail == nil || s.src == nil {
+		return
+	}
+	detail, ok := s.src.Pod(s.detail.Namespace, s.detail.Name)
+	if !ok {
+		s.closeDetail()
+		return
+	}
+	if detail.YAML == s.detail.YAML {
+		return
+	}
+	s.detail = &detail
+	s.yaml.Buffer.Reset(detail.YAML)
+}
+
+// closeDetail hides the panel.
+func (s *State) closeDetail() {
+	s.detailOpen, s.detail = false, nil
+}
+
+// ── The hotbar ───────────────────────────────────────────────────────────
+
+// currentPins are the hotbar's shortcuts for the active context.
+func (s *State) currentPins() []Pin { return s.pins[s.active] }
+
+// ensurePins gives a context its first pin, so the hotbar is never empty.
+func (s *State) ensurePins() {
+	if s.pins == nil {
+		s.pins = map[string][]Pin{}
+	}
+	if _, ok := s.pins[s.active]; !ok {
+		s.pins[s.active] = []Pin{{Kind: "Pods"}}
+	}
+}
+
+// pinCurrent pins the kind in the namespace the filter shows. The hotbar lives
+// in memory until the store lands, so it starts over with the window.
+func (s *State) pinCurrent() {
+	s.ensurePins()
+	pin := Pin{Kind: "Pods", Namespace: s.ns}
+	pins := s.currentPins()
+	if slices.Contains(pins, pin) {
+		s.status = "already pinned"
+		return
+	}
+	s.pins[s.active] = append(slices.Clone(pins), pin)
+	s.status = "pinned " + pinLabel(pin)
+}
+
+// applyPin points the namespace filter at a pin's namespace.
+func (s *State) applyPin(i int) {
+	pins := s.currentPins()
+	if i < 0 || i >= len(pins) {
+		return
+	}
+	s.nsValue = allNamespaces
+	if pins[i].Namespace != "" {
+		s.nsValue = pins[i].Namespace
+	}
+	s.status = "hotbar: " + pinLabel(pins[i])
+}
+
+// removePin drops a pin from the hotbar.
+func (s *State) removePin(i int) {
+	pins := s.currentPins()
+	if i < 0 || i >= len(pins) {
+		return
+	}
+	s.pins[s.active] = append(slices.Clone(pins[:i]), pins[i+1:]...)
+	s.status = "unpinned " + pinLabel(pins[i])
+}
+
+// pinLabel names a pin as the status line says it.
+func pinLabel(pin Pin) string {
+	return pin.Kind + " · " + pinNamespaceLabel(pin.Namespace)
+}
+
+// pinNamespaceLabel names a pin's namespace, empty for every namespace.
+func pinNamespaceLabel(ns string) string {
+	if ns == "" {
+		return "all namespaces"
+	}
+	return ns
+}
+
+// ── The columns ──────────────────────────────────────────────────────────
+
+// columnDef is a column the pod table can show.
+type columnDef struct {
+	Key      string
+	Title    string
+	Width    float32
+	MinWidth float32
+	Align    ui.Align
+	Required bool
+}
+
+// podColumns are every column the pod table can show, in the order it shows
+// them. The namespace joins them only while the watch covers every namespace.
+var podColumns = []columnDef{
+	// The name takes the room the fixed columns leave, and gives way to them
+	// when the detail panel takes part of the window.
+	{Key: model.KeyName, Title: "Name", MinWidth: 120, Required: true},
+	{Key: model.KeyReady, Title: "Ready", Width: 64},
+	{Key: model.KeyStatus, Title: "Status", Width: 150},
+	{Key: model.KeyRestarts, Title: "Restarts", Width: 76, Align: ui.End},
+	{Key: model.KeyAge, Title: "Age", Width: 64, Align: ui.End},
+	{Key: model.KeyNode, Title: "Node", Width: 120},
+	{Key: model.KeyNamespace, Title: "Namespace", Width: 130},
+}
+
+// columns are the columns the table shows now: the ones not hidden, and the
+// namespace only while the watch covers every namespace.
+func (s *State) columns() []ui.TableColumn {
+	columns := make([]ui.TableColumn, 0, len(podColumns))
+	for _, def := range podColumns {
+		if def.Key == model.KeyNamespace && s.ns != "" {
+			continue
+		}
+		if s.hidden[def.Key] {
+			continue
+		}
+		columns = append(columns, ui.TableColumn{
+			Title:    def.Title,
+			ID:       def.Key,
+			Width:    def.Width,
+			MinWidth: def.MinWidth,
+			Align:    def.Align,
+			Sortable: true,
+		})
+	}
+	return columns
+}
+
+// toggleColumn shows or hides a column. Hiding the column the table is sorted
+// by hands the sort back to the name, so the order stays visible.
+func (s *State) toggleColumn(key string) {
+	s.hidden[key] = !s.hidden[key]
+	if s.hidden[key] && s.sortOrder.Column == key {
+		s.sortOrder = ui.SortOrder{Column: model.KeyName}
+	}
+}

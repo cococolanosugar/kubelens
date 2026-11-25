@@ -15,8 +15,8 @@ import (
 func NewMainWindow(state *app.State) *mygo.Window {
 	win := mygo.NewWindow(mygo.WindowOptions{
 		Title:     "Kubelens",
-		Width:     1280,
-		Height:    800,
+		Width:     1440,
+		Height:    900,
 		MinWidth:  900,
 		MinHeight: 560,
 		StateKey:  "main",

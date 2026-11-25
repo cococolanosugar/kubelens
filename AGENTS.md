@@ -175,5 +175,11 @@ docs/DESIGN.md          架构事实来源
   - 连接语义：命名空间列表 403/401 → 仍然连上（走全命名空间）并解释原因；连不上（connection refused/TLS/超时 8s）→ 显示 "Could not reach"，带重试按钮。
 - **测试**：`internal/app/live_test.go` 起一个假 API server，把 `kubeconfig 文件 → client-go HTTP → informer → 行 → 表格` 整条链真跑一遍（离线、无需集群）；`KUBELENS_SHOT=<file.png>` 时把窗口渲染成 PNG（`ui.Render`），不用显示器也能看界面。
 - 交互约定：列表行的点击用 `RowClicked()` / `RowDoubleClicked()`（见 §6）。
-- 下一步 M1b：右侧详情抽屉（Overview + 只读 YAML）、Hotbar、表格列设置。
+- **M1b 已完成（详情 / Hotbar / 列设置）**：
+  - 详情抽屉：双击或 Enter 打开（单选只选行，按 `docs/UI.md` §7），`Esc` 或 `×` 关闭；`Overview` 显示节点/IP/QoS/ServiceAccount/容器/条件/标签，`YAML` 用 `ui/editor` 只读渲染（`apiVersion`/`kind` 由我们补，typed client 不带）；对象变化时原地刷新。
+  - Hotbar：每个集群一份 pin（kind + 命名空间），`+` 固定当前命名空间，`×` 取消，点 pin 切换命名空间过滤。**目前只在内存里**，等 `internal/store`（SQLite）落地再持久化。
+  - 列设置：`Columns` 菜单按列勾选，Name 不可隐藏；隐藏当前排序列时排序回落到 Name。
+  - 默认窗口从 1280×800 调到 **1440×900**：开抽屉时 380 宽的面板 + 表格才都放得下。
+- **框架版本注意**：仓库锁 mygo **v0.10.0**（`go.mod`），而 `D:\work\github\mygo` 的源码比这个 tag 新（有 `SplitSecond`、`ui.Split(...).SplitSecond()` 等）。写代码时**以 v0.10.0 实际编译结果为准**，不要照抄本地源码的文档；例如可分栏宽度目前只能给固定宽度，抽屉做不了拖拽（升级 mygo 后再做）。
+- 下一步：M2（日志 tail / 终端 / port-forward / 写操作 / YAML apply→diff）与把 Hotbar、列设置接进 `internal/store`。
 - 本机 `~/.kube/config` 里只有 `docker-desktop`（127.0.0.1:52327，Docker Desktop 没起时连不上），联调时注意；不要提交。

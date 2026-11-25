@@ -61,6 +61,14 @@ func (p *podSource) put(obj any) {
 	p.changed = true
 }
 
+// get returns the pod the source holds, for the detail panel.
+func (p *podSource) get(namespace, name string) (*corev1.Pod, bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	pod, ok := p.objects[namespace+"/"+name]
+	return pod, ok
+}
+
 // take returns the rows of every pod the source holds and whether anything
 // changed since the last call. It reports no rows when nothing changed, so the
 // caller keeps the table it already has.
