@@ -233,13 +233,16 @@ Clusters                          ← 集群列表（侧栏顶部）
 | 快捷键 | 动作 |
 |---|---|
 | `Ctrl+K` | 命令面板（跳资源/集群/操作） |
-| `Ctrl+B` / `Ctrl+J` | 折叠侧栏 / Dock |
+| `Ctrl+B` / `Ctrl+J` | 折叠侧栏 / 显示或隐藏 Dock |
 | `Ctrl+F` | 聚焦过滤框 |
+| `Ctrl+Tab` / `Ctrl+Shift+Tab` | 下一个 / 上一个标签（也可 `Ctrl+PageDown/PageUp`） |
+| `Ctrl+1` … `Ctrl+9` | 跳到第 N 个标签 |
+| `Ctrl+T` | 新标签：键盘进 Catalog，选中哪种资源就开哪个标签 |
+| `Ctrl+W` | 关闭当前标签（只开一个时保留它） |
 | `Ctrl+Shift+K` | 命令面板（终端里也能用） |
 | `↑/↓` `Enter` | 表格行移动 / 打开详情 |
 | `Esc` | 关闭抽屉 → Dock → 标签页（逐层） |
-| `Ctrl+W` | 关闭当前标签 |
-| `Ctrl+Shift+L` | 选中 Pod 的日志 |
+| `Ctrl+L` / `Ctrl+Shift+L` | 选中 Pod 的日志 |
 | `F5` | 手动重连（异常时） |
 
 ### 6.2 右键菜单

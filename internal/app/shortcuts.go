@@ -1,0 +1,62 @@
+package app
+
+import (
+	"github.com/egoist/mygo/ui"
+)
+
+// tabKeys are the digits Ctrl+1 to Ctrl+9 jump to, in order.
+var tabKeys = [...]ui.Key{
+	ui.Key1, ui.Key2, ui.Key3, ui.Key4, ui.Key5,
+	ui.Key6, ui.Key7, ui.Key8, ui.Key9,
+}
+
+// shortcuts runs the keys of the window, as docs/UI.md §6.1 lists them. They
+// act on the tab shown: the filter field and the logs belong to it.
+func (s *State) shortcuts(c *ui.Context) {
+	// Tabs. The Shift variants come first: Ctrl+Shift+Tab is not Ctrl+Tab.
+	if c.Shortcut(ui.Ctrl|ui.Shift, ui.KeyTab) || c.Shortcut(ui.Ctrl, ui.KeyPageUp) {
+		s.cycleView(-1)
+		return
+	}
+	if c.Shortcut(ui.Ctrl, ui.KeyTab) || c.Shortcut(ui.Ctrl, ui.KeyPageDown) {
+		s.cycleView(1)
+		return
+	}
+	for i, key := range tabKeys {
+		if c.Shortcut(ui.Ctrl, key) {
+			s.selectView(i)
+			return
+		}
+	}
+	if c.Shortcut(ui.Ctrl, ui.KeyW) {
+		s.closeView(s.tabIdx)
+		return
+	}
+	if c.Shortcut(ui.Ctrl, ui.KeyT) {
+		// The kind of a new tab is the catalog's to say: the keyboard goes
+		// there, and a choice opens the tab as a click does.
+		s.focusCatalog = true
+		s.status = "choose a resource kind for a new tab"
+		return
+	}
+	// The tab shown: its filter, its logs, and the dock.
+	if c.Shortcut(ui.Ctrl, ui.KeyF) {
+		s.focusFilter = true
+	}
+	if c.Shortcut(ui.Ctrl|ui.Shift, ui.KeyL) || c.Shortcut(ui.Ctrl, ui.KeyL) {
+		s.openLogsSelected()
+	}
+	if c.Shortcut(ui.Ctrl, ui.KeyJ) {
+		s.toggleDock()
+	}
+}
+
+// cycleView brings the next tab forward, or the last one when delta walks back
+// past the first.
+func (s *State) cycleView(delta int) {
+	if len(s.views) < 2 {
+		return
+	}
+	next := (s.tabIdx + delta + len(s.views)) % len(s.views)
+	s.selectView(next)
+}

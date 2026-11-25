@@ -131,6 +131,11 @@ type State struct {
 
 	status string
 
+	// focusFilter and focusCatalog ask the next frame to put the keyboard in
+	// the filter field or in the catalog, which Ctrl+F and Ctrl+T set.
+	focusFilter  bool
+	focusCatalog bool
+
 	// The bottom dock: a tab per stream, the tab shown, whether the dock is
 	// open and whether it takes the window, and the share of the window the
 	// table keeps. Tabs live until they are closed, or the cluster they read is

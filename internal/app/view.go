@@ -20,14 +20,7 @@ func (s *State) View(c *ui.Context) {
 	if s.detailOpen && c.Shortcut(0, ui.KeyEscape) {
 		s.closeDetail()
 	}
-	// Ctrl+Shift+L reads the chosen pod's logs, as the filter bar's button
-	// does, and Ctrl+J shows or hides the dock (docs/UI.md §6.1).
-	if c.Shortcut(ui.Ctrl|ui.Shift, ui.KeyL) {
-		s.openLogsSelected()
-	}
-	if c.Shortcut(ui.Ctrl, ui.KeyJ) {
-		s.toggleDock()
-	}
+	s.shortcuts(c)
 	t := c.Theme()
 	ui.Column(c).Fill().Children(func() {
 		s.titleBar(c)
@@ -136,7 +129,13 @@ func (s *State) catalog(c *ui.Context) {
 		group := &s.groups[i]
 		ui.Text(c, strings.ToUpper(group.name)).FontSize(10).Bold().
 			TextColor(t.TextMuted).Padding(10, 14, 4, 14)
-		ui.List(c, &group.list, len(group.kinds), func(j int) { s.kindRow(c, group, j) })
+		list := ui.List(c, &group.list, len(group.kinds), func(j int) { s.kindRow(c, group, j) })
+		if i == 0 && s.focusCatalog {
+			// Ctrl+T put the keyboard here: an arrow or a click then opens
+			// the kind it lands on in a tab of its own.
+			list.Focus()
+			s.focusCatalog = false
+		}
 		// A click on a row leaves the click to the list, which writes the
 		// choice into idx; the view opens the kind it chose in a tab of its own
 		// here, as the catalog does.
@@ -247,11 +246,18 @@ func (s *State) filterBar(c *ui.Context) {
 		case s.clusterScoped():
 			ui.Text(c, "cluster-wide").FontSize(12).TextColor(t.TextMuted)
 		case s.phase == phaseLive && len(s.nsOptions) > 1:
-			ui.Select(c, &s.nsValue, s.nsOptions).Width(200).Label("Namespace")
+			if ui.Select(c, &s.nsValue, s.nsOptions).Width(200).Label("Namespace").Changed() {
+				s.status = "namespace: " + s.namespaceLabel()
+			}
 		default:
 			ui.Text(c, s.namespaceLabel()).FontSize(12).TextColor(t.TextMuted)
 		}
-		ui.SearchField(c, &s.query).Width(220).Label("Filter " + strings.ToLower(s.kind))
+		filter := ui.SearchField(c, &s.query).Width(220).Label("Filter " + strings.ToLower(s.kind))
+		if s.focusFilter {
+			// Ctrl+F put the keyboard in the filter of the tab shown.
+			filter.Focus()
+			s.focusFilter = false
+		}
 		s.columnsMenu(c)
 		if s.phase == phaseLive {
 			if ui.Button(c, "Create").Tooltip("Make a new object from a template").Clicked() {
