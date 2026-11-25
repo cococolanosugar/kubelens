@@ -71,7 +71,7 @@ internal/shell/         唯一允许 import mygo 根包的地方（窗口、菜�
 internal/app/           根状态、路由、pages/ 各页面视图（用 ui 画界面）
 internal/kube/          纯数据层：kubeconfig、informer 缓存池、日志/exec/port-forward/apply
 internal/model/         纯数据结构（Row 等），无 UI 依赖
-internal/store/         本地持久化（SQLite）：偏好、最近集群、热键栏
+internal/store/         本地持久化（JSON 配置）：偏好、最近集群、热键栏、列设置、Prometheus 地址
 docs/DESIGN.md          架构事实来源
 ```
 
@@ -173,7 +173,7 @@ KUBELENS_CLUSTER=1 KUBELENS_SHOT=build/real-crd.png mise exec -- go test ./inter
 ## 9. 安全
 
 - 凭据（token、client 证书、exec 插件凭据）只存在于内存的 `rest.Config`，**不写日志、不进错误提示、不落盘**。
-- 本地 SQLite 只存偏好、最近集群、热键栏。
+- 本地 JSON 配置（`%APPDATA%\Kubelens\config.json`）只存非敏感偏好：最近集群与命名空间、热键栏、列设置、Prometheus 地址。**不用 SQLite**（见 DESIGN §9 第 2 条），也不存任何凭据。
 - 容器终端命令用**参数数组**传给 `kubectl`，不拼 shell 字符串；ns/pod 名先做合法性校验。
 - 写操作（apply/delete/scale/restart）记本地操作日志：谁、何时、哪个对象、fieldManager。
 - Secret 详情默认只列 key，值需显式展开。
@@ -214,8 +214,8 @@ KUBELENS_CLUSTER=1 KUBELENS_SHOT=build/real-crd.png mise exec -- go test ./inter
 - 交互约定：列表行的点击用 `RowClicked()` / `RowDoubleClicked()`（见 §6）。
 - **M1b 已完成（详情 / Hotbar / 列设置）**：
   - 详情抽屉：双击或 Enter 打开（单选只选行，按 `docs/UI.md` §7），`Esc` 或 `×` 关闭；`Overview` 显示节点/IP/QoS/ServiceAccount/容器/条件/标签，`YAML` 用 `ui/editor` 只读渲染（`apiVersion`/`kind` 由我们补，typed client 不带）；对象变化时原地刷新。
-  - Hotbar：每个集群一份 pin（kind + 命名空间），`+` 固定当前命名空间，`×` 取消，点 pin 切换命名空间过滤。**目前只在内存里**，等 `internal/store`（SQLite）落地再持久化。
-  - 列设置：`Columns` 菜单按列勾选，Name 不可隐藏；隐藏当前排序列时排序回落到 Name。
+  - Hotbar：每个集群一份 pin（kind + 命名空间），`+` 固定当前命名空间，`×` 取消，点 pin 切换命名空间过滤。**已持久化**（`internal/store`，M3d）。
+  - 列设置：`Columns` 菜单按列勾选，Name 不可隐藏；隐藏当前排序列时排序回落到 Name。**已持久化**，按 kind 记忆。
   - 默认窗口从 1280×800 调到 **1440×900**：开抽屉时 380 宽的面板 + 表格才都放得下。
 - **框架版本注意**：仓库锁 mygo **v0.10.0**（`go.mod`），而 `D:\work\github\mygo` 的源码比这个 tag 新（有 `SplitSecond`、`ui.Split(...).SplitSecond()` 等）。写代码时**以 v0.10.0 实际编译结果为准**，不要照抄本地源码的文档；例如可分栏宽度目前只能给固定宽度，抽屉做不了拖拽（升级 mygo 后再做）。
 - **M1c 已完成（10 种资源）**：`internal/kube/kinds.go` 是一张 kind 表——每种资源声明 `Object`（informer 解码用）、`Watch`（typed client 的 list/watch）、`Row`（表格行）和 `Detail`（面板）；`internal/app` 的侧栏 Catalog 按 `Workloads / Network / Cluster` 分组渲染，切 kind 即切 watch。

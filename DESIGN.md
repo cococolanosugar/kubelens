@@ -180,7 +180,7 @@ kubelens/
 │   │   ├── portforward.go     # 端口转发会话
 │   │   └── apply.go           # YAML 解析、server-side apply、dry-run
 │   ├── model/                 # 视图模型（Go 结构体，表格行等）
-│   └── store/                 # 本地持久化（偏好、最近集群、热键栏；SQLite 插件）
+│   └── store/                 # 本地持久化（偏好、最近集群、热键栏、列设置、Prometheus 地址；JSON 文件）
 └── docs/
     └── DESIGN.md              # 本文件
 ```
@@ -489,7 +489,7 @@ YAML 标签「Edit」 ─► 可编辑 Buffer（内容 = 详情里那份 YAML，
 没有 webview，也就**没有页面与进程之间的信任边界问题**——UI 与数据在同一个进程里。剩下的约束：
 
 1. **凭据不出内存**：token / client 证书 / exec 插件凭据只存在于 client-go 的 rest.Config 中，不写日志、不落盘、不进错误提示
-2. **本地只存非敏感数据**：SQLite 存偏好、最近集群、热键栏
+2. **本地只存非敏感数据**：配置存 `%APPDATA%\Kubelens\config.json`（异步原子写），只有偏好、最近集群、热键栏、列设置、Prometheus 地址。**不用 SQLite**：这些数据没有要查询的历史，而 SQLite 要么带 cgo 要么为纯 Go 驱动多背几 MB，对不到 30 MB 的包体不划算；等真需要操作日志/历史查询时再评估（届时只换 `internal/store` 的实现，上层不动）
 3. **命令注入**：终端命令以参数数组传给 `kubectl`，不经 shell 拼接；ns/pod 名先校验合法性
 4. **写操作留痕**：apply / delete / scale / restart 记本地操作日志（谁、何时、哪个对象、fieldManager）
 5. **可选的敏感信息遮蔽**：Secret 详情默认只显示 key 列表，值需显式点开

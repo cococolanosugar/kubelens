@@ -1,0 +1,153 @@
+package app
+
+import (
+	"maps"
+	"sort"
+
+	"github.com/xushc/kubelens/internal/store"
+)
+
+// useSettings takes what the window kept from its last run: the context it was
+// looking at, the namespace that context was left on, the hotbar, the columns
+// each kind hides and the Prometheus its metrics read.
+//
+// Nothing here may fail: a settings file that is old, partial or gone is a
+// window that starts with less memory than it had, not one that cannot open.
+func (s *State) useSettings(cfg store.Config) {
+	if len(cfg.Pins) > 0 {
+		pins := make(map[string][]Pin, len(cfg.Pins))
+		for ctx, list := range cfg.Pins {
+			out := make([]Pin, 0, len(list))
+			for _, pin := range list {
+				if pin.Kind == "" {
+					continue
+				}
+				out = append(out, Pin{Kind: pin.Kind, Namespace: pin.Namespace})
+			}
+			if len(out) > 0 {
+				pins[ctx] = out
+			}
+		}
+		if len(pins) > 0 {
+			s.pins = pins
+		}
+	}
+	if len(cfg.HiddenColumns) > 0 {
+		hidden := make(map[string]map[string]bool, len(cfg.HiddenColumns))
+		for kind, keys := range cfg.HiddenColumns {
+			set := make(map[string]bool, len(keys))
+			for _, key := range keys {
+				set[key] = true
+			}
+			if len(set) > 0 {
+				hidden[kind] = set
+			}
+		}
+		if len(hidden) > 0 {
+			s.hidden = hidden
+		}
+	}
+	if len(cfg.Namespaces) > 0 {
+		s.savedNS = maps.Clone(cfg.Namespaces)
+	}
+	s.prometheus = cfg.PrometheusURL
+	// Reopen the context the window was left on, when the kubeconfig still
+	// has it: a context that is gone is the kubeconfig's business, not the
+	// settings'.
+	if cfg.LastContext != "" && cfg.LastContext != s.active {
+		for i, ctx := range s.contexts {
+			if ctx.Name == cfg.LastContext {
+				s.active, s.contextIdx, s.lastContext = ctx.Name, i, i
+				break
+			}
+		}
+	}
+	// The hotbar of that context, or its first pin, so it is never empty.
+	s.ensurePins()
+	// The namespace the window was left on, in the tab it opens with. A
+	// namespace the cluster no longer has is dropped when it lists.
+	if ns := s.savedNS[s.active]; ns != "" {
+		s.nsValue, s.nsApplied = ns, ns
+	}
+}
+
+// settings is what the window hands the store after a change worth keeping.
+func (s *State) settings() store.Config {
+	cfg := store.Config{
+		Version:       store.Version,
+		LastContext:   s.active,
+		PrometheusURL: s.prometheus,
+	}
+	if len(s.pins) > 0 {
+		pins := make(map[string][]store.Pin, len(s.pins))
+		for ctx, list := range s.pins {
+			if len(list) == 0 {
+				continue
+			}
+			out := make([]store.Pin, 0, len(list))
+			for _, pin := range list {
+				out = append(out, store.Pin{Kind: pin.Kind, Namespace: pin.Namespace})
+			}
+			pins[ctx] = out
+		}
+		if len(pins) > 0 {
+			cfg.Pins = pins
+		}
+	}
+	if len(s.savedNS) > 0 {
+		cfg.Namespaces = maps.Clone(s.savedNS)
+	}
+	if len(s.hidden) > 0 {
+		hidden := make(map[string][]string, len(s.hidden))
+		for kind, set := range s.hidden {
+			keys := make([]string, 0, len(set))
+			for key, off := range set {
+				if off {
+					keys = append(keys, key)
+				}
+			}
+			if len(keys) > 0 {
+				sort.Strings(keys)
+				hidden[kind] = keys
+			}
+		}
+		if len(hidden) > 0 {
+			cfg.HiddenColumns = hidden
+		}
+	}
+	return cfg
+}
+
+// persist hands the store a snapshot of what the window keeps. The store writes
+// it in the background, so nothing waits for the disk; a window without one, as
+// every test builds, keeps the same state in memory alone.
+func (s *State) persist() {
+	if s.saver != nil {
+		s.saver(s.settings())
+	}
+}
+
+// rememberNamespace notes the namespace the active context was left on, which
+// the next run opens with.
+func (s *State) rememberNamespace() {
+	if s.savedNS == nil {
+		s.savedNS = map[string]string{}
+	}
+	if s.nsValue == allNamespaces || s.nsValue == "" {
+		delete(s.savedNS, s.active)
+	} else {
+		s.savedNS[s.active] = s.nsValue
+	}
+	s.persist()
+}
+
+// closeSettings writes what the window changed last and stops the writer. It
+// runs as the window goes, so the last change of a session is not lost.
+func (s *State) closeSettings() {
+	s.persist()
+	if s.storer != nil {
+		s.storer.Close()
+		s.storer = nil
+		s.saver = nil
+	}
+}

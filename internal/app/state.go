@@ -18,6 +18,7 @@ import (
 
 	"github.com/xushc/kubelens/internal/kube"
 	"github.com/xushc/kubelens/internal/model"
+	"github.com/xushc/kubelens/internal/store"
 )
 
 // allNamespaces is the filter choice that watches every namespace.
@@ -126,9 +127,16 @@ type State struct {
 	pins    map[string][]Pin
 	pinList ui.ListState
 
-	// Columns the column menu hid, by kind and key. Memory only until the
-	// store lands.
+	// Columns the column menu hid, by kind and key.
 	hidden map[string]map[string]bool
+
+	// What the window keeps between runs: where it hands its settings, the
+	// namespace each context was left on, and the Prometheus its metrics read.
+	// A window a test builds has no saver and keeps them in memory alone.
+	saver      func(store.Config)
+	storer     *store.Store
+	savedNS    map[string]string
+	prometheus string
 
 	status string
 
@@ -214,12 +222,33 @@ type Pin struct {
 	Namespace string
 }
 
-// New reads the kubeconfig and returns the state of the main window.
+// New reads the kubeconfig and the settings of the last run, and returns the
+// state of the main window.
 func New() *State {
 	s := newState(kube.LoadContexts, dialCluster)
 	ctx, cancel := context.WithCancel(context.Background())
 	s.ctx, s.cancel = ctx, cancel
+	s.loadSettings()
 	return s
+}
+
+// loadSettings reads what the window remembered from its last run. Settings it
+// cannot read cost it that memory, never its start: a missing or unreadable file
+// is a first run, and the window says so in the status line rather than refusing
+// to open.
+func (s *State) loadSettings() {
+	path, err := store.Path()
+	if err != nil {
+		return
+	}
+	cfg, st, err := store.Open(path)
+	if st != nil {
+		s.storer, s.saver = st, st.Save
+	}
+	if err != nil {
+		s.status = "settings: " + err.Error()
+	}
+	s.useSettings(cfg)
 }
 
 // dialCluster opens a context through client-go, and asks the cluster which
@@ -252,6 +281,7 @@ func newState(load func() ([]kube.Context, string, error), dial Fetcher) *State 
 		dockPct:  67,
 		pins:     map[string][]Pin{},
 		hidden:   map[string]map[string]bool{},
+		savedNS:  map[string]string{},
 	}
 	s.nsOptions = []string{allNamespaces}
 	s.views, s.tabIdx = newViews(), 0
@@ -408,7 +438,8 @@ func (s *State) SetWake(wake func()) { s.wake = wake }
 // Quit both take.
 func (s *State) SetQuit(quit func()) { s.quit = quit }
 
-// Close drops the connection and cancels the work behind it.
+// Close drops the connection and cancels the work behind it, after writing the
+// settings the window changed last.
 func (s *State) Close() {
 	s.gen++
 	if s.src != nil {
@@ -419,6 +450,7 @@ func (s *State) Close() {
 	if s.cancel != nil {
 		s.cancel()
 	}
+	s.closeSettings()
 }
 
 // connect dials name in the background. A newer connect makes an older one's
@@ -431,6 +463,11 @@ func (s *State) connect(name string) {
 		s.src = nil
 	}
 	s.phase, s.connErr = phaseConnecting, ""
+	// The namespace this context was left on, in the tab the window shows; a
+	// namespace the cluster no longer has is dropped when it lists.
+	if ns := s.savedNS[name]; ns != "" {
+		s.nsValue, s.nsApplied = ns, ns
+	}
 	// Every tab's rows are another cluster's objects, not this one's.
 	for _, v := range s.views {
 		v.clearRows()
@@ -543,6 +580,8 @@ func (s *State) watchNamespace(force bool) {
 	s.rowIdx, s.lastRowIdx, s.selectedID = -1, -1, ""
 	s.closeDetail()
 	s.nsApplied = s.nsValue
+	// The namespace filter is what the next run opens with.
+	s.rememberNamespace()
 }
 
 // flush applies what the background brought: the result of a dial and the rows
@@ -664,6 +703,8 @@ func (s *State) activate(i int) {
 	if name := s.contexts[i].Name; name != s.active {
 		s.active = name
 		s.ensurePins()
+		// The context the window looks at is what the next run opens.
+		s.persist()
 		s.connect(name)
 	}
 }
@@ -759,6 +800,7 @@ func (s *State) pinCurrent() {
 	}
 	s.pins[s.active] = append(slices.Clone(pins), pin)
 	s.status = "pinned " + pinLabel(pin)
+	s.persist()
 }
 
 // applyPin shows a pin's kind and namespace, in the tab that shows them or in a
@@ -789,6 +831,7 @@ func (s *State) removePin(i int) {
 	}
 	s.pins[s.active] = append(slices.Clone(pins[:i]), pins[i+1:]...)
 	s.status = "unpinned " + pinLabel(pins[i])
+	s.persist()
 }
 
 // pinLabel names a pin as the status line says it.
@@ -1026,4 +1069,5 @@ func (s *State) toggleColumn(key string) {
 	if hidden[key] && s.sortOrder.Column == key {
 		s.sortOrder = s.defaultSort()
 	}
+	s.persist()
 }
