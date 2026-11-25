@@ -241,7 +241,7 @@ func (s *State) setKind(name string) {
 	s.closeDetail()
 	s.rows, s.shown, s.rowsDirty = nil, nil, true
 	s.rowIdx, s.lastRowIdx, s.selectedID = -1, -1, ""
-	s.sortOrder = ui.SortOrder{Column: s.defaultSort()}
+	s.sortOrder = s.defaultSort()
 	s.status = "showing " + name
 	if s.src != nil {
 		s.src.SetKind(kind.Name)
@@ -282,13 +282,14 @@ func (s *State) kindShown() kube.Kind {
 // nodes do: the namespace filter does not apply to it.
 func (s *State) clusterScoped() bool { return s.kindShown().ClusterScoped }
 
-// defaultSort is the column a kind's table starts sorted by: events by when
-// they last happened, everything else by name.
-func (s *State) defaultSort() string {
+// defaultSort is the order a kind's table starts in: events by when they last
+// happened, newest first, so what just went wrong is at the top; everything
+// else by name.
+func (s *State) defaultSort() ui.SortOrder {
 	if s.kind == kube.KindEvents {
-		return model.KeyAge
+		return ui.SortOrder{Column: model.KeyAge, Descending: true}
 	}
-	return model.KeyName
+	return ui.SortOrder{Column: model.KeyName}
 }
 
 // reload fills the context list from load.
@@ -712,7 +713,7 @@ var columnsByKind = map[string][]columnDef{
 		{Key: model.KeyStatus, Title: "Status", Width: 150},
 		{Key: model.KeyRestarts, Title: "Restarts", Width: 76, Align: ui.End},
 		ageColumn,
-		{Key: model.KeyNode, Title: "Node", Width: 120},
+		{Key: model.KeyNode, Title: "Node", Width: 160},
 	},
 	kube.KindDeployments: {
 		nameColumn,
@@ -759,7 +760,7 @@ var columnsByKind = map[string][]columnDef{
 		{Key: model.KeyStatus, Title: "Type", Width: 110},
 		{Key: model.KeyClusterIP, Title: "Cluster-IP", Width: 130},
 		{Key: model.KeyExternalIP, Title: "External-IP", Width: 130},
-		{Key: model.KeyPorts, Title: "Ports", Width: 140},
+		{Key: model.KeyPorts, Title: "Ports", Width: 190},
 		ageColumn,
 	},
 	kube.KindIngresses: {
@@ -845,6 +846,6 @@ func (s *State) toggleColumn(key string) {
 	hidden := s.hiddenFor(s.kind)
 	hidden[key] = !hidden[key]
 	if hidden[key] && s.sortOrder.Column == key {
-		s.sortOrder = ui.SortOrder{Column: s.defaultSort()}
+		s.sortOrder = s.defaultSort()
 	}
 }
