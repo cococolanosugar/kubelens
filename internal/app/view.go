@@ -86,6 +86,8 @@ func (s *State) View(c *ui.Context) {
 	// A press in the pane the window did not act on opened a dialog: the pane
 	// takes the window before the dialog draws, so the dialog is that pane's.
 	s.applyPendingPane()
+	// A tab let go over the other pane's strip moves once the frame is done.
+	s.applyPendingMove()
 	s.dialogs(c)
 }
 

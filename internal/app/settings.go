@@ -112,12 +112,14 @@ func (s *State) useSettings(cfg store.Config) {
 	if ns := s.savedNS[s.active]; ns != "" {
 		s.nsValue, s.nsApplied = ns, ns
 	}
-	// The split the window was left with: the second pane opens with a tab of
-	// its own, the kind the window shows.
+	// The split the window was left with: each pane opens on the kind and
+	// namespace it showed, or the second one on the window's kind when the
+	// file does not say.
 	if cfg.SplitPct > 0 {
 		s.splitPct, s.lastSplitPct = cfg.SplitPct, cfg.SplitPct
 	}
 	if cfg.Split {
+		s.restoredPanes = cfg.Panes
 		s.split = true
 		s.restoreSplit()
 	}
@@ -155,6 +157,27 @@ func (s *State) settings() store.Config {
 	}
 	if len(s.savedNS) > 0 {
 		cfg.Namespaces = maps.Clone(s.savedNS)
+	}
+	if s.split {
+		// What each pane shows, left first: the window opens split on the same
+		// two kinds in the same two namespaces.
+		panes := make([]store.Pane, 0, 2)
+		for i := 0; i < 2; i++ {
+			views, idx := s.views, s.tabIdx
+			if i != s.paneActive {
+				views, idx = s.panes[i].views, s.panes[i].tabIdx
+			}
+			if idx < 0 || idx >= len(views) || views[idx].kind == "" {
+				break
+			}
+			panes = append(panes, store.Pane{
+				Kind:      views[idx].kind,
+				Namespace: watchedNamespace(views[idx].nsValue),
+			})
+		}
+		if len(panes) == 2 {
+			cfg.Panes = panes
+		}
 	}
 	if len(s.hidden) > 0 {
 		hidden := make(map[string][]string, len(s.hidden))

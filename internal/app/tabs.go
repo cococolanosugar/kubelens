@@ -195,12 +195,18 @@ func tabSummary(v *viewState) string {
 }
 
 // pinDrag and tabDragIndex are what the window's own drags carry: a pin dragged
-// over the hotbar, and a tab dragged over the strip. Each has its own type, so
+// over the hotbar, and a tab dragged over a strip. Each has its own type, so
 // the engine matches a drop to a source by the value it carries: a tab dragged
 // over the sidebar is never taken for a pin.
 type pinDrag int
 
-type tabDragIndex int
+// tabDragIndex is a tab being dragged: the pane it belongs to, and its place in
+// that pane's strip. The pane travels with the index because a tab may be let go
+// over the other pane's strip, where a bare index would name another tab.
+type tabDragIndex struct {
+	pane  int
+	index int
+}
 
 // tabDrag is what the strip saw in one frame: which tab was clicked, which one
 // asked to close, which one the pointer presses with the middle button, and
@@ -210,11 +216,15 @@ type tabDragIndex int
 type tabDrag struct {
 	chosen, closing, middle int
 	from, to, over          int
+	fromPane, toPane        int
 }
 
 // newTabDrag is a strip that saw nothing.
 func newTabDrag() tabDrag {
-	return tabDrag{chosen: -1, closing: -1, middle: -1, from: -1, to: -1, over: -1}
+	return tabDrag{
+		chosen: -1, closing: -1, middle: -1, from: -1, to: -1, over: -1,
+		fromPane: -1, toPane: -1,
+	}
 }
 
 // tabBar is the row of tabs over the table: one per open view, the chosen one
@@ -237,7 +247,8 @@ func (s *State) viewTabBar(c *ui.Context) {
 	// A tab dragged past the last one goes to the end: the room the strip has
 	// left takes the drop the tabs themselves did not.
 	if from, ok := ui.Drop[tabDragIndex](bar); ok {
-		d.from, d.to = int(from), len(s.views)
+		d.fromPane, d.from = from.pane, from.index
+		d.toPane, d.to = s.drawing, len(s.views)
 	}
 	switch {
 	case d.middle >= 0:
@@ -247,8 +258,15 @@ func (s *State) viewTabBar(c *ui.Context) {
 		s.notePane(s.drawing)
 		s.closeView(d.closing)
 	case d.from >= 0 && d.to >= 0:
-		s.notePane(s.drawing)
-		s.moveTab(d.from, d.to)
+		if d.fromPane == s.drawing {
+			s.notePane(s.drawing)
+			s.moveTab(d.from, d.to)
+			break
+		}
+		// A tab let go over the other pane's strip moves between panes. Both
+		// panes' tabs are not the ones the view code reads while a frame draws
+		// one of them, so the move waits for the frame to end.
+		s.pendingMove = &tabMove{fromPane: d.fromPane, from: d.from, toPane: d.toPane, to: d.to}
 	case d.chosen >= 0:
 		s.notePane(s.drawing)
 		s.selectView(d.chosen)
@@ -282,13 +300,14 @@ func (s *State) viewTabRow(c *ui.Context, i int, v *viewState, d *tabDrag) {
 			}
 		})
 	// A tab is dragged over the strip to another place, as a browser's is: what
-	// is dragged is the tab's own index, and where it lands is the tab it was
-	// let go over.
-	if from, ok := ui.DragOver[tabDragIndex](row); ok && int(from) != i {
+	// is dragged is the tab's own place, and where it lands is the tab it was
+	// let go over. A tab dragged to the other pane lands there.
+	if from, ok := ui.DragOver[tabDragIndex](row); ok && !(from.pane == s.drawing && from.index == i) {
 		d.over = i
 	}
 	if just, ok := ui.Drop[tabDragIndex](row); ok {
-		d.from, d.to = int(just), i
+		d.fromPane, d.from = just.pane, just.index
+		d.toPane, d.to = s.drawing, i
 	}
 	if button, ok := row.PressedButton(); ok && button == 2 {
 		// The middle button closes the tab, as a browser's tab strip does. The
@@ -296,7 +315,7 @@ func (s *State) viewTabRow(c *ui.Context, i int, v *viewState, d *tabDrag) {
 		// which button it is.
 		d.middle = i
 	}
-	over := d.over == i && d.from != i
+	over := d.over == i
 	row.DrawOver(func(p *ui.Painter, r ui.Rect) {
 		if over {
 			// Where the tab dragged would land: a line at this tab's leading
@@ -316,7 +335,7 @@ func (s *State) viewTabRow(c *ui.Context, i int, v *viewState, d *tabDrag) {
 	row.ContextMenu(func(m *ui.Menu) { s.tabMenu(m, i) })
 	// The row drags itself: a press that moves becomes a drag of this tab, and
 	// a press that does not stays the click that brings it forward.
-	row.Drag(tabDragIndex(i))
+	row.Drag(tabDragIndex{pane: s.drawing, index: i})
 	if row.RowClicked() && !closed {
 		d.chosen = i
 	}

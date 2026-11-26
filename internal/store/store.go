@@ -66,6 +66,16 @@ type Config struct {
 	// share of the room the first one takes, in percent.
 	Split    bool    `json:"split,omitempty"`
 	SplitPct float32 `json:"splitPct,omitempty"`
+	// Panes is what each pane was left showing, left first: the kind and the
+	// namespace filter. A window left split opens on them again.
+	Panes []Pane `json:"panes,omitempty"`
+}
+
+// Pane is what one pane of a split window shows: a kind, empty for none yet,
+// and the namespace filter it was left on, empty for every namespace.
+type Pane struct {
+	Kind      string `json:"kind,omitempty"`
+	Namespace string `json:"namespace,omitempty"`
 }
 
 // Path is where the window keeps its settings: %APPDATA%\Kubelens\config.json on

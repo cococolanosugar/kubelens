@@ -144,12 +144,19 @@ type State struct {
 	// pendingPane is the pane a click landed in, made the active one between
 	// frames: a pane cannot change under a frame that is drawing it.
 	pendingPane int
+	// pendingMove is a tab let go over the other pane's strip, moved when the
+	// frame that saw it is done: both panes' tabs are not the ones the view
+	// code reads while one of them draws.
+	pendingMove *tabMove
 	// drawing is the pane this frame is drawing, which the tab strip and the
 	// table read to know which pane a click landed in.
 	drawing int
 	// paneRowSeen is the row each pane last had chosen, so a click on a row of
 	// the pane the window does not act on is noticed and that pane takes it.
 	paneRowSeen [2]int
+	// restoredPanes is what the settings said each pane showed, left first:
+	// the window opens split on them (restoreSplit).
+	restoredPanes []store.Pane
 	// tableWidth is the room the table of the pane drawn last had, in DIPs, as
 	// the frame that drew it measured: a split pane chooses fewer columns than
 	// a whole window (columnBudget).
@@ -836,8 +843,23 @@ func (s *State) applyDial(r dialResult) {
 // cluster's namespace would ask this cluster for objects it cannot list, which
 // is an empty table and a watch that fails, rather than a table.
 func (s *State) dropForeignNamespaces() int {
+	moved := s.dropForeignIn(s.views)
+	// The tabs of the pane the window does not act on are this cluster's too.
+	for i := range s.panes {
+		if i == s.paneActive {
+			continue
+		}
+		moved += s.dropForeignIn(s.panes[i].views)
+	}
+	return moved
+}
+
+// dropForeignIn points the tabs of one strip whose filter names a namespace
+// this cluster does not have back at every namespace, and reports how many it
+// moved.
+func (s *State) dropForeignIn(views []*viewState) int {
 	moved := 0
-	for _, v := range s.views {
+	for _, v := range views {
 		if v.nsValue == allNamespaces || v.nsValue == "" || slices.Contains(s.nsOptions, v.nsValue) {
 			continue
 		}

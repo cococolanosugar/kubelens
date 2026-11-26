@@ -2,6 +2,7 @@ package app
 
 import (
 	"math"
+	"slices"
 	"strconv"
 
 	"github.com/egoist/mygo/ui"
@@ -144,6 +145,143 @@ func (s *State) applyPendingPane() {
 	}
 }
 
+// tabMove is a tab let go over the other pane's strip: where it came from, and
+// where it lands in the pane it was dropped on.
+type tabMove struct {
+	fromPane, from int
+	toPane, to     int
+}
+
+// applyPendingMove moves the tab a frame saw let go over the other pane. It runs
+// between frames, when both panes' tabs are where the state keeps them.
+func (s *State) applyPendingMove() {
+	m := s.pendingMove
+	s.pendingMove = nil
+	if m == nil || !s.split || m.fromPane == m.toPane {
+		return
+	}
+	s.moveTabToPane(m.fromPane, m.from, m.toPane, m.to)
+}
+
+// moveTabToPane moves a tab from one pane's strip to the other's, before the
+// tab it was dropped on or to the end when it was dropped past the last one. A
+// pane that loses its last tab has nothing to show, so the window stops
+// splitting and keeps the other pane's tabs, the moved one among them.
+func (s *State) moveTabToPane(fromPane, from, toPane, to int) {
+	if !s.split || fromPane == toPane || fromPane < 0 || fromPane > 1 || toPane < 0 || toPane > 1 {
+		return
+	}
+	if !s.mayLeaveView() {
+		return
+	}
+	// Both panes' tabs go through s.panes for the move: the active pane's slot
+	// is written back first, and read again after.
+	s.panes[s.paneActive] = paneState{views: s.views, tabIdx: s.tabIdx}
+	src, dst := &s.panes[fromPane], &s.panes[toPane]
+	if from < 0 || from >= len(src.views) {
+		return
+	}
+	moving := src.views[from]
+	// A pane that loses its last tab has nothing to show: the window stops
+	// splitting, keeping the tab that came and the ones that stayed.
+	done := func(said string) {
+		if len(s.panes[fromPane].views) == 0 {
+			s.collapseToPane(toPane)
+			s.status = said + "; the panes are one again"
+			return
+		}
+		s.status = said
+		s.saveSplit()
+		s.requestFrame()
+	}
+	// Two tabs of one resource are one tab, as opening it twice is (openView):
+	// a tab dragged to a pane that already shows it merges into that one.
+	if i := sameTabIn(dst.views, moving); i >= 0 {
+		src.views, src.tabIdx = deleteView(src.views, from, src.tabIdx)
+		dst.tabIdx = i
+		s.loadPane(s.paneActive)
+		s.showView(s.tabIdx)
+		done("the " + paneName(toPane) + " pane already shows " + s.tabLabel(moving))
+		return
+	}
+	src.views, src.tabIdx = deleteView(src.views, from, src.tabIdx)
+	dst.views, dst.tabIdx = insertView(dst.views, moving, to, dst.tabIdx)
+	// The pane the window acts on reads its tabs from views and tabIdx again.
+	s.loadPane(s.paneActive)
+	s.showView(s.tabIdx)
+	done("moved " + s.tabLabel(moving) + " to the " + paneName(toPane) + " pane")
+}
+
+// sameTabIn is the index of the tab of views that shows the same kind in the
+// same namespace filter as v, or -1. Two tabs of one resource are one tab.
+func sameTabIn(views []*viewState, v *viewState) int {
+	for i, open := range views {
+		if open.kind == v.kind && open.nsValue == v.nsValue {
+			return i
+		}
+	}
+	return -1
+}
+
+// deleteView removes the tab at at, and returns the index of the tab that was
+// shown, which the removal may have shifted or taken away.
+func deleteView(views []*viewState, at, shown int) ([]*viewState, int) {
+	if at < 0 || at >= len(views) {
+		return views, shown
+	}
+	views = slices.Delete(views, at, at+1)
+	if shown > at {
+		shown--
+	}
+	if shown >= len(views) {
+		shown = len(views) - 1
+	}
+	if shown < 0 {
+		shown = 0
+	}
+	return views, shown
+}
+
+// insertView puts v at at, and returns the index of the tab that was shown,
+// which an insert at or before it moves along.
+func insertView(views []*viewState, v *viewState, at, shown int) ([]*viewState, int) {
+	if at < 0 {
+		at = 0
+	}
+	if at > len(views) {
+		at = len(views)
+	}
+	views = slices.Insert(views, at, v)
+	if at <= shown {
+		shown++
+	}
+	return views, shown
+}
+
+// collapseToPane gives the window the tabs of pane i and stops splitting: the
+// other pane lost its last tab, so there is no second pane to show. The tabs
+// move over rather than away.
+func (s *State) collapseToPane(i int) {
+	views, idx := s.panes[i].views, s.panes[i].tabIdx
+	if len(views) == 0 {
+		views, idx = newViews(), 0
+	}
+	if idx < 0 || idx >= len(views) {
+		idx = 0
+	}
+	s.split = false
+	s.paneActive = 0
+	s.panes[1] = paneState{}
+	s.paneRowSeen = [2]int{-1, -1}
+	s.views, s.tabIdx = views, idx
+	s.viewState = views[idx]
+	s.wireMenus(s.viewState)
+	s.showView(idx)
+	s.status = "unsplit: the pane lost its last tab"
+	s.saveSplit()
+	s.requestFrame()
+}
+
 // switchPane makes pane i the one the window acts on, and points the watch at
 // what it shows.
 func (s *State) switchPane(i int) {
@@ -256,19 +394,43 @@ func (s *State) saveSplit() {
 	s.persist()
 }
 
-// restoreSplit opens the second pane a run was left with. It runs once, after
-// the settings are read.
+// restoreSplit opens the second pane a run was left with, on the kinds and
+// namespaces the settings say each pane showed. A file from a version that did
+// not keep them, or that names a kind this build no longer has, opens the second
+// pane on the kind the window shows, as it did before.
 func (s *State) restoreSplit() {
 	if !s.split {
 		return
 	}
-	v := newView(s.kind)
-	v.nsValue, v.nsApplied = s.nsValue, s.nsValue
-	s.wireMenus(v)
-	s.panes[1] = paneState{views: []*viewState{v}, tabIdx: 0}
+	restored := func(i int) *viewState {
+		if i < len(s.restoredPanes) {
+			if kind, ok := s.kindInfo(s.restoredPanes[i].Kind); ok {
+				v := newView(kind.Name)
+				ns := restoredNamespace(s.restoredPanes[i].Namespace)
+				v.nsValue, v.nsApplied = ns, ns
+				return v
+			}
+		}
+		v := newView(s.kind)
+		v.nsValue, v.nsApplied = s.nsValue, s.nsValue
+		return v
+	}
+	left := restored(0)
+	s.views, s.tabIdx = []*viewState{left}, 0
+	right := restored(1)
+	s.panes[1] = paneState{views: []*viewState{right}, tabIdx: 0}
 	s.paneRowSeen = [2]int{-1, -1}
 	s.paneActive = 0
-	s.loadPane(0)
+	s.showView(0)
+}
+
+// restoredNamespace is the namespace filter a pane was left on: empty for every
+// namespace.
+func restoredNamespace(ns string) string {
+	if ns == "" {
+		return allNamespaces
+	}
+	return ns
 }
 
 // noteShare keeps the share the divider was dragged to: the store writes it in
