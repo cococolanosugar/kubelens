@@ -131,7 +131,7 @@ func (s *State) closeView(i int) {
 // user is confirming, checking or writing belongs to the tab it began in, so the
 // window stays there until it is done.
 func (s *State) mayLeaveView() bool {
-	if s.modalOpen || s.creating || s.editing || s.diffOpen || s.applyBusy {
+	if s.modalOpen || s.creating || s.editing || s.diffOpen || s.applyBusy || s.upgradeOpen || s.historyOpen {
 		s.status = "finish the change this tab shows first"
 		return false
 	}
@@ -144,6 +144,12 @@ func (s *State) mayLeaveView() bool {
 func (s *State) pointWatch() {
 	s.nsApplied = s.nsValue
 	s.ns = watchedNamespace(s.nsValue)
+	// A Helm tab reads its releases through helm rather than watching the
+	// cluster, so the watch of the tab left behind stays where it was, warm.
+	if s.kind == kindHelm {
+		s.loadHelm(false)
+		return
+	}
 	if s.src == nil {
 		return
 	}

@@ -32,6 +32,10 @@ const (
 	confirmDelete
 	confirmScale
 	confirmRestart
+	// confirmHelmUninstall is a Helm release rather than an object: it asks for
+	// the release's name, as a delete does, because helm keeps the history of
+	// what it removes and a mis-click costs a release.
+	confirmHelmUninstall
 )
 
 // actionTarget is the object a dialog will change, and what it will set it to.
@@ -131,6 +135,22 @@ func (s *State) dialogs(c *ui.Context) {
 		}
 		return
 	}
+	// The upgrade page sits over the table as the settings page does: it holds
+	// an editor, which a dialog the size of a question has no room for.
+	if s.upgradeOpen {
+		ui.Modal(c, &s.upgradeOpen, func() { s.upgradePage(c) })
+		if !s.upgradeOpen {
+			s.closeUpgrade()
+		}
+		return
+	}
+	if s.historyOpen {
+		ui.Modal(c, &s.historyOpen, func() { s.historyPage(c) })
+		if !s.historyOpen {
+			s.closeHistory()
+		}
+		return
+	}
 	// The diff sits over the dialog that asked for it: what the cluster says
 	// about the object is read before the form is back.
 	if s.diffOpen {
@@ -204,6 +224,25 @@ func (s *State) dialogBody(c *ui.Context) {
 			}
 			if ui.PrimaryButton(c, "Restart").Clicked() {
 				s.runRestart()
+			}
+		})
+	case confirmHelmUninstall:
+		ui.Text(c, "Uninstall "+s.target.Name+"?").Bold().MaxWidth(460)
+		ui.Text(c, "Helm release · namespace "+s.target.Namespace).FontSize(11).TextColor(t.TextMuted)
+		ui.Text(c, "helm deletes the release and the objects it created, and forgets its history. "+
+			"What the chart installed goes with it; nothing else does.").
+			FontSize(12).TextColor(t.TextMuted).MaxWidth(460)
+		ui.TextInput(c, &s.typed).AutoFocus().Label("Type the name to confirm").Placeholder(s.target.Name).Width(320)
+		ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
+			if ui.Button(c, "Cancel").Clicked() {
+				s.closeDialog()
+			}
+			uninstall := ui.PrimaryButton(c, "Uninstall")
+			if s.typed != s.target.Name {
+				uninstall.Disabled(true)
+			}
+			if uninstall.Clicked() {
+				s.runUninstall()
 			}
 		})
 	}
@@ -299,6 +338,29 @@ func (s *State) flushActions() {
 func (s *State) actionButtons(c *ui.Context) {
 	detail := s.detail
 	if detail == nil {
+		return
+	}
+	if s.kind == kindHelm {
+		release, found := s.releaseOf(model.Row{Namespace: detail.Namespace, Name: detail.Name})
+		ui.Row(c).Padding(0, 12, 8, 12).Gap(6).AlignItems(ui.Center).Children(func() {
+			upgrade := ui.Button(c, "Upgrade").Tooltip("Render new values with a chart")
+			if !found || s.helm == nil {
+				upgrade.Disabled(true)
+			}
+			if upgrade.Clicked() {
+				s.openUpgrade(release)
+			}
+			rollback := ui.Button(c, "Rollback").Tooltip("Take the release back to an earlier revision")
+			if !found || s.helm == nil {
+				rollback.Disabled(true)
+			}
+			if rollback.Clicked() {
+				s.openHistory(release, true)
+			}
+			if ui.Button(c, "Uninstall").Tooltip("Remove the release and what it created").Clicked() {
+				s.askUninstall()
+			}
+		})
 		return
 	}
 	ui.Row(c).Padding(0, 12, 8, 12).Gap(6).AlignItems(ui.Center).Children(func() {

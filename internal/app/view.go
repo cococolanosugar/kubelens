@@ -297,8 +297,15 @@ func (s *State) filterBar(c *ui.Context) {
 			filter.Focus()
 			s.focusFilter = false
 		}
+		if s.kind == kindHelm && s.phase == phaseLive && s.helmErr == "" {
+			// helm has no watch: this is how the table learns of a release
+			// changed outside the window.
+			if ui.Button(c, "Refresh").Tooltip("Read the releases with helm again").Clicked() {
+				s.loadHelm(true)
+			}
+		}
 		s.columnsMenu(c)
-		if s.phase == phaseLive {
+		if s.phase == phaseLive && s.kind != kindHelm {
 			if ui.Button(c, "Create").Tooltip("Make a new object from a template").Clicked() {
 				s.openCreate()
 			}
@@ -367,6 +374,10 @@ func (s *State) body(c *ui.Context) {
 		s.connectError(c)
 	case s.phase == phaseConnecting:
 		s.note(c, "Connecting to "+s.active+"…", "Reading namespaces and "+strings.ToLower(s.kind)+" from the cluster.")
+	case s.kind == kindHelm:
+		// The Helm tab's rows come from helm rather than from a watch, so it
+		// says what helm answered instead of what the watch synced.
+		s.helmBody(c)
 	case !s.synced():
 		s.waiting(c)
 	case len(s.rows) == 0:

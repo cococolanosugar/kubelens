@@ -37,11 +37,12 @@ const version = BuildVersion
 func (s *State) openSettings() {
 	// A change being confirmed, checked or written owns the window: the page is
 	// a place to set things, not to leave a write half-read.
-	if s.modalOpen || s.creating || s.editing || s.diffOpen || s.applyBusy {
+	if s.modalOpen || s.creating || s.editing || s.diffOpen || s.applyBusy || s.upgradeOpen || s.historyOpen {
 		s.status = "finish the change this window shows first"
 		return
 	}
 	s.settingsProm = s.prometheus
+	s.settingsHelm = s.helmPath
 	s.settingsErr, s.promTestMsg, s.promTestOK, s.promTesting = "", "", false, false
 	s.settingsOpen = true
 	if s.onboarding {
@@ -126,6 +127,25 @@ func (s *State) savePrometheus() {
 	s.status = "metrics read from " + addr
 }
 
+// saveHelmPath keeps where helm is: the window runs that helm from now on, and
+// the Helm tab reads the releases again with it.
+func (s *State) saveHelmPath() {
+	s.helmPath = strings.TrimSpace(s.settingsHelm)
+	s.persist()
+	s.settingsErr = ""
+	if s.phase != phaseLive || s.active == "" {
+		s.status = "helm path kept for the next connection"
+		return
+	}
+	s.connectHelm(s.active)
+	if s.helmErr != "" {
+		s.settingsErr = s.helmErr
+		return
+	}
+	s.loadHelm(true)
+	s.status = "helm: " + s.helmBin()
+}
+
 // settingsPage draws the settings: where the metrics read from, where the
 // window keeps its state, and the keys it knows.
 func (s *State) settingsPage(c *ui.Context) {
@@ -179,6 +199,30 @@ func (s *State) settingsBody(c *ui.Context) {
 	if s.settingsErr != "" {
 		ui.Text(c, s.settingsErr).FontSize(11).TextColor(t.Danger).MaxWidth(480)
 	}
+
+	ui.Divider(c)
+	s.pageSection(c, "HELM")
+	ui.Text(c, "The Helm tab runs the helm command you have, rather than an SDK inside the window: "+
+		"the releases, values, history and changes it shows are helm's own answers.").
+		FontSize(11).TextColor(t.TextMuted).MaxWidth(480)
+	if s.helmErr != "" {
+		ui.Text(c, s.helmErr).FontSize(11).TextColor(t.Danger).MaxWidth(480)
+	} else if bin := s.helmBin(); bin != "" {
+		s.pageField(c, "helm", bin)
+	}
+	ui.TextInput(c, &s.settingsHelm).Label("helm path (empty finds it on PATH)").
+		Placeholder(`C:\Program Files\helm\helm.exe`).Width(460)
+	ui.Row(c).Gap(8).Children(func() {
+		if ui.PrimaryButton(c, "Save").Clicked() {
+			s.saveHelmPath()
+		}
+		if ui.Button(c, "Find it again").Tooltip("Look on PATH and where the toolchain manager puts it").
+			Clicked() {
+			s.settingsHelm = ""
+			s.saveHelmPath()
+		}
+	})
+	ui.Text(c, "KUBELENS_HELM names another helm for one run.").FontSize(11).TextColor(t.TextMuted).MaxWidth(480)
 
 	ui.Divider(c)
 	s.pageSection(c, "CLUSTER")

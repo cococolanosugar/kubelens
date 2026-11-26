@@ -55,6 +55,12 @@ const (
 	KeyMessage  = "message"
 	KeyLastSeen = "lastseen"
 
+	// Helm releases: the revision it is on, the chart it was installed from and
+	// the version of the application that chart carries.
+	KeyRevision   = "revision"
+	KeyChart      = "chart"
+	KeyAppVersion = "appversion"
+
 	// The object an event is about, which the jump to it reads: its kind as
 	// the API names it, the API version it lives in, its name and the
 	// namespace it sits in.

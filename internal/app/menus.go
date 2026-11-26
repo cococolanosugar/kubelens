@@ -79,6 +79,12 @@ func (s *State) rowMenu(m *ui.Menu, row int) {
 		s.eventMenu(m, row)
 		return
 	}
+	if s.kind == kindHelm {
+		// A release is changed through helm rather than the API server, so it
+		// has a menu of its own.
+		s.helmMenu(m, row)
+		return
+	}
 	live := s.phase == phaseLive
 	kind := s.kindShown().Name
 	s.menuItem(m, "Open", !live, 0, ui.KeyEnter, func(c *ui.Context) { s.openRow(row) })
@@ -205,13 +211,21 @@ func (s *State) chooseRow(row int) {
 func (s *State) tableMenu(m *ui.Menu) {
 	live := s.phase == phaseLive
 	s.menuItem(m, "Refresh", !live, 0, 0, func(c *ui.Context) {
+		if s.kind == kindHelm {
+			// helm has no watch: refreshing reads the releases again.
+			s.loadHelm(true)
+			s.status = "reading the releases with helm"
+			return
+		}
 		// The watch keeps the rows live, so this re-reads the filter and the
 		// sort over them rather than listing the cluster again.
 		s.rowsDirty = true
 		s.refresh()
 		s.status = "refreshed " + s.kind
 	})
-	s.menuItem(m, "Create…", !live, 0, 0, func(c *ui.Context) { s.openCreate() })
+	// A release is installed from a chart the window has no template for; the
+	// Helm page names one instead.
+	s.menuItem(m, "Create…", !live || s.kind == kindHelm, 0, 0, func(c *ui.Context) { s.openCreate() })
 	m.Separator()
 	m.Submenu("Columns", func(m *ui.Menu) { s.columnItems(m) })
 	m.Submenu("Namespace", func(m *ui.Menu) {

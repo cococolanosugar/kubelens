@@ -60,6 +60,8 @@ func (s *State) useSettings(cfg store.Config) {
 		s.prometheus = fromEnv
 	}
 	s.prom = metrics.New(s.prometheus)
+	// The helm the window runs: the one in Settings, or the one it finds.
+	s.helmPath = cfg.HelmBin
 	// A file the window wrote before was a window someone already answered the
 	// welcome page of; one without the mark is a first run, which shows it.
 	s.onboarded = cfg.Onboarded
@@ -94,6 +96,7 @@ func (s *State) settings() store.Config {
 		Version:       store.Version,
 		LastContext:   s.active,
 		PrometheusURL: s.prometheus,
+		HelmBin:       s.helmPath,
 		Onboarded:     s.onboarded,
 	}
 	if len(s.pins) > 0 {

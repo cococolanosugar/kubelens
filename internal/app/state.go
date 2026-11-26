@@ -17,6 +17,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 
 	"github.com/xushc/kubelens/internal/crashlog"
+	"github.com/xushc/kubelens/internal/helm"
 	"github.com/xushc/kubelens/internal/kube"
 	"github.com/xushc/kubelens/internal/metrics"
 	"github.com/xushc/kubelens/internal/model"
@@ -145,6 +146,46 @@ type State struct {
 	// names so a person can find the file behind it.
 	configPath string
 
+	// The Helm releases of the cluster: helm runs on demand rather than watching
+	// the cluster, so a tab reads them when it comes forward and after a change,
+	// and keeps what each release was given for the panel and the upgrade page.
+	helm          HelmSource
+	helmPath      string
+	helmErr       string
+	helmReady     bool
+	helmLoading   bool
+	helmListErr   string
+	helmListedFor string
+	helmReleases  []helm.Release
+	helmValues    map[string]string
+	helmAt        time.Time
+	helmAnswers   chan helmAnswer
+
+	// The upgrade page: the release, the chart to render it from, the values
+	// edited, and what the dry run said about them.
+	upgradeOpen     bool
+	upgradeTarget   helm.Release
+	upgradeChart    string
+	upgradeValues   editor.State
+	upgradeText     string
+	upgradeErr      string
+	upgradeChecked  string
+	upgradeResult   helm.Result
+	upgradePassed   bool
+	upgradeChecking bool
+	upgradeBusy     bool
+
+	// The history page: a release's revisions, and the revision the page asks to
+	// confirm when it was opened to roll back.
+	historyOpen     bool
+	historyTarget   helm.Release
+	historyRevs     []helm.Revision
+	historyErr      string
+	historyLoading  bool
+	historyRollback bool
+	historyConfirm  int
+	historyBusy     bool
+
 	// The welcome page of a first run, and whether it was answered: the mark
 	// rides in the settings file, so a window that ran before opens on its
 	// table instead.
@@ -158,6 +199,7 @@ type State struct {
 	// what testing that address answered, from the background.
 	settingsOpen bool
 	settingsProm string
+	settingsHelm string
 	settingsErr  string
 	promTesting  bool
 	promTestMsg  string
@@ -319,20 +361,22 @@ func dialCluster(ctx context.Context, name string) (Source, error) {
 // so tests need no kubeconfig and no cluster.
 func newState(load func() ([]kube.Context, string, error), dial Fetcher) *State {
 	s := &State{
-		ctx:       context.Background(),
-		dial:      dial,
-		results:   make(chan dialResult, 4),
-		openings:  make(chan logOpened, 4),
-		execs:     make(chan termOpened, 4),
-		forwards:  make(chan forwardOpened, 4),
-		actions:   make(chan actionResult, 4),
-		applies:   make(chan applyOutcome, 4),
-		metricAsk: make(chan metricAnswer, 2),
-		promTests: make(chan promTest, 2),
-		dockPct:   67,
-		pins:      map[string][]Pin{},
-		hidden:    map[string]map[string]bool{},
-		savedNS:   map[string]string{},
+		ctx:         context.Background(),
+		dial:        dial,
+		results:     make(chan dialResult, 4),
+		openings:    make(chan logOpened, 4),
+		execs:       make(chan termOpened, 4),
+		forwards:    make(chan forwardOpened, 4),
+		actions:     make(chan actionResult, 4),
+		applies:     make(chan applyOutcome, 4),
+		metricAsk:   make(chan metricAnswer, 2),
+		promTests:   make(chan promTest, 2),
+		helmAnswers: make(chan helmAnswer, 4),
+		helmValues:  map[string]string{},
+		dockPct:     67,
+		pins:        map[string][]Pin{},
+		hidden:      map[string]map[string]bool{},
+		savedNS:     map[string]string{},
 	}
 	s.nsOptions = []string{allNamespaces}
 	s.views, s.tabIdx = newViews(), 0
@@ -344,13 +388,19 @@ func newState(load func() ([]kube.Context, string, error), dial Fetcher) *State 
 	return s
 }
 
-// initKinds builds the sidebar's catalog and shows the first kind, pods.
+// initKinds builds the sidebar's catalog and shows the first kind, pods. The Helm
+// releases close the catalog: they are the cluster's too, and reach their rows
+// through helm rather than through a watch.
 func (s *State) initKinds() {
-	s.kinds = kube.Kinds()
+	s.kinds = shippedKinds()
 	s.groups = kindGroups(s.kinds)
 	s.kind = ""
 	s.setKind(kube.KindPods)
 }
+
+// shippedKinds is the catalog Kubelens itself knows, before the kinds the cluster
+// defines: the ten resources it ships, and the Helm releases helm reads.
+func shippedKinds() []kube.Kind { return append(kube.Kinds(), helmKind()) }
 
 // kindGroups lists the catalog: the kinds under their heading, in sidebar
 // order. Each group's list chooses from its own kinds.
@@ -386,7 +436,9 @@ func (s *State) setKind(name string) {
 	s.rowIdx, s.lastRowIdx, s.selectedID = -1, -1, ""
 	s.sortOrder = s.defaultSort()
 	s.status = "showing " + name
-	if s.src != nil {
+	// The Helm releases are read, not watched: there is no kind to point the
+	// connection at.
+	if s.src != nil && name != kindHelm {
 		s.src.SetKind(kind.Name)
 	}
 }
@@ -529,7 +581,7 @@ func (s *State) connect(name string) {
 	// The logs of the cluster left behind are not the new one's logs.
 	s.closeAllTabs()
 	// Nor are its own resource kinds part of the next cluster's catalog.
-	s.kinds = kube.Kinds()
+	s.kinds = shippedKinds()
 	s.groups = kindGroups(s.kinds)
 	if _, ok := s.kindInfo(s.kind); !ok {
 		s.kind = ""
@@ -585,9 +637,12 @@ func (s *State) applyDial(r dialResult) {
 		s.nsValue = allNamespaces
 	}
 	// The fresh connection watches pods until it is told otherwise.
-	if s.kind != kube.KindPods {
+	if s.kind != kube.KindPods && s.kind != kindHelm {
 		r.src.SetKind(s.kind)
 	}
+	// helm answers for the context the window just opened, not for the one the
+	// kubeconfig marks current.
+	s.connectHelm(s.active)
 	s.watchNamespace(true)
 	s.status = ""
 	// The kinds the cluster defines joined its catalog while it answered;
@@ -643,6 +698,10 @@ func (s *State) watchNamespace(force bool) {
 	s.nsApplied = s.nsValue
 	// The namespace filter is what the next run opens with.
 	s.rememberNamespace()
+	// helm lists per namespace, so a tab whose filter changed asks again.
+	if s.kind == kindHelm {
+		s.loadHelm(false)
+	}
 }
 
 // flush applies what the background brought: the result of a dial and the rows
@@ -667,7 +726,10 @@ func (s *State) flush() {
 		}
 	}
 	s.flushPromTests()
-	if s.src != nil {
+	s.flushHelm()
+	// The Helm releases come from helm rather than from the watch: taking the
+	// watch's rows here would write another kind's objects into their table.
+	if s.src != nil && s.kind != kindHelm {
 		if rows, changed := s.src.Take(); changed {
 			s.rows, s.rowsDirty = rows, true
 			// A panel left open follows its pod as the cluster changes it.
@@ -685,6 +747,14 @@ func (s *State) flush() {
 
 // refresh applies the filter and the sort, when either or the rows changed.
 func (s *State) refresh() {
+	// A Helm tab's rows are the releases read for the namespace its filter
+	// chose: helm has no watch, so the table is derived from what the last read
+	// brought.
+	if s.kind == kindHelm {
+		if next := helmRowsOf(s.helmReleases, s.nsValue); helmRowsChanged(s.rows, next) {
+			s.rows, s.rowsDirty = next, true
+		}
+	}
 	if !s.rowsDirty && s.query == s.queryApplied && s.sortOrder == s.sortApplied &&
 		s.eventType == s.eventTypeApplied && s.eventReason == s.eventReasonApplied {
 		return
@@ -822,13 +892,24 @@ func (s *State) namespaceLabel() string {
 }
 
 // synced reports whether the watch has listed the pods it watches.
-func (s *State) synced() bool { return s.src != nil && s.src.Synced() }
+func (s *State) synced() bool {
+	// The Helm tab has listed its releases when helm answered, not when a watch
+	// synced: it has none.
+	if s.kind == kindHelm {
+		return s.helmReady
+	}
+	return s.src != nil && s.src.Synced()
+}
 
 // ── The detail panel ─────────────────────────────────────────────────────
 
 // openDetail reads the chosen object into the panel. A click on another row
 // while the panel is open reads that one instead.
 func (s *State) openDetail() {
+	if s.kind == kindHelm {
+		s.openHelmDetail()
+		return
+	}
 	if s.src == nil || s.rowIdx < 0 || s.rowIdx >= len(s.shown) {
 		return
 	}
@@ -847,6 +928,11 @@ func (s *State) openDetail() {
 // the object really changed, so a scroll position survives a no-op frame.
 func (s *State) refreshDetail() {
 	if !s.detailOpen || s.detail == nil || s.src == nil {
+		return
+	}
+	// A release has no watch behind its panel: it changes when helm changes it,
+	// and the next read of the releases brings that.
+	if s.kind == kindHelm {
 		return
 	}
 	detail, ok := s.src.Detail(s.detail.Namespace, s.detail.Name)
@@ -1043,6 +1129,16 @@ var columnsByKind = map[string][]columnDef{
 		{Key: model.KeyCount, Title: "Count", Width: 64, Align: ui.End},
 		{Key: model.KeyMessage, Title: "Message", Width: 320},
 		ageColumn,
+	},
+	// The Helm releases read as `helm list` prints them, with the age column
+	// named for what it is there: when the release was last changed.
+	kindHelm: {
+		nameColumn,
+		{Key: model.KeyRevision, Title: "Revision", Width: 76, Align: ui.End},
+		{Key: model.KeyAge, Title: "Updated", Width: 90, Align: ui.End},
+		{Key: model.KeyStatus, Title: "Status", Width: 110},
+		{Key: model.KeyChart, Title: "Chart", Width: 200},
+		{Key: model.KeyAppVersion, Title: "App version", Width: 110},
 	},
 }
 

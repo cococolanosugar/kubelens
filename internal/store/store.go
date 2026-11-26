@@ -44,6 +44,10 @@ type Config struct {
 	HiddenColumns map[string][]string `json:"hiddenColumns,omitempty"`
 	// PrometheusURL is where the metrics read from, empty for none.
 	PrometheusURL string `json:"prometheusUrl,omitempty"`
+	// HelmBin is where helm is, when it is not the one on PATH: the window is
+	// started from the desktop, where a toolchain manager's shims may be
+	// missing.
+	HelmBin string `json:"helmBin,omitempty"`
 	// Onboarded says the window was opened before, and its first run's welcome
 	// page was answered: a file without it is a first run.
 	Onboarded bool `json:"onboarded,omitempty"`
