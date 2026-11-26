@@ -242,7 +242,7 @@ func (s *State) clusterMetricsContent(c *ui.Context) {
 			s.ranking(c, "Pods using the most memory", s.cluster.topMemory, formatBytes)
 			s.ranking(c, "Nodes by CPU", s.cluster.nodes, formatCores)
 			ui.Text(c, fmt.Sprintf("%s · %s, refreshed every %s",
-				s.prom.Address(), w.label, w.every)).FontSize(10).TextColor(t.TextMuted)
+				s.prom.Address(), w.label, promTime(w.every))).FontSize(10).TextColor(t.TextMuted)
 			for _, warning := range s.cluster.warnings {
 				ui.Text(c, "prometheus: "+warning).FontSize(10).TextColor(t.Warning)
 			}

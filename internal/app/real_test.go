@@ -14,6 +14,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/kubernetes"
@@ -93,6 +94,19 @@ func startTalker(t *testing.T, client kubernetes.Interface) (namespace, pod stri
 			Name:    name,
 			Image:   "busybox:1.36",
 			Command: []string{"sh", "-c", fmt.Sprintf(`i=0; while true; do echo "%s line $i"; i=$((i+1)); sleep 1; done`, prefix)},
+			// Requests and limits, so the metrics page of this pod has the
+			// lines its usage is read against: a container that names none
+			// would draw a chart with nothing to compare it to.
+			Resources: corev1.ResourceRequirements{
+				Requests: corev1.ResourceList{
+					corev1.ResourceCPU:    resource.MustParse("50m"),
+					corev1.ResourceMemory: resource.MustParse("32Mi"),
+				},
+				Limits: corev1.ResourceList{
+					corev1.ResourceCPU:    resource.MustParse("200m"),
+					corev1.ResourceMemory: resource.MustParse("64Mi"),
+				},
+			},
 		}
 	}
 	pod = "talker"

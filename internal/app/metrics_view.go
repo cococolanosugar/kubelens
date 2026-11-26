@@ -508,7 +508,7 @@ func (s *State) metricsBody(c *ui.Context, w metricsWindow) {
 					s.metricPanelChart(c, &s.metrics.panels[i], s.metrics.from, s.metrics.to)
 				}
 				ui.Text(c, fmt.Sprintf("%s · %s, refreshed every %s",
-					s.prom.Address(), w.label, w.every)).FontSize(10).TextColor(t.TextMuted)
+					s.prom.Address(), w.label, promTime(w.every))).FontSize(10).TextColor(t.TextMuted)
 				for _, warning := range s.metrics.warnings {
 					ui.Text(c, "prometheus: "+warning).FontSize(10).TextColor(t.Warning)
 				}
@@ -568,10 +568,15 @@ func (s *State) metricPanelChart(c *ui.Context, panel *metricPanel, from, to tim
 				first = false
 			}
 		}
+		// A threshold far above the usage would flatten the line onto the axis:
+		// one within twenty times the usage is drawn in the scale, one beyond it
+		// is only named in the legend.
+		used := high
+		if used <= 0 {
+			used = 1
+		}
 		for _, ref := range panel.refs {
-			if ref.value > high {
-				// The line a chart is read against has to be on it: a chart
-				// scaled to the usage alone would hide the limit above it.
+			if ref.value > 0 && ref.value <= used*20 && ref.value > high {
 				high = ref.value
 			}
 		}
@@ -618,7 +623,11 @@ func (s *State) metricPanelChart(c *ui.Context, panel *metricPanel, from, to tim
 			legend = append(legend, line.Name())
 		}
 		for _, ref := range panel.refs {
-			legend = append(legend, fmt.Sprintf("%s %s", ref.label, panel.format(ref.value)))
+			label := ref.label
+			if ref.value > high {
+				label += " (above this chart)"
+			}
+			legend = append(legend, fmt.Sprintf("%s %s", label, panel.format(ref.value)))
 		}
 		ui.Row(c).Gap(10).Children(func() {
 			for i := 0; i < len(series); i++ {
