@@ -157,18 +157,21 @@ Clusters                          ← 集群列表（侧栏顶部）
 - 会话是 client-go `remotecommand` 的 SPDY 流，**不依赖 kubectl**；窗口变化通过 `TerminalSizeQueue` 发给集群
 - 键位、滚屏、alt-screen、复制粘贴交给 libghostty-vt（`Ctrl+Shift+C/V`）
 - 镜像里没有 shell 时原样显示集群报错 + 「Try again」；命令非 0 退出显示 `command terminated with exit code N`
-- M4 再做：本地终端标签、会话分离为新窗口、Attach
+- **Attach**：同一个 Dock 里的另一种标签，`Attach · pod/container`，接进容器**已经在跑**的进程（`remotecommand` 的 attach 子资源，无 TTY，stdout 与 stderr 合流）；没有命令输入框，有 Reconnect 与 **Detach**——Detach 只丢流，不结束容器里的程序（真集群验过：Detach 后容器仍 Running、日志继续涨）
+- M4 再做：本地终端标签、会话分离为新窗口
 
 ### 4.9 端口转发
-- 一个「Port forwards N」标签：表单（pod、远端端口、本地端口留空=自动）+ 会话列表
+- 一个「Port forwards N」标签：表单（pod **或 service**、远端端口、本地端口留空=自动）+ 会话列表
 - 每行：目标 `ns/pod:远端 → 127.0.0.1:本地`、状态（listening/stopped/failed/ended）、时长、Stop；标签标题带运行中数量
 - 同时绑 `127.0.0.1` 与 `::1`（实测，与 kubectl 一致）
 - 失败原因直说：`local port N is already in use` / `lost connection to pod` / Pod 未运行；可重试
-- M3 再做：右键 Pod/Service 入口（与右键菜单一起）、Service 转发、本地地址可复制
+- **Service**：client-go 只能连 Pod，所以填 `svc/ns/name` 时先按 service 的 selector 找一个 Running 且 Ready 的 Pod，再把 service port（号码或名字）解析到该 Pod 的容器端口（`targetPort` 是名字就在容器端口定义里查）。Dock 显示 `svc ns/name:port` 并注明 `via pod …`；selector 没匹配、后端没就绪、端口是 UDP 都直接说原话
+- 入口：Pod 与 Service 行的右键菜单、过滤条上的 Forward
 
-### 4.10 危险操作（删除 / 扩缩容 / 重启）
-- 入口：详情面板的 Restart / Scale / Delete（M3 再加右键菜单）
+### 4.10 危险操作（删除 / 扩缩容 / 重启 / cordon）
+- 入口：详情面板按钮 + 行右键菜单
 - **每个都要确认**：标题写对象全名 + 类型 + 命名空间；删除要**把名字打一遍**才可点 Delete，并写明不可逆；扩缩容对话框预填当前副本数；重启说明「逐个替换 Pod」
+- **cordon / uncordon**：对话框按节点当前状态只说一个方向（`Ready,SchedulingDisabled` 就读作已 cordon），说明「新 Pod 不会被调度到这台节点，已在上面跑的不动，可逆」；成功后表格状态跟着 watch 变
 - 失败原因原样显示在对话框里（如 `is forbidden: User … cannot delete resource …`），对话框不关，改完可重试
 - 成功：关对话框、状态栏写一句做了什么，表格由 watch 自己跟上
 - 重启 = 给 Pod 模板打 `kubectl.kubernetes.io/restartedAt`，不解散 Deployment
@@ -266,7 +269,7 @@ Clusters                          ← 集群列表（侧栏顶部）
 | 标签拖出为新窗口 | ✅ | mygo 多窗口原生支持 |
 | 分屏（并排两组标签） | ❌ v1 不做 | 需自绘分割与焦点路由，成本高；标签页 + 多窗口已覆盖多数场景，v1.1 再评估 |
 | 底部 Dock（终端/日志，可全屏） | ✅ | 标签式 |
-| 右键菜单（shell/logs/edit/delete/port-forward/attach） | ✅ | attach 放 P1 |
+| 右键菜单（shell/logs/edit/delete/port-forward/attach/cordon） | ✅ | 动作按行类型给：Pod 有 attach，Node 有 cordon |
 | 表格：ns 多选、搜索、自定义列 | ✅ | 列设置 MVP 就要有 |
 | 新建资源（模板） | ✅ | 9 种常见类型 |
 | 编辑 manifest + apply | ✅ **且带 diff 预览** | 比 Lens 多一步安全 |

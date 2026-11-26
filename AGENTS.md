@@ -172,6 +172,14 @@ KUBELENS_CLUSTER=1 KUBELENS_SHOT=build/real-metrics.png mise exec -- go test ./i
 # （显示 helm 原话）→ 好 values 的 dry run 渲染出 ConfigMap → 写（集群里变绿、revision 2）→ history →
 # 回滚到 1（revision 3、变蓝）→ 打错名字不放行 → 打对卸载 → 表格与 helm list 都空。只碰自己装的 release
 KUBELENS_CLUSTER=1 KUBELENS_SHOT=build/real-helm.png mise exec -- go test ./internal/app -run TestRealClusterHelm -v
+# 活体 + 截图：建一个带 selector 的 Service（targetPort 用名字）→ 经它转发的 127.0.0.1 与 ::1 都取到 Pod 的页面 →
+# 停止后端口不再应答 → 一个没有后端的 Service 说出「no pod matches its selector」
+KUBELENS_CLUSTER=1 KUBELENS_SHOT=build/real-svc.png mise exec -- go test ./internal/app -run TestRealClusterServiceForward -v
+# 活体：对 desktop-control-plane cordon → 表格变成 Ready,SchedulingDisabled → 再 uncordon 回来（cleanup 兜底，
+# 中途失败也会把节点恢复成可调度）
+KUBELENS_CLUSTER=1 mise exec -- go test ./internal/app -run TestRealClusterCordon -v
+# 活体：attach 到 talker 的 app 容器读它写的内容 → Detach（Close）→ 容器仍 Running 且日志继续增长
+KUBELENS_CLUSTER=1 mise exec -- go test ./internal/app -run TestRealClusterAttach -v
 ```
 
 - 指标页的 Prometheus 地址存 `%APPDATA%\Kubelens\config.json` 的 `prometheusUrl`；调试时也可以 `KUBELENS_PROMETHEUS=http://127.0.0.1:9090` 覆盖一次运行。

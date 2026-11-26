@@ -699,12 +699,12 @@ Events 标签 ─► 表格（按最后发生时间倒序）
 ### v1.1 · 运维闭环（进行中）
 
 - [x] **Helm 管理**（§8.10）：releases 表、详情与 values、Upgrade（dry run → 确认 → 写）、Rollback、History、Uninstall；只跑 `helm` CLI，透传 `--kube-context` 与 `-n`/`--all-namespaces`；真集群装/升/滚/卸全验过
-- [ ] Service 的 port-forward（现在是 Pod 级）
-- [ ] Node cordon / uncordon
-- [ ] Attach 到运行中的容器（终端已有，附着到已有进程还没有）
+- [x] Service 的 port-forward：client-go 只能连 Pod，所以先读 service 的 selector、挑一个 Running 且 Ready 的 Pod，再把 service port（按号或按名）解析到该 Pod 的容器端口（`targetPort` 是名字时在容器端口定义里查）。Pod 没匹配、没就绪、端口是 UDP 都给明确原话；Dock 里显示 `svc ns/name:port` 并注明 `via pod …`
+- [x] Node cordon / uncordon：patch `spec.unschedulable`，对话框按当前状态只说一个方向，状态栏与表格状态（`Ready,SchedulingDisabled`）跟着 watch 变；真集群上对 `desktop-control-plane` cordon 再 uncordon，测试用 cleanup 保证一定恢复
+- [x] Attach 到运行中的容器：`remotecommand` 的 attach 子资源（无 TTY，stdout/stderr 合流），Dock 标签 `Attach · pod/container`；没有命令输入框，Detach 只丢流不结束容器（真集群验：Detach 后容器仍 Running、日志继续增长）
 - [ ] 行内存减半（`Row.Values` 从 map 换成紧凑结构，1 万行 10.6 MB → ~5 MB）
 - [ ] 包体 30 MB（可选，§10.2）
-- 边界：chart 仓库管理不进 v1.1（v1.2）；Helm 表格没有 watch，靠切标签/Refresh/操作后刷新
+- 边界：chart 仓库管理不进 v1.1（v1.2）；Helm 表格没有 watch，靠切标签/Refresh/操作后刷新；Service 转发只走 TCP（kubectl 同样只支持 TCP）
 
 ---
 
