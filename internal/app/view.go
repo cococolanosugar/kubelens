@@ -297,52 +297,58 @@ func (s *State) filterBar(c *ui.Context) {
 			filter.Focus()
 			s.focusFilter = false
 		}
-		if s.kind == kindHelm && s.phase == phaseLive && s.helmErr == "" {
-			// helm has no watch: this is how the table learns of a release
-			// changed outside the window.
-			if ui.Button(c, "Refresh").Tooltip("Read the releases with helm again").Clicked() {
-				s.loadHelm(true)
+		// Several rows chosen: the bar acts on them instead of on the tab, so
+		// the buttons of the tab step aside rather than squeezing the batch
+		// actions off the edge of the window.
+		batch := s.sel.Len() > 1
+		if !batch {
+			if s.kind == kindHelm && s.phase == phaseLive && s.helmErr == "" {
+				// helm has no watch: this is how the table learns of a release
+				// changed outside the window.
+				if ui.Button(c, "Refresh").Tooltip("Read the releases with helm again").Clicked() {
+					s.loadHelm(true)
+				}
+				if ui.Button(c, "Install").Tooltip("Install a release from a chart repository").Clicked() {
+					s.openInstall()
+				}
+				if ui.Button(c, "Repos").Tooltip("The chart repositories helm knows").Clicked() {
+					s.openRepos()
+				}
 			}
-			if ui.Button(c, "Install").Tooltip("Install a release from a chart repository").Clicked() {
-				s.openInstall()
+			s.columnsMenu(c)
+			if s.phase == phaseLive && s.kind != kindHelm {
+				if ui.Button(c, "Create").Tooltip("Make a new object from a template").Clicked() {
+					s.openCreate()
+				}
 			}
-			if ui.Button(c, "Repos").Tooltip("The chart repositories helm knows").Clicked() {
-				s.openRepos()
+			if s.kind == kube.KindPods && s.phase == phaseLive {
+				if ui.Button(c, "Logs").Tooltip("Read the chosen pod's logs (Ctrl+Shift+L)").Clicked() {
+					s.openLogsSelected()
+				}
+				if ui.Button(c, "Terminal").Tooltip("Run a command in the chosen pod").Clicked() {
+					s.openTerminalSelected()
+				}
+				if ui.Button(c, "Attach").Tooltip("Follow the program the chosen pod's container already runs").Clicked() {
+					s.openAttachSelected()
+				}
+				if ui.Button(c, "Forward").Tooltip("Forward a port of the chosen pod to this machine").Clicked() {
+					s.openForwardSelected()
+				}
 			}
-		}
-		s.columnsMenu(c)
-		if s.phase == phaseLive && s.kind != kindHelm {
-			if ui.Button(c, "Create").Tooltip("Make a new object from a template").Clicked() {
-				s.openCreate()
-			}
-		}
-		if s.kind == kube.KindPods && s.phase == phaseLive {
-			if ui.Button(c, "Logs").Tooltip("Read the chosen pod's logs (Ctrl+Shift+L)").Clicked() {
-				s.openLogsSelected()
-			}
-			if ui.Button(c, "Terminal").Tooltip("Run a command in the chosen pod").Clicked() {
-				s.openTerminalSelected()
-			}
-			if ui.Button(c, "Attach").Tooltip("Follow the program the chosen pod's container already runs").Clicked() {
-				s.openAttachSelected()
-			}
-			if ui.Button(c, "Forward").Tooltip("Forward a port of the chosen pod to this machine").Clicked() {
-				s.openForwardSelected()
-			}
-		}
-		if s.kind == kube.KindServices && s.phase == phaseLive {
-			if ui.Button(c, "Forward").Tooltip("Forward a port of the chosen service through one of its pods").Clicked() {
-				s.openForwardSelected()
+			if s.kind == kube.KindServices && s.phase == phaseLive {
+				if ui.Button(c, "Forward").Tooltip("Forward a port of the chosen service through one of its pods").Clicked() {
+					s.openForwardSelected()
+				}
 			}
 		}
 		ui.Spacer(c)
 		switch {
 		case s.phase != phaseLive:
-		case s.sel.Len() > 1:
-			// Several rows are chosen: the count of the table gives way to
-			// what can be done with all of them at once. The actions sit in
-			// the filter bar rather than in a bar of their own: a row inserted
-			// above the table would take the keyboard from it.
+		case batch:
+			// The count of the table gives way to what can be done with all of
+			// the rows chosen at once. The actions sit in the filter bar rather
+			// than in a bar of their own: a row inserted above the table would
+			// take the keyboard from it.
 			s.selectionActions(c)
 		default:
 			ui.Text(c, fmt.Sprintf("%d of %d %s", len(s.shown), len(s.rows), strings.ToLower(s.kind))).

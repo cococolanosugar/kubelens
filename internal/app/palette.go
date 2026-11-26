@@ -208,6 +208,8 @@ func (s *State) palettePage(c *ui.Context) {
 		ui.List(c, &s.paletteList, len(shown), func(i int) {
 			cmd := shown[i]
 			chosen := i == s.paletteIdx
+			// The list paints the row chosen, as the tables do; a background of
+			// its own would sit over the white its selection writes with.
 			row := ui.Row(c).Gap(10).AlignItems(ui.Center).Padding(5, 8).Children(func() {
 				title := ui.Text(c, cmd.title).FontSize(13).SingleLine()
 				if chosen {
@@ -215,12 +217,14 @@ func (s *State) palettePage(c *ui.Context) {
 				}
 				if cmd.hint != "" {
 					ui.Spacer(c)
-					ui.Text(c, cmd.hint).FontSize(11).TextColor(t.TextMuted).SingleLine()
+					hint := ui.Text(c, cmd.hint).FontSize(11).SingleLine()
+					if !chosen {
+						// On the row the list paints, the hint keeps the color
+						// its selection writes with rather than a muted one.
+						hint.TextColor(t.TextMuted)
+					}
 				}
 			})
-			if chosen {
-				row.Background(t.SurfaceHover)
-			}
 			if row.RowClicked() {
 				s.runPalette(cmd)
 			}
