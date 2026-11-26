@@ -152,6 +152,17 @@ type tabMove struct {
 	toPane, to     int
 }
 
+// moveShownTab moves the tab shown to the end of the other pane's strip: the
+// move a drag over that strip makes, for a keyboard.
+func (s *State) moveShownTab() {
+	if !s.split {
+		s.status = "the window is one pane: Ctrl+\\ splits it first"
+		return
+	}
+	to := s.otherPane()
+	s.moveTabToPane(s.paneActive, s.tabIdx, to, len(s.panes[to].views))
+}
+
 // applyPendingMove moves the tab a frame saw let go over the other pane. It runs
 // between frames, when both panes' tabs are where the state keeps them.
 func (s *State) applyPendingMove() {
@@ -456,13 +467,20 @@ func (s *State) paneSide() string {
 // window's own width when it is not split, else that pane's share of what the
 // split has, less the detail panel when one is open. A split pane chooses its
 // columns from this (columnBudget): half a window is not room for a table sized
-// for a whole one.
+// for a whole one. The window alone does too, because a window dragged narrow
+// is as narrow as a split pane and used to run its last column past the edge.
 func (s *State) noteTableWidth(c *ui.Context) {
+	w, _ := c.Size()
 	if !s.split {
-		s.tableWidth = 0
+		// The window, less the sidebar and the line beside it, less the detail
+		// panel when one is open.
+		w -= sidebarWidth + 1
+		if s.detailOpen {
+			w -= s.drawer + 1
+		}
+		s.tableWidth = max(w, 0)
 		return
 	}
-	w, _ := c.Size()
 	// The split is the rest of the body: the sidebar takes its width and the
 	// divider one DIP, and the split's own divider one more.
 	w -= sidebarWidth + 2

@@ -1389,6 +1389,10 @@ var nameColumn = columnDef{Key: model.KeyName, Title: "Name", MinWidth: 120, Req
 // when a pane is narrow.
 var ageColumn = columnDef{Key: model.KeyAge, Title: "Age", Width: 64, Align: ui.End, Priority: 3}
 
+// columnOptionalPriority is where a column a kind the cluster defines calls
+// optional goes: behind every one of its own, so a narrow pane drops it first.
+const columnOptionalPriority = 100
+
 // columnsByKind lists every column each kind's table can show, in order, with
 // the priority a narrow pane drops it by (see columnDef).
 var columnsByKind = map[string][]columnDef{
@@ -1509,13 +1513,19 @@ func (s *State) dynamicColumns() []columnDef {
 		}
 		// A kind the cluster defines says nothing about which of its columns
 		// matter most: the ones it declares first are the ones it prints first,
-		// so a narrow pane drops them from the end.
+		// so a narrow pane drops them from the end. A column the kind itself
+		// calls optional (priority > 0, which kubectl prints only with -o wide)
+		// waits behind every column of its own when a pane is narrow.
+		priority := 1 + len(defs)/2
+		if column.Priority > 0 {
+			priority = columnOptionalPriority
+		}
 		defs = append(defs, columnDef{
 			Key:      column.Key(),
 			Title:    column.Name,
 			Width:    dynamicWidth(column),
 			Align:    dynamicAlign(column),
-			Priority: 1 + len(defs)/2,
+			Priority: priority,
 		})
 	}
 	return append(defs, ageColumn)
@@ -1581,15 +1591,15 @@ func (s *State) columns() []ui.TableColumn {
 	return columns
 }
 
-// columnBudget is the room the table has for its columns, in DIPs, or 0 when the
-// window is not split and every column shows at the width it asks for. A split
-// pane is its share of the window, less the detail panel when one is open, less
-// the small part the table keeps past its last column.
+// columnBudget is the room the table has for its columns, in DIPs, or 0 before
+// the table has been drawn and measured. A split pane, and a window dragged
+// narrow, keep the columns that fit rather than every column squeezed until its
+// header reads "R…" and its values run past the edge.
 func (s *State) columnBudget() int {
-	if !s.split || s.tableWidth <= 0 {
+	if s.tableWidth <= 0 {
 		return 0
 	}
-	room := s.tableWidth - tableColumnChrome
+	room := s.tableWidth - tableColumnChrome - tableEdgeInset
 	if room <= 0 {
 		return columnBudgetStep
 	}
@@ -1605,6 +1615,10 @@ const (
 	// tableColumnChrome is what the table takes past its columns: the box that
 	// clips the rows and the column of the scroll bar.
 	tableColumnChrome = 12
+	// tableEdgeInset is the strip the table leaves before the window's edge, so
+	// the last column ends inside the window rather than against it: a value
+	// flush with the edge reads as a cut one.
+	tableEdgeInset = 10
 )
 
 // fitColumns chooses the columns a table shows in the room it has. With no
@@ -1683,6 +1697,28 @@ func fitColumns(defs []columnDef, hidden map[string]bool, showNS bool, budget in
 			Align:    cand.def.Align,
 			Sortable: true,
 		})
+	}
+	if budget > 0 {
+		// Every column of a table with room to plan gets its width, the name
+		// taking what the others leave: a column without one makes the table lay
+		// its cells out by flex, which lets the name take more than the room and
+		// pushes the last column past the window's edge.
+		flex := -1
+		var others float32
+		for i := range columns {
+			if columns[i].Width <= 0 {
+				flex = i
+				continue
+			}
+			others += columns[i].Width
+		}
+		if flex >= 0 {
+			width := float32(budget) - others
+			if width < max(columns[flex].MinWidth, 16) {
+				width = max(columns[flex].MinWidth, 16)
+			}
+			columns[flex].Width = width
+		}
 	}
 	return columns
 }

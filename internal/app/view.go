@@ -564,32 +564,43 @@ func (s *State) noRowsHint() string {
 func (s *State) table(c *ui.Context) {
 	s.noteTableWidth(c)
 	columns := s.columns()
-	// A double click or Enter opens the panel, as a single click only chooses
-	// the row: opening on every click would flash the panel as one scans.
-	//
-	// The menus are the table's: a right click on a cell asks the row's menu
-	// (CellMenu is given the row under the pointer), and the menu key on the
-	// focused table asks the menu of the row it chose, as mygo's tables do.
-	table := ui.Table(c, &s.rowList, columns, len(s.shown), func(row, col int) {
-		s.cell(c, row, columns[col].ID)
-	}).Grow(1)
-	// The menu key on the focused table asks the menu of the row it chose; a
-	// right click on a cell asks that row's, through rowList.CellMenu.
-	table.ContextMenu(func(m *ui.Menu) {
-		if s.rowIdx >= 0 && s.rowIdx < len(s.shown) {
-			s.rowMenu(m, s.rowIdx)
-			return
+	// The table ends inside the window rather than against its edge: the strip
+	// before the edge, and the column of the scroll bar the table keeps for
+	// itself, are kept out of the table's width so that the column chosen last
+	// ends inside the window rather than under the edge or the bar.
+	submitted := false
+	ui.Row(c).Grow(1).FillHeight().Padding(0, 0, 0, tableColumnChrome+tableEdgeInset).Children(func() {
+		// A double click or Enter opens the panel, as a single click only chooses
+		// the row: opening on every click would flash the panel as one scans.
+		//
+		// The menus are the table's: a right click on a cell asks the row's menu
+		// (CellMenu is given the row under the pointer), and the menu key on the
+		// focused table asks the menu of the row it chose, as mygo's tables do.
+		table := ui.Table(c, &s.rowList, columns, len(s.shown), func(row, col int) {
+			s.cell(c, row, columns[col].ID)
+		}).Grow(1).FillHeight()
+		// The menu key on the focused table asks the menu of the row it chose; a
+		// right click on a cell asks that row's, through rowList.CellMenu.
+		table.ContextMenu(func(m *ui.Menu) {
+			if s.rowIdx >= 0 && s.rowIdx < len(s.shown) {
+				s.rowMenu(m, s.rowIdx)
+				return
+			}
+			s.tableMenu(m)
+		})
+		if table.Submitted() {
+			submitted = true
+			if s.kind == kube.KindEvents {
+				// An event is a way to the object it is about rather than a thing
+				// to read: Enter and a double click both open that object.
+				s.jumpToObject()
+				return
+			}
+			s.openDetail()
 		}
-		s.tableMenu(m)
 	})
-	if table.Submitted() {
-		if s.kind == kube.KindEvents {
-			// An event is a way to the object it is about rather than a thing
-			// to read: Enter and a double click both open that object.
-			s.jumpToObject()
-			return
-		}
-		s.openDetail()
+	if submitted {
+		return
 	}
 	// The table owns clicks and writes the row into rowIdx; the view reacts to
 	// the change here, as the context list does.
