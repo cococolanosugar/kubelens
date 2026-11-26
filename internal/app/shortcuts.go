@@ -22,6 +22,19 @@ func (s *State) shortcuts(c *ui.Context) {
 		}
 		return
 	}
+	// The command palette: Ctrl+K opens it, and while it is open the keys of the
+	// window are its own (it asks for the arrows and Enter itself).
+	if c.Shortcut(ui.Ctrl, ui.KeyK) {
+		if s.paletteOpen {
+			s.closePalette()
+		} else {
+			s.openPalette()
+		}
+		return
+	}
+	if s.paletteOpen {
+		return
+	}
 	// Tabs. The Shift variants come first: Ctrl+Shift+Tab is not Ctrl+Tab.
 	if c.Shortcut(ui.Ctrl|ui.Shift, ui.KeyTab) || c.Shortcut(ui.Ctrl, ui.KeyPageUp) {
 		s.cycleView(-1)

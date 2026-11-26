@@ -164,6 +164,14 @@ func (s *State) dialogs(c *ui.Context) {
 	// The welcome page of a first run is the window's own content rather than a
 	// modal: it is drawn by View, and a modal over an empty table would cost the
 	// backdrop its own layer for one page of text.
+	// The command palette sits over everything: it is a way to anywhere.
+	if s.paletteOpen {
+		ui.Modal(c, &s.paletteOpen, func() { s.palettePage(c) })
+		if !s.paletteOpen {
+			s.closePalette()
+		}
+		return
+	}
 	// The settings page sits over the table, and under the dialogs of a change.
 	if s.settingsOpen {
 		ui.Modal(c, &s.settingsOpen, func() { s.settingsPage(c) })

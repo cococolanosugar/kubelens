@@ -317,6 +317,13 @@ type State struct {
 	batchRunning  bool
 	batchFinished bool
 
+	// The command palette (Ctrl+K): whether it is open, what is typed, the
+	// match Enter would run, and the list showing them.
+	paletteOpen  bool
+	paletteQuery string
+	paletteIdx   int
+	paletteList  ui.ListState
+
 	// The create dialog: what to make, what to call it, and the template the
 	// form writes until the user edits it.
 	creating    bool
