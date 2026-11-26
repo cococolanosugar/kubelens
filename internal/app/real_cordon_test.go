@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -52,6 +53,9 @@ func TestRealClusterCordon(t *testing.T) {
 	s.askCordon()
 	if s.target.Unschedulable != true {
 		t.Fatalf("the dialog offers unschedulable=%v for a schedulable node", s.target.Unschedulable)
+	}
+	if base := repoPath(os.Getenv("KUBELENS_SHOT")); base != "" {
+		shot(t, strings.TrimSuffix(base, ".png")+"-cordon.png", s)
 	}
 	s.runCordon()
 	waitNodeStatus(t, s, "Ready,SchedulingDisabled")

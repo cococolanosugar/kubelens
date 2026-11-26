@@ -3,11 +3,13 @@ package app
 import (
 	"context"
 	"io"
+	"os"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/ui"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
@@ -75,7 +77,63 @@ func TestRealClusterAttach(t *testing.T) {
 	}
 }
 
-// lastTalkerLine reads the number the talker's container last wrote.
+// TestRealClusterAttachShot draws the dock over a real attach: the tab, the
+// emulator and the container's own output together. It needs KUBELENS_SHOT and
+// the native terminal, as the other screenshot tests do.
+//
+//	KUBELENS_CLUSTER=1 KUBELENS_SHOT=build/real-attach.png mise exec -- go test ./internal/app -run TestRealClusterAttachShot -v
+
+func TestRealClusterAttachShot(t *testing.T) {
+	realClusterSkip(t)
+	base := repoPath(os.Getenv("KUBELENS_SHOT"))
+	if base == "" {
+		t.Skip("set KUBELENS_SHOT=<file.png> to draw the window")
+	}
+
+	client := realClient(t)
+	namespace, pod := startTalker(t, client)
+
+	s := New()
+	defer s.Close()
+	s.Start()
+	waitSynced(t, s, 30*time.Second)
+	s.nsValue = namespace
+	s.flush()
+	waitRows(t, s, 1, 60*time.Second)
+
+	s.openAttach(namespace, pod)
+	tab := s.currentTab().(*termTab)
+	deadline := time.Now().Add(60 * time.Second)
+	for time.Now().Before(deadline) {
+		// Drawing is what the emulator reads its stream with: each frame takes
+		// what arrived since the last.
+		ui.NewTester(s.View, 1440, 900)
+		if tab.err != "" {
+			t.Fatalf("the attach failed: %s", tab.err)
+		}
+		if tab.term != nil {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if tab.term == nil {
+		t.Fatal("the attach never opened")
+	}
+	// Let a few of the container's own lines arrive before the frame.
+	for i := 0; i < 30; i++ {
+		ui.NewTester(s.View, 1440, 900)
+		time.Sleep(50 * time.Millisecond)
+	}
+	tt := ui.NewTester(s.View, 1440, 900)
+	if !tt.HasText("Attach · ") {
+		t.Errorf("the dock does not show the attach's tab; texts %q", tt.Texts())
+	}
+	if !tt.HasText("Detach") {
+		t.Errorf("the attach offers no Detach; texts %q", tt.Texts())
+	}
+	shot(t, strings.TrimSuffix(base, ".png")+"-attach.png", s)
+}
+
 func lastTalkerLine(t *testing.T, client kubernetes.Interface, namespace, pod string) int {
 	t.Helper()
 	tail := int64(3)
