@@ -19,15 +19,15 @@
 | 项目 | 命令 | 结果 |
 |---|---|---|
 | 静态检查 | `mise exec -- just fmt-check vet` | **exit 0**（gofmt / `go vet ./...` / `go tool mygo vet`） |
-| 离线测试 | `mise exec -- go test ./... -count=1 -v` | **296 通过 / 33 跳过 / 0 失败**，8 个包全 green |
-| 真集群整套 | `KUBELENS_CLUSTER=1 mise exec -- go test ./internal/app -run TestRealCluster -count=1 -v` | **25 通过 / 3 跳过 / 0 失败**，测试耗时 168.6 s（墙钟 170.4 s） |
+| 离线测试 | `mise exec -- go test ./... -count=1 -v` | **304 通过 / 34 跳过 / 0 失败**，8 个包全 green |
+| 真集群整套 | `KUBELENS_CLUSTER=1 mise exec -- go test ./internal/app -run TestRealCluster -count=1 -v` | **26 通过 / 3 跳过 / 0 失败**，测试耗时 156.4 s（墙钟 158.3 s） |
 | 性能夹具 | `KUBELENS_PERF=1 mise exec -- go test ./internal/app -run 'TestTenThousand\|TestThousandPods' -count=1 -v` | 全通过（数字见 §3） |
-| 构建 | `mise exec -- go tool mygo build` | **20.5 s**，产物见 §1.1 |
+| 构建 | `mise exec -- go tool mygo build` | **19.6 s**，产物见 §1.1 |
 | 安装包验收 | `pwsh -File tools\verify-install.ps1 -SkipBuild` | **15 项检查 0 失败**（装到临时目录 → 核对 → 自检 → 卸载 → 核对清空） |
-| 真窗口内存 | 1.0.0 版 exe，临时 `KUBELENS_CONFIG`，连 `docker-desktop` | 6 / 10 / 15 秒都是 **96.2 MB**，不崩 |
-| 版本 | `mygo.json` | **1.0.0**（从 0.1.0 升上来，本次唯一的行为外改动） |
+| 真窗口内存 | 1.1.0 版 exe，临时 `KUBELENS_CONFIG`，连 `docker-desktop` | 6 / 10 / 15 秒都是 **95.3 MB**，不崩 |
+| 版本 | `mygo.json` | **1.1.0**（1.0.0 交付后加了指标加深，功能有增，故升次版本号） |
 
-跳过的 33 个离线用例分三类，都不是失败：30 个 `TestRealCluster*`（要 `KUBELENS_CLUSTER=1`）、3 个性能夹具（要 `KUBELENS_PERF=1`）、3 个截图用例（要 `KUBELENS_SHOT`；真集群那套里跳过的 3 个正是截图门控的 `TestRealClusterNewWindows` / `TestRealClusterTerminalShot` / `TestRealClusterAttachShot`）。
+跳过的 34 个离线用例分三类，都不是失败：31 个 `TestRealCluster*`（要 `KUBELENS_CLUSTER=1`，含新增的 `TestRealClusterMetricsWindows`）、3 个性能夹具（要 `KUBELENS_PERF=1`）、3 个截图用例（要 `KUBELENS_SHOT`；真集群那套里跳过的 3 个正是截图门控的 `TestRealClusterNewWindows` / `TestRealClusterTerminalShot` / `TestRealClusterAttachShot`）。
 
 ### 1.1 产物与校验和
 
@@ -35,8 +35,8 @@
 
 | 文件 | 字节 | SHA-256 |
 |---|---|---|
-| `kubelens-setup-1.0.0-amd64.exe`（安装包） | 10,133,256（9.7 MiB） | `45048312BFBC7B3D7E551CCEC5E1CFB60CFF5D9EF610DB00F2B06EF625CA34BC` |
-| `Kubelens.exe`（裸程序） | 38,762,496（37.0 MiB） | `6804914FC73EDA727730DE98445A5D2D801341F23DED501E954EBE907EF66638` |
+| `kubelens-setup-1.1.0-amd64.exe`（安装包） | 10,161,987（9.7 MiB） | `F6B047B83C7D257C25D684193D4CA13F9AEFEB88F6E110286601123554359B3E` |
+| `Kubelens.exe`（裸程序） | 38,839,808（37.0 MiB） | `9DF4E3122F813152CEA259373AB77D0800113595CBBF53AECF9903B2177B7E42` |
 | `ghostty-vt.dll`（终端原生库，必须与 exe 同目录） | 2,173,952（2.1 MiB） | `53E8E2DD979702E8F2C48107AF19BE5A76EFC2E88EB7CF1097218E899665DA41` |
 
 安装包验收逐项（`tools/verify-install.ps1` 输出原文）：安装包存在 → 静默安装退出码 0 → `Kubelens.exe` / `ghostty-vt.dll` / `Uninstall.exe` 到位 → 卸载注册表项写入 → 开始菜单快捷方式写入 → **装好的那份能加载它旁边的终端库** → **装好的那份能在 `kubelens-test/talker` 容器里真跑一条命令** → 卸载退出码 0 → 注册表项/快捷方式/exe/dll/目录全部清空。
@@ -64,7 +64,8 @@
 | 15 | Helm 全链路 | `TestRealClusterHelm`：真 helm，在 `kubelens-test` 装本地最小 chart | 装 → 看 values（`color: blue`）→ 坏 YAML dry run 被拒 → 好值升到 revision 2（ConfigMap 真变绿）→ 回滚 revision 1（真变蓝）→ 卸载后表格与 `helm list` 都空 | ✅ |
 | 16 | Helm 仓库与从仓库安装 | `TestRealClusterHelmRepo`：进程内 `httptest` 起真 chart 仓库（隔离 `HELM_REPOSITORY_CONFIG/CACHE`） | 加仓库 → 搜到两版本 → 装 0.1.0 → 按仓库版本升 0.2.0（revision 2）→ 卸载 → 删仓库；3.2 s | ✅ |
 | 17 | 事件页 | `TestRealClusterEvents` / `TestRealClusterEventsFilteredToNothing` | 造一个拉不到镜像的 Pod 让 kubelet 写 Warning，按 Type=Warning 过滤条数追上 kubectl；双击切到 Pods 标签、切命名空间并选中该 Pod | ✅ |
-| 18 | 指标图 | `TestRealClusterMetrics`：Docker 里跑真 `prom/prometheus:v3.6.0`，走 `/api/v1/query_range` | 本次读到 `4 CPU samples and 4 memory samples of kubelens-talker-…/talker, from http://127.0.0.1:55888`，画成两条曲线 | ✅（数据来源见 §3） |
+| 18 | 指标图（对象页） | `TestRealClusterMetricsWindows`：Docker 里跑真 `prom/prometheus:v3.6.0` + recording rules，走 `/api/v1/query_range` | Pod 页画出两个容器 + `pod` 汇总线 + 网络收发；requests/limits 参考线读自真 Pod spec（0.1 / 0.4 cores）；切到 1h 窗口后跨度 59–61 分钟、步长 60 s；`build/deep-pod-15m.png`、`deep-pod-1h.png` | ✅（曲线数值来源见 §3） |
+| 18b | 指标图（集群页 / Node 页 / 不可达） | 同上的真 Prometheus | 集群页：allocatable 8 核 / 16 GiB、Top Pod 与节点榜有数据；Node 页四张图有采样；指向 `127.0.0.1:1` 时显示 `The Prometheus did not answer` + `Try again`（`build/deep-cluster.png`、`deep-node.png`、`deep-unreachable.png`） | ✅（曲线数值来源见 §3） |
 | 19 | 右键菜单 | `TestRealClusterMenus`：真集群右键真 Pod、复制名字、打开删除对话框但不删 | 动作作用于点中的对象 | ✅ |
 | 20 | kubeconfig 多路径 | `TestRealClusterKubeconfigList` | 两个 kubeconfig 合并出 2 个 context，用第二个连上真集群取到 28 个 Pod | ✅ |
 | 21 | F5 重连 | `TestRealClusterReconnect` | 28 个 Pod 0.17 s 回来；状态栏显示 `connecting Ns` / `syncing` / `live` / `offline` | ✅ |
@@ -85,7 +86,7 @@
 | 1 万行表格 | `KUBELENS_PERF=1` 合成 10000 行（`ui.NewTester`，1440×900） | 首帧 **18.3 ms**；排序 1.5–6.1 ms；逐键过滤平均 **1.1 ms**、最差 3.1 ms；滚动 1000 帧 p50 **4.46** / p95 8.01 / p99 11.04 / 最差 **15.37 ms**，超 16 ms 帧 **0**；行本身 **213 B/行**（10000 行 2081 KiB），表格含帧缓冲 847 B/行 | 真集群上 1 万行同时在线（本机单节点调度不出 1 万个 Pod） |
 | 1000 Pod | 假 API server 喂 1000 个 Pod，**真的 client-go HTTP + informer + 表格** | 连接+list+synced **25.7 ms**、首帧 **19.3 ms**、管线内存 **2626 B/Pod**、1000 行排序 ≤0.6 ms、过滤平均 0.4 ms、突发 1000 个 ADDED 用 **9 帧**消化且最坏帧 **4.43 ms** | 真实控制面/etcd 在 1000 Pod 下的负载与会话行为 |
 | 多容器/日志流 | 测试里的脚本化流 + 真集群 `talker` 双容器 Pod | 分批交付（128 行或 50 ms）、暂停丢弃、切容器清空、previous 被拒 | 极端速率下的落盘/丢弃行为 |
-| 指标图数据 | Docker 跑真 `prom/prometheus:v3.6.0`，用 recording rule `label_replace` 造出目标 Pod 的 `container_*` 序列 | HTTP `/api/v1/query_range`、PromQL、时间戳解析、多 series 画图、错误/超时/空结果处理都是真的 | 本机集群没有 kubelet/cAdvisor 指标，所以曲线数值不是真容器用量 |
+| 指标图数据 | Docker 跑真 `prom/prometheus:v3.6.0`，用 recording rule 造出目标 Pod 两个容器、网络、Node 与 allocatable 的序列 | HTTP `/api/v1/query_range`、PromQL（含 `rate` / `sum by` / `topk` / label 过滤）、时间戳解析、多 series 与汇总线、参考线、切窗口、错误/超时/空结果/warnings 都是真的 | 本机集群没有 kubelet / cAdvisor / kube-state-metrics，所以曲线数值不是真容器用量；requests/limits 读自真 Pod spec，是真的 |
 | 10 个集群 | 临时 kubeconfig 的 10 个 context **全部指向同一个** `docker-desktop` | 窗口自身的连接 churn、标签/命名空间语义、watch 池、无连接泄漏（HTTP/2 那条真 bug 就是这么查出来的） | 10 个真实不同集群同时在线的带宽与内存 |
 
 ---
@@ -107,7 +108,7 @@
 
 ## 5. 已知边界（不是缺陷，是选择）
 
-- 指标只有 Pod / Node 的 CPU 与内存，时间窗固定 15 分钟；没有 requests/limits、网络、集群级图表。
+- 指标依赖 Prometheus；只有 Pod / Node 的对象页与集群页，没有更细的按容器/按进程视图；Node 的 allocatable 线需要 kube-state-metrics。
 - Attach 无 TTY，`vi`/`top` 不会重绘（attach 的固有语义）。
 - 端口转发只走 TCP；Service 转发到后端 Pod 端口，不是 nodePort。
 - 批量操作顺序执行、无中途取消（关掉对话框后继续，结束状态栏报结果）。
@@ -125,3 +126,24 @@
 3. **跨平台**：macOS/Linux 打包与验收，需要对应平台或 CI。
 
 **结论**：功能面可以发给同事试用——所有写操作都在真集群上验过，安装包真装真卸过。发之前必须说清"未签名、无自动更新"这两条，以及托盘图标需要人眼确认一次。
+
+---
+
+## 7. 追加：指标加深（1.1.0）
+
+1.0.0 交付后做的一轮指标加深，验收同样按三档标注。截图在 `build/deep-*.png`，用例 `TestRealClusterMetricsWindows`（需要 `KUBELENS_CLUSTER=1` 且本机有 Docker）。
+
+| 能力 | 怎么验的 | 证据 | 档 |
+|---|---|---|---|
+| 时间窗 15m / 1h / 6h / 24h | 离线用例 `TestTheWindowDecidesTheStepAndTheRhythm`（步长与节奏）、`TestAnotherWindowAsksAgainOverTheNewSpan`（换窗后步长 60 s、跨度一小时、写入配置）；真集群切到 1h 后再断言跨度 | 配置 `metricsWindow` 重启保留；`deep-pod-15m.png` 与 `deep-pod-1h.png` | ✅ |
+| requests / limits 参考线 | 真集群：`talker` Pod 的容器真的写了 50m/200m 与 32Mi/64Mi，页面从 Pod spec 求和 | 图例 `requested 0.100 cores` / `limit 0.400 cores`、`requested 64.0 MiB` / `limit 128.0 MiB`；两条虚线在图上 | ✅ |
+| 多容器按容器画 + 汇总 | 真集群两容器 Pod | CPU 两条容器线 + `pod` 汇总线，图例分别是 app / sidecar / pod | ✅ |
+| 网络收发 | 真集群 recording rule 造 `container_network_*` | `Network in` / `Network out` 两张图有采样（`deep-pod-15m.png`） | ⚠️（数值是造的，见 §3） |
+| Node 页 CPU/内存/网络 + allocatable | 真集群 recording rule 造 node-exporter 序列与 `kube_node_status_allocatable` | `deep-node.png`；无 kube-state-metrics 时不画 allocatable 线（离线用例 `TestAClusterWithoutAllocatableDrawsNoLine`） | ⚠️ |
+| 集群指标页 | 真集群同上的 Prometheus | `deep-cluster.png`：allocatable 8 核 / 16 GiB、Top 8 Pod（CPU 与内存）、节点 CPU 条形榜 | ⚠️ |
+| 未配 Prometheus / 不可达 | 离线 `TestTheMetricsPageSaysWhereToPointAPrometheus`、`TestTheClusterPageSaysWhereToPointAPrometheus`；真集群把地址指向 `127.0.0.1:1` | `deep-unreachable.png`：`The Prometheus did not answer` + 原文 + `Try again` | ✅ |
+| 部分查询失败 | 离线每个面板各自记录错误；全部失败才整页报错 | `metrics_view_test.go` 的 refused 用例 | ✅ |
+| Prometheus warnings | 离线 `TestWhatThePrometheusWarmedAboutIsShown` | 页面底部原样列出 warning | ✅ |
+| 刷新节奏随窗口 | 离线：15m→30 s、1h→1m、6h→2m、24h→5m；`TestTheMetricsPageAsksOnlyWhileItShows` | 页面底部显示 `refreshed every 1m` 等 | ✅ |
+
+数字：`just ci` 离线 **304 通过 / 34 跳过 / 0 失败**；真集群整套 **26 通过 / 3 跳过 / 0 失败（156.4 s）**；构建 **19.6 s**、`Kubelens.exe` **37.0 MiB**、安装包 **9.7 MiB**、真窗口工作集 **95.3 MB**（6/10/15 s，基线 96.0，无回归）；安装包真装真卸 **15/15**。

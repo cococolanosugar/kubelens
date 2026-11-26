@@ -39,11 +39,13 @@ Helm 的查找顺序：设置页里填的路径 → `KUBELENS_HELM` → `PATH` �
 - **标签页**：一个标签 = 一种资源 + 一个命名空间，各自记着自己的过滤、排序和详情；`Ctrl+T` 把键盘送进 Catalog 选新标签。
 - **过滤条**：名称/命名空间过滤、列设置、排序点表头；多选时这里换成批量操作条。
 - **Hotbar**：把常用资源+命名空间钉在底部，一键切过去。
-- **详情面板**：Overview / YAML（只读），Pod 还能看指标图。
+- **详情面板**：Overview / YAML（只读）；Pod 与 Node 还有 **Metrics** 页（CPU / 内存 / 网络，可切 15m / 1h / 6h / 24h，Pod 图上画 requests 与 limits 参考线）。
 - **Dock**（底部）：日志、终端、Attach、端口转发，都是标签，可以并存。
 - **右键菜单**：行上是查看/编辑/日志/终端/转发/扩缩容/重启/删除/复制，标签上能关，Catalog 上能钉到 Hotbar，空白处能刷新/新建/改列/切命名空间/开设置。`Shift+F10` 或菜单键等效。
 - **命令面板**（`Ctrl+K`）：跳资源、切 context/命名空间、开日志/终端/转发、刷新、开设置。
 - **事件页**：按类型/原因过滤，双击事件跳到它说的那个对象。
+- **集群指标**（侧栏 CLUSTER → Cluster metrics）：集群 CPU/内存用量与 allocatable 对照、Top 8 Pod（CPU 与内存各一张）、各节点 CPU 条形榜。
+
 - **Helm**：release 列表、values、Upgrade（dry run → 确认 → 写）、Rollback、History、Uninstall，以及 chart 仓库管理和从仓库安装新 release。全部走 `helm` CLI，不嵌 SDK。
 - **写操作**：删除、扩缩容、滚动重启、cordon/uncordon、YAML 编辑 → dry run → diff → server-side apply（冲突时可显式接管字段）、新建 9 种资源模板。每个都有确认对话框，删除和卸载要打名字。
 
@@ -97,7 +99,7 @@ Helm 的查找顺序：设置页里填的路径 → `KUBELENS_HELM` → `PATH` �
 - **没有代码签名**，SmartScreen 会拦一次；**没有自动更新**，升级要手动换安装包。
 - 只在 Windows 上打包验证过，macOS/Linux 没打包。
 - 托盘图标是否真的出现在通知区，自动化只能验到"关窗后进程还在、窗口不可见"，需要人眼看一眼。
-- 指标只有 Pod / Node 的 CPU 与内存，时间窗固定 15 分钟；没有 requests/limits、网络或集群级图表。
+- 指标依赖 Prometheus：集群里没有 Prometheus 就没有图；requests/limits 参考线读自 Pod spec，Node 的 allocatable 线需要 kube-state-metrics。
 - Attach 没有 TTY，`vi`/`top` 这类程序不会像在终端里那样重绘（这是 attach 的固有语义）。
 - 新建 release 用编辑器填 values，没有 chart values schema 表单。
 - Helm 的仓库认证/secret 配置未进界面（沿用 helm 自己的配置语义）。

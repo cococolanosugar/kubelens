@@ -521,24 +521,35 @@ Events 标签 ─► 表格（按最后发生时间倒序）
 ### 8.9 指标图（Prometheus）
 
 ```
-详情面板 ─► Metrics 标签（只有 Pod 与 Node 有）
-    │
-    ├─ 没配 Prometheus ─► 说明 + 配置文件路径 + KUBELENS_PROMETHEUS
-    └─ 每 30 秒、面板可见时才问 ─► POST 两问（CPU、内存）─► 后台 goroutine ─► channel ─► flush 主线程
-                                     └─ 失败 ─► 原样显示集群/代理的原话 + Try again
+详情面板 ─► Metrics 标签（只有 Pod 与 Node 有）        侧栏 CLUSTER ─► Cluster metrics 标签
+    │                                                      │
+    ├─ 没配 Prometheus ─► 说明 + 配置文件路径 + KUBELENS_PROMETHEUS（两个页面都是）
+    ├─ 窗口 15m / 1h / 6h / 24h（存 config.json 的 metricsWindow，两个页面共用）
+    └─ 按窗口自己的节奏问（15m→30s、1h→1m、6h→2m、24h→5m），面板可见时才问
+         └─ POST 一串 query_range ─► 后台 goroutine ─► channel ─► flush 主线程
+              └─ 失败 ─► 每张图说自己那张的原话，全部失败才整页报错 + Try again
 ```
 
-- **自己说 HTTP**（`internal/metrics`）：`/api/v1/query_range` 的 JSON，一个 5 秒超时的 `http.Client`，不进任何 Prometheus 客户端库——二进制已经 36 MB 了
-- PromQL（kubelet / node-exporter 的指标名，与 Lens 同源）：
-  - Pod CPU `rate(container_cpu_usage_seconds_total{namespace=…,pod=…,container!=""}[2m])`
-  - Pod 内存 `container_memory_working_set_bytes{namespace=…,pod=…,container!=""}`
-  - Node CPU `1 - avg by (instance) (rate(node_cpu_seconds_total{mode="idle",instance=~"<node>.*"}[2m]))`
+- **自己说 HTTP**（`internal/metrics`）：`/api/v1/query_range` 的 JSON，一个 5 秒超时的 `http.Client`，不进任何 Prometheus 客户端库——二进制已经 37 MB 了
+- **时间窗决定两件事**：采样步长（15m→15s、1h→1m、6h→5m、24h→15m，保证每张图几十个点）和刷新间隔（同上表）。`rate()` 的区间取 `max(2m, step)`：比步长还短的窗口会把同一次采样算两遍
+- PromQL（kubelet / node-exporter / kube-state-metrics 的指标名，与 Lens 同源）：
+  - Pod CPU `sum by (container) (rate(container_cpu_usage_seconds_total{namespace=…,pod=…,container!=""}[rate]))`
+  - Pod 内存 `sum by (container) (container_memory_working_set_bytes{…})`
+  - Pod 网络 `sum(rate(container_network_{receive,transmit}_bytes_total{…}[rate]))`
+  - Node CPU `sum by (instance) (rate(node_cpu_seconds_total{mode!="idle",instance=~"<node>.*"}[rate]))`（核数，不是比例：这样才和 allocatable 同一把尺）
   - Node 内存 `node_memory_MemTotal_bytes - node_memory_MemAvailable_bytes`
-- 一次只问一个请求，面板关掉就停；答案回来时若对象已经换了（或标签页关了）直接丢弃，`busy` 复位，不会卡住
-- 画图用 `ui/chart` 的 `Plot` + `Line` + `StrokePath`，纵轴 `Nice(4)` 的圆整刻度并按单位格式化（cores / MiB），横轴覆盖**实际返回的采样**,不是请求的窗口——Prometheus 只保留最近几分钟时不会画出一条贴在右边缘的线
-- 空结果画成「no samples in the last 15 minutes」而不是一条 0 线：没有数据与用量为 0 是两件事
+  - Node 网络 `sum by (instance) (rate(node_network_*_bytes_total{…,device!~"lo|veth.*|docker.*|br-.*|cni.*"}[rate]))`
+  - 参考线：`kube_node_status_allocatable{resource="cpu"|"memory"}`（没有 kube-state-metrics 时就没有这条线，不是画在 0 上）
+- **requests / limits**：从 Pod 自己的 spec 读（`Connection.PodContainers` 顺带带出 `resources`，按容器求和），CPU 统一换成核、内存换成字节；容器没写就是 0，也就是不画线——「没要求」和「要求为 0」不是一回事
+- **多容器**：每个容器一条线（图例就是容器名），超过一个容器再加一条 `pod` 汇总线（客户端按时间戳把各容器相加；步长相同所以时间戳对得齐）
+- 集群页（`kindClusterMetrics`，和 Helm 一样是 catalog 里没有 watch 的 kind）：集群 CPU/内存总量与 allocatable 参考线、Top 8 Pod（CPU 与内存各一张条形榜）、各节点 CPU 条形榜；条形用 Painter 画（`p.Fill` + 比例宽度），不引入新控件
+- **参考线超出用量 20 倍**时只写进图例（`allocatable (above this chart) 8.000 cores`）而不进纵轴：否则 0.037 核的线会被 8 核的线压成贴在坐标轴上的一条，看不清等于没画
+- 一次只问一个请求，面板关掉就停；答案回来时若对象、窗口或集群已换，直接丢弃，`busy` 复位，不会卡住
+- 画图用 `ui/chart` 的 `Plot` + `Line` + `StrokePath`，纵轴 `Nice(4)` 的圆整刻度并按单位格式化（cores / MiB / B·s⁻¹），横轴覆盖**实际返回的采样**而不是请求的窗口——Prometheus 只保留最近几分钟时不会画出一条贴在右边缘的线
+- 空结果按面板说「no CPU samples for this pod」之类的具体话，不画一条 0 线；Prometheus 的 `warnings` 原样列在页面底部（一条缺失的线是因为集群不保留这个指标，不是因为它等于 0）
 - 地址存 `internal/store`；`KUBELENS_PROMETHEUS` 环境变量优先，方便一次运行指向临时 Prometheus
-- 真集群验收：本机集群没有 kubelet 指标，测试用 Docker 起一个真 Prometheus（`prom/prometheus:v3.6.0`）扫自己，并用 recording rule 以 `label_replace` 造出该 Pod 名字的 `container_*` 序列——HTTP、PromQL、解析、画图全是真的，只有数据来源是 Prometheus 自己的计数器（`AGENTS.md` §7 有命令）
+- 真集群验收（`TestRealClusterMetricsWindows`，`build/deep-*.png`）：Docker 起真 `prom/prometheus:v3.6.0`，用 recording rule 造出 Pod 两个容器、网络、Node、allocatable 的序列，走真 HTTP 验证 Pod 页（两容器 + 汇总线 + requests/limits 读自 spec）、切窗口到 1h（步长与跨度都变）、集群页（容量 8 核 / 16 GiB、Top Pod、节点榜）、Node 页、以及指向一个不可达地址时的错误页。HTTP、PromQL、解析、画图全是真的，只有数值来源是造出来的序列（本机集群没有 kubelet/cAdvisor 指标）
+
 
 ### 8.10 Helm（v1.1）
 

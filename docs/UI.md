@@ -189,12 +189,15 @@ Clusters                          ← 集群列表（侧栏顶部）
 - 删除、YAML 编辑 → dry run → diff → apply 也走 dynamic client；Secret 不进通用表（值需要专门的安全视图）
 
 ### 4.12 指标（需 Prometheus）
-- 对象级图表：CPU 使用、内存使用（MVP 实现的是这两条；请求/限制与网络收发包留到对象级增强）
-- 时间窗：MVP 固定 15m（每 15s 一个采样点），面板可见时每 30 秒刷新一次；窗口选项（15m/1h/6h/24h）留到 P1
-- 图表只有 **Pod 与 Node** 的详情面板有（第三个标签「Metrics」，在 Overview / YAML 之后）；其他 kind 不给这个标签
-- 纵轴按单位取圆整刻度（cores / MiB），横轴覆盖实际返回的采样而不是请求的窗口
+- 对象级图表：CPU 使用、内存使用、网络收发四张；Pod 的 CPU/内存图上另画 **requests** 与 **limits** 虚线参考线（读自 Pod spec，按容器求和；容器没写就不画线）
+- 多容器 Pod：每个容器一条线，超过一个容器再加一条 `pod` 汇总线
+- 时间窗：15m / 1h / 6h / 24h 四档，选中的存在配置文件里、重启保留；步长与刷新间隔随窗口走（15m→15s/30s、1h→1m/1m、6h→5m/2m、24h→15m/5m）
+- 图表有 **Pod 与 Node** 的详情面板（第三个标签「Metrics」，在 Overview / YAML 之后）；另外侧栏 CLUSTER 下有 **Cluster metrics** 页：集群 CPU/内存用量与 allocatable 对照、Top 8 Pod（CPU 与内存）、各节点 CPU 条形榜
+- 纵轴按单位取圆整刻度（cores / MiB / B·s⁻¹），横轴覆盖实际返回的采样而不是请求的窗口
+- 参考线超出用量 20 倍时不进纵轴，只在图例里注明 `(above this chart)`：否则用量会被压成贴在坐标轴上的一条
 - **未配置 Prometheus 时**：显示配置引导（配置文件路径 + `KUBELENS_PROMETHEUS`），不报错，不影响其他功能
-- 集群有 Prometheus 但没有该指标时：显示 "no samples in the last 15 minutes"，不画一条 0 线——没有数据与用量为 0 不是一回事
+- 集群有 Prometheus 但没有该指标时：按面板说 "no CPU samples for this pod" 之类的具体话，不画一条 0 线——没有数据与用量为 0 不是一回事
+- Prometheus 返回的 `warnings` 原样列在页面底部
 
 ### 4.12.1 事件页
 - 过滤条在命名空间之后多两个下拉：**Type**（All types / Normal / Warning）与 **Reason**（当前行里出现过的原因，排序去重）
@@ -292,7 +295,7 @@ Clusters                          ← 集群列表（侧栏顶部）
 | 表格：ns 多选、搜索、自定义列 | ✅ | 列设置 MVP 就要有 |
 | 新建资源（模板） | ✅ | 9 种常见类型 |
 | 编辑 manifest + apply | ✅ **且带 diff 预览** | 比 Lens 多一步安全 |
-| Prometheus 指标 | ✅ MVP 有 Pod/Node 的 CPU 与内存曲线（15m） | 集群级图表与时间窗选项留 P1 |
+| Prometheus 指标 | ✅ Pod/Node 对象页（CPU、内存、网络 + requests/limits 参考线）与集群指标页（用量 vs allocatable、Top Pod、节点榜），时间窗 15m/1h/6h/24h | — |
 | CRD 浏览 | ✅ | printer columns |
 | 本地终端 | ✅ | |
 | Helm 管理 | ✅ v1.1 + v1.2（走 helm CLI） | releases 表、values、history、Upgrade（dry run → 确认 → 写，可按仓库选版本）、Rollback、Uninstall、Repositories 页、从仓库 Install 新 release；不嵌 helm SDK（DESIGN §8.10） |
@@ -466,6 +469,6 @@ status.ok / warn / danger / neutral
 - [ ] 无 RBAC 权限显示解释性空态
 - [ ] 日志暂停时不堆积、恢复后从恢复点继续；窗口落后被丢的行有痕迹（M4：容器重启分隔线）
 - [ ] 终端 `Ctrl+Shift+C` 复制、`Ctrl+Shift+V` 粘贴（M4 再做 `Ctrl+C` 开关）
-- [ ] 指标页未配置 Prometheus 时显示引导而非报错
+- [x] 指标页未配置 Prometheus 时显示引导而非报错
 - [ ] 深浅色切换无闪烁，对比度达标
 - [ ] 键盘走完全流程：切集群 → 找 Pod → 看日志 → 进终端 → 关闭

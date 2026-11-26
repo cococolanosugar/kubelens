@@ -164,10 +164,11 @@ KUBELENS_CLUSTER=1 KUBELENS_SHOT=build/real-crd.png mise exec -- go test ./inter
 # 活体 + 截图：造一个拉不到镜像的 Pod 让 kubelet 写 Warning → 事件页按类型过滤（数量对 kubectl）→
 # 双击该事件跳到它说的那个 Pod（命名空间与被选中的行都要对）
 KUBELENS_CLUSTER=1 KUBELENS_SHOT=build/real-events.png mise exec -- go test ./internal/app -run TestRealClusterEvents -v
-# 活体 + 截图：Docker 起真 Prometheus（扫自己 + recording rule 造出该 Pod 的 container_* 序列）→
-# 详情面板 Metrics 页经 HTTP 取 range query → 画出 CPU/内存曲线（本机集群没有 kubelet 指标，这就是
-# 「指标图有数据」的验收方式；没有 Docker 会自动 skip）
-KUBELENS_CLUSTER=1 KUBELENS_SHOT=build/real-metrics.png mise exec -- go test ./internal/app -run TestRealClusterMetrics -v
+# 活体 + 截图：Docker 起真 Prometheus（扫自己 + recording rule 造出 Pod 两容器/网络/Node/allocatable）→
+# 详情面板 Metrics 页与集群指标页经 HTTP 取 range query → 画曲线、requests/limits 参考线、切窗口、
+# 集群 Top Pod / 节点榜、不可达地址的错误页（本机集群没有 kubelet 指标，这就是「指标图有数据」的验收方式；
+# 没有 Docker 会自动 skip）。整轮约 66 s（其中 60 s 等 recording rule 攒够采样点）
+KUBELENS_CLUSTER=1 KUBELENS_SHOT=build/deep mise exec -- go test ./internal/app -run TestRealClusterMetricsWindows -v
 # 活体 + 截图：真 helm 在自建命名空间装本地 chart → 表格 revision 1 → 面板读到 values → 坏 values 的 dry run 被拒
 # （显示 helm 原话）→ 好 values 的 dry run 渲染出 ConfigMap → 写（集群里变绿、revision 2）→ history →
 # 回滚到 1（revision 3、变蓝）→ 打错名字不放行 → 打对卸载 → 表格与 helm list 都空。只碰自己装的 release
@@ -275,7 +276,7 @@ KUBELENS_CLUSTER=1 mise exec -- go test ./internal/app -run TestRealClusterAttac
 - **M3 已完成（通用化）**：M3a CRD 通用表 + `additionalPrinterColumns`；M3b informer 缓存池（6 槽 LRU）；M3c 多标签页 / 托盘 / 快捷键 / 关窗进托盘；M3d 本地偏好（`internal/store`）、事件页（类型/原因过滤 + 跳到对象）、指标图（`internal/metrics` 直连 Prometheus HTTP API + `ui/chart`）。
   - `internal/store`：`%APPDATA%\Kubelens\config.json`，异步原子写、塌缩快照、坏文件改名留证；**不用 SQLite**（DESIGN §9 第 2 条）。
   - 事件页：行的 `objectkind/objectapi/objectname/objectnamespace` 供跳转；kind 不在目录里（如 ReplicaSet）就打开事件本身并说明；等对象最多 5 秒。
-  - 指标：只给 Pod / Node；面板可见时每 30 秒问一次，面板关了就不问；空数据显示「no samples」，不画 0 线；地址 `prometheusUrl` 或 `KUBELENS_PROMETHEUS`。
+  - 指标：Pod / Node 的对象页（CPU、内存、网络；Pod 图另有 requests/limits 虚线，读自 Pod spec）+ 侧栏 CLUSTER 下的 Cluster metrics 页（用量 vs allocatable、Top Pod、节点榜）。窗口 15m/1h/6h/24h 存 `metricsWindow`，步长与刷新间隔随窗口走（15m→15s/30s、1h→1m/1m、6h→5m/2m、24h→15m/5m）；面板可见时才问，关了就不问；空数据按面板说具体话、不画 0 线；参考线超过用量 20 倍时只写图例不进纵轴；地址 `prometheusUrl` 或 `KUBELENS_PROMETHEUS`。
 - **实测**（M4a 后，2026-11-26）：
   - 包体：`go tool mygo build` → `Kubelens.exe` **39,075,840 B（37.3 MiB）** + 安装包 **10,165,580 B（9.7 MiB）** + `ghostty-vt.dll` 2.1 MiB。`mygo build` 已带 `-s -w -trimpath`（未裁剪的构建 55.1 MB）。到不了 <30 MB 的原因见 DESIGN §10.2：`k8s.io/api` 符号 7.32 MB，而我们只用到 core/apps/batch/networking/autoscaling 共 2.88 MB。**v1.1 试过分组 typed client，只省 0.7 MiB 且所有 API 组仍在**——client-go 的每个生成 client 自己 import `kubernetes/scheme`，那会把每个组都注册进来；已回退，别再试这条路。
   - 内存：连上 `docker-desktop` 工作集 **95.5 MB**（v1.1 行紧凑化后 95.2 MB），空 kubeconfig（无集群）90.9 MB；差 4.6 MB 是 client-go/discovery/缓存行。`GOGC=50/20` 无变化（95.9/95.8 MB），后备缓冲 19.8 MB 是固有开销。DESIGN §10 的 100 MB 线仍有余量。
