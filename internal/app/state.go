@@ -110,6 +110,9 @@ type State struct {
 	// connectedAt is when the cluster answered, so the window can tell a
 	// cluster that is still listing from one that never will.
 	connectedAt time.Time
+	// connectingAt is when the dial of the context shown started, so the status
+	// bar can say how long it has been trying rather than "connecting" forever.
+	connectingAt time.Time
 
 	// The namespace choices of this cluster, shared by every tab; the choice
 	// of one tab lives in its viewState.
@@ -632,6 +635,7 @@ func (s *State) connect(name string) {
 		s.src = nil
 	}
 	s.phase, s.connErr = phaseConnecting, ""
+	s.connectingAt = time.Now()
 	// The metrics of the cluster left behind are not the new one's.
 	s.forgetMetrics()
 	// The namespace this context was left on, in the tab the window shows; a
@@ -666,6 +670,20 @@ func (s *State) connect(name string) {
 		// idle window costs what it shows rather than what it read on the way.
 		debug.FreeOSMemory()
 	}()
+}
+
+// reconnect dials the context shown again, as F5 does: a watch that stopped, a
+// list that failed and a laptop that slept all leave a window that looks live
+// and reads nothing, and starting the connection over is the way back.
+func (s *State) reconnect() {
+	if s.active == "" {
+		s.status = "no context to reconnect to"
+		return
+	}
+	s.connect(s.active)
+	// connect names the context it dials; a reconnect says it is one, so a
+	// person who pressed F5 reads that the window heard them.
+	s.status = "reconnecting to " + s.active + "…"
 }
 
 // applyDial takes what a background dial brought.

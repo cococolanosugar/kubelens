@@ -35,6 +35,12 @@ func (s *State) shortcuts(c *ui.Context) {
 	if s.paletteOpen {
 		return
 	}
+	// F5 starts the connection over: the watch that stopped and the list that
+	// failed both look like an empty table until it does.
+	if c.Shortcut(0, ui.KeyF5) {
+		s.reconnect()
+		return
+	}
 	// Tabs. The Shift variants come first: Ctrl+Shift+Tab is not Ctrl+Tab.
 	if c.Shortcut(ui.Ctrl|ui.Shift, ui.KeyTab) || c.Shortcut(ui.Ctrl, ui.KeyPageUp) {
 		s.cycleView(-1)

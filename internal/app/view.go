@@ -513,6 +513,7 @@ func (s *State) connectError(c *ui.Context) {
 	ui.Column(c).Grow(1).AlignItems(ui.Center).Justify(ui.Center).Gap(10).Padding(40).Children(func() {
 		ui.Text(c, "Could not reach "+s.active).FontSize(14).Bold().TextColor(t.Danger)
 		ui.Text(c, s.connErr).FontSize(12).TextColor(t.TextMuted).MaxWidth(560)
+		ui.Text(c, "F5 starts the connection over.").FontSize(11).TextColor(t.TextMuted)
 		if ui.Button(c, "Try again").Clicked() {
 			s.connect(s.active)
 		}
@@ -534,12 +535,23 @@ func (s *State) statusBar(c *ui.Context) {
 	})
 }
 
-// phaseName is the connection state as the status bar says it.
+// phaseName is the connection state as the status bar says it: the stage the
+// connection is really in, rather than "connecting" for as long as it takes.
 func (s *State) phaseName() string {
 	switch s.phase {
 	case phaseConnecting:
+		// The dial, the namespace list and the informers started are one step in
+		// client-go's Connect: the window says how long it has been on it rather
+		// than inventing stages it cannot see.
+		if waited := time.Since(s.connectingAt); waited >= time.Second {
+			return fmt.Sprintf("connecting %ds", int(waited.Seconds()))
+		}
 		return "connecting"
 	case phaseLive:
+		if !s.synced() {
+			// The connection is up; the cache is still listing.
+			return "syncing"
+		}
 		return "live"
 	case phaseError:
 		return "offline"

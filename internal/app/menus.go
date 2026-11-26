@@ -259,6 +259,9 @@ func (s *State) tableMenu(m *ui.Menu) {
 	} else {
 		s.menuItem(m, "Create…", !live, 0, 0, func(c *ui.Context) { s.openCreate() })
 	}
+	// Reconnecting reads the cluster again from scratch: the table keeps what
+	// it has until the new connection lists.
+	s.menuItem(m, "Reconnect", s.active == "", 0, ui.KeyF5, func(c *ui.Context) { s.reconnect() })
 	m.Separator()
 	m.Submenu("Columns", func(m *ui.Menu) { s.columnItems(m) })
 	m.Submenu("Namespace", func(m *ui.Menu) {

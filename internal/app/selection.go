@@ -32,14 +32,14 @@ const listBatch = 20
 // thread: which object it reached, how many are done, and what the cluster said
 // about it.
 type batchProgress struct {
-	gen      int
-	verb     string
-	done     int
-	total    int
+	gen       int
+	verb      string
+	done      int
+	total     int
 	namespace string
-	name     string
-	err      error
-	finished bool
+	name      string
+	err       error
+	finished  bool
 }
 
 // chosenRows returns the rows the choice holds, in the order the table shows
