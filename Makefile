@@ -6,7 +6,7 @@
 SHELL := sh
 .DEFAULT_GOAL := help
 
-.PHONY: help toolchain bootstrap dev run build doctor test vet fmt fmt-check ci clean
+.PHONY: help toolchain bootstrap dev run build build-app signing-cert feed doctor test vet fmt fmt-check ci clean
 
 help: ## 列出所有目标
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-12s %s\n", $$1, $$2}'
@@ -28,8 +28,17 @@ dev: ## 开发模式（热重启）
 run: ## 直接运行
 	go run .
 
-build: ## 构建安装包（产物在 build/）
-	go tool mygo build
+build: ## 构建安装包并签名（产物在 build/）
+	pwsh -NoProfile -File tools/build-signed.ps1
+
+build-app: ## 只要应用与安装包，不跑 NSIS 安装程序
+	pwsh -NoProfile -File tools/build-signed.ps1 -SkipInstaller
+
+signing-cert: ## 生成/查看自签代码签名证书
+	pwsh -NoProfile -File tools/new-signing-cert.ps1
+
+feed: ## 本地更新源（配合 KUBELENS_UPDATE_URL）
+	go run ./tools/feedserver -dir build/feed -addr 127.0.0.1:18080
 
 doctor: ## 检查本机开发环境
 	go tool mygo doctor

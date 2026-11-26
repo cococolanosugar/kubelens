@@ -25,8 +25,12 @@ func SelfTest(mode string) error {
 		return selfTestGhostty()
 	case "exec":
 		return selfTestExec()
+	case "version":
+		return selfTestVersion()
+	case "update":
+		return selfTestUpdate()
 	}
-	return fmt.Errorf("KUBELENS_SELFTEST=%s is not a check: ghostty or exec", mode)
+	return fmt.Errorf("KUBELENS_SELFTEST=%s is not a check: ghostty, exec, version or update", mode)
 }
 
 // selfTestGhostty loads libghostty-vt the way the dock's terminal loads it, and

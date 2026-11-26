@@ -1,11 +1,17 @@
 {
   "name": "Kubelens",
   "identifier": "com.example.kubelens",
-  "version": "1.8.0",
+  "version": "1.9.0",
   "out": "build",
+  "updates": {
+    "publicKey": "AQcpugylHpyJUh30mrrpKTrO1y/KKIkkMyYaUk0OCdU=",
+    "url": "https://updates.kubelens.invalid/kubelens",
+    "privateKey": "build/signing/mygo-update.key",
+    "deltas": 3
+  },
+  "windows": {
+    "certificate": "build/signing/kubelens-codesign.pfx"
+  },
   "ios": { "minimumSystemVersion": "17.0" },
   "android": { "minSdk": 26 }
 }
-
-
-

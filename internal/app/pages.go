@@ -292,8 +292,11 @@ func (s *State) settingsBody(c *ui.Context) {
 	}
 
 	ui.Divider(c)
+	s.updatesSection(c)
+
+	ui.Divider(c)
 	s.pageSection(c, "ABOUT")
-	s.pageField(c, "Version", version)
+	s.pageField(c, "Version", s.buildVersion())
 }
 
 // keyHelp is the keys the page lists, as docs/UI.md §6.1 names them.

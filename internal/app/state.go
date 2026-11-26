@@ -308,6 +308,22 @@ type State struct {
 	promTestOK   bool
 	promTests    chan promTest
 
+	// The update page: the shell's updater, the version this build runs, the
+	// newer one a check found, and the answers the background brings on the
+	// channels of their own.
+	updater         Updater
+	version         string
+	updateChecks    chan updateCheckResult
+	updateTicks     chan updateTick
+	updateInstalls  chan updateInstallResult
+	updatePending   PendingUpdate
+	updatePhase     string
+	updateVersion   string
+	updateNotes     string
+	updateErr       string
+	updatePct       float64
+	updateCheckedAt time.Time
+
 	// queued holds what a context menu chose: its items run between frames,
 	// after the frame that built the menu, so nothing moves while it draws.
 	queued []func(c *ui.Context)
@@ -528,6 +544,9 @@ func newState(load func() ([]kube.Context, string, error), dial Fetcher) *State 
 		metricAsk:      make(chan metricAnswer, 2),
 		clusterAsk:     make(chan clusterAnswer, 2),
 		promTests:      make(chan promTest, 2),
+		updateChecks:   make(chan updateCheckResult, 2),
+		updateTicks:    make(chan updateTick, 8),
+		updateInstalls: make(chan updateInstallResult, 2),
 		helmAnswers:    make(chan helmAnswer, 16),
 		helmValues:     map[string]string{},
 		rolloutAnswers: make(chan rolloutAnswer, 4),
@@ -951,6 +970,7 @@ func (s *State) flush() {
 		}
 	}
 	s.flushPromTests()
+	s.flushUpdates()
 	s.flushHelm()
 	s.flushRollout()
 	// The Helm releases come from helm rather than from the watch: taking the

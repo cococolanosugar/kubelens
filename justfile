@@ -36,9 +36,22 @@ dev:
 run:
     go run .
 
-# 构建安装包，产物在 build/
+# 构建安装包，产物在 build/：Windows 上先备好自签证书与更新密钥（build/signing/，
+# 不进仓库），再签名 exe、dll 与安装包，最后核对签名者指纹
 build:
-    go tool mygo build
+    pwsh -NoProfile -File tools/build-signed.ps1
+
+# 只要应用与安装包，不跑 NSIS 安装程序（用 -skip-installer）
+build-app:
+    pwsh -NoProfile -File tools/build-signed.ps1 -SkipInstaller
+
+# 只生成/查看自签代码签名证书（同事要导入的 .cer 也在 build/signing/）
+signing-cert:
+    pwsh -NoProfile -File tools/new-signing-cert.ps1
+
+# 本地更新源：把 build/feed 里的更新文件用 HTTP 供出来，配合 KUBELENS_UPDATE_URL
+feed:
+    go run ./tools/feedserver -dir build/feed -addr 127.0.0.1:18080
 
 # 检查本机开发环境（Go、编译器、签名工具等）
 doctor:

@@ -271,6 +271,7 @@ func (s *State) paletteCommands() []paletteCommand {
 	}
 	cmds = append(cmds,
 		paletteCommand{id: "action:settings", title: "Settings…", hint: "Ctrl+,", run: func() { s.openSettings() }},
+		paletteCommand{id: "action:update", title: "Check for updates…", hint: "a newer Kubelens", run: func() { s.CheckForUpdatesNow() }},
 		paletteCommand{id: "action:dock", title: "Toggle the dock", hint: "Ctrl+J", run: func() { s.toggleDock() }},
 		paletteCommand{id: "action:closetab", title: "Close the tab", hint: "Ctrl+W", run: func() { s.closeView(s.tabIdx) }},
 	)
