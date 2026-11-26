@@ -163,6 +163,11 @@ func (s *State) applyHelmAnswer(a helmAnswer) {
 		s.helmReleases = a.releases
 		s.forgetHelmValues(a.releases)
 		s.rowsDirty = true
+		// The filter changed while this list was in flight: what came back is
+		// another namespace's releases, so the tab asks again.
+		if s.kind == kindHelm && s.helmListedFor != s.helmListNamespace() {
+			s.loadHelm(false)
+		}
 
 	case helmValued:
 		if a.err != nil {
