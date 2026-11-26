@@ -169,6 +169,26 @@ func (s *State) settingsPage(c *ui.Context) {
 // settingsBody is what the page scrolls through.
 func (s *State) settingsBody(c *ui.Context) {
 	t := c.Theme()
+	// The appearance comes first: it is what the rest of the page is drawn in.
+	s.pageSection(c, "APPEARANCE")
+	ui.Text(c, "The theme the window draws in. While it follows the system's appearance, "+
+		"a light desktop gets Paper and a dark one Graphite.").
+		FontSize(11).TextColor(t.TextMuted).MaxWidth(480)
+	pick := themeIndex(s.themeChoice)
+	// The window follows the system until the preset is chosen by hand: a click
+	// on one of the three is a person saying which light it wants.
+	if ui.Segmented(c, &pick, "Paper", "Graphite", "Slate").Changed() {
+		s.themeChoice = themeChoices[pick]
+		s.followSystem = false
+		s.persist()
+	}
+	follow := s.followSystem
+	if ui.Toggle(c, &follow, "Follow the system's light or dark appearance").Changed() {
+		s.followSystem = follow
+		s.persist()
+	}
+
+	ui.Divider(c)
 	s.pageSection(c, "METRICS")
 	ui.Text(c, "The Metrics tab reads a pod's or a node's CPU and memory from a Prometheus over its HTTP API. "+
 		"Nothing else in the window needs one.").FontSize(11).TextColor(t.TextMuted).MaxWidth(480)

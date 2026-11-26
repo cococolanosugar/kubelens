@@ -297,6 +297,11 @@ type State struct {
 	onboardProm string
 	onboardErr  string
 
+	// The appearance the window draws in (theme.go): the preset chosen in the
+	// settings page, and whether the system's light or dark decides for it.
+	themeChoice  themeChoice
+	followSystem bool
+
 	// The settings page: whether it is open, the Prometheus typed into it and
 	// what testing that address answered, from the background.
 	settingsOpen bool
@@ -557,6 +562,7 @@ func newState(load func() ([]kube.Context, string, error), dial Fetcher) *State 
 		savedNS:        map[string]string{},
 	}
 	s.nsOptions = []string{allNamespaces}
+	s.themeChoice, s.followSystem = themePaper, true
 	s.views, s.tabIdx = newViews(), 0
 	s.viewState = s.views[0]
 	s.splitPct, s.lastSplitPct = 50, 50

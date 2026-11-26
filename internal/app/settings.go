@@ -17,6 +17,11 @@ import (
 // Nothing here may fail: a settings file that is old, partial or gone is a
 // window that starts with less memory than it had, not one that cannot open.
 func (s *State) useSettings(cfg store.Config) {
+	// The appearance first: every page below is drawn in the theme it picks.
+	s.themeChoice = themeNamed(cfg.Theme)
+	if cfg.FollowSystem != nil {
+		s.followSystem = *cfg.FollowSystem
+	}
 	// The kubeconfig files come first: every context below is read from them.
 	// A list the window kept makes it read what it read last run, rather than
 	// whatever the environment named.
@@ -138,6 +143,8 @@ func (s *State) settings() store.Config {
 		RecentCommands: append([]string(nil), s.recentCommands...),
 		Split:          s.split,
 		SplitPct:       s.splitPct,
+		Theme:          string(s.themeChoice),
+		FollowSystem:   &s.followSystem,
 	}
 	if len(s.pins) > 0 {
 		pins := make(map[string][]store.Pin, len(s.pins))

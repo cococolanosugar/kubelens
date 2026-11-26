@@ -54,6 +54,12 @@ type Config struct {
 	// Onboarded says the window was opened before, and its first run's welcome
 	// page was answered: a file without it is a first run.
 	Onboarded bool `json:"onboarded,omitempty"`
+	// Theme is the appearance the window draws in: "paper", "graphite" or
+	// "slate"; empty is paper, the light preset.
+	Theme string `json:"theme,omitempty"`
+	// FollowSystem picks the dark or the light preset from the system's
+	// appearance while it is true. A file without it follows the system.
+	FollowSystem *bool `json:"followSystem,omitempty"`
 	// Kubeconfigs are the kubeconfig files the window reads, in the order it
 	// reads them, as kubectl reads KUBECONFIG: empty means the default of the
 	// machine.

@@ -16,6 +16,10 @@ import (
 // that outlives the frame. What the background brought is applied here, at the
 // top, so the frame shows it at once.
 func (s *State) View(c *ui.Context) {
+	// The appearance (theme.go): the preset the settings page keeps, or the
+	// light or dark one the system's own appearance asks for while the window
+	// follows it. The default theme's Dark is read before it is replaced.
+	c.SetTheme(s.currentTheme(c.Theme().Dark))
 	// A frame that panicked is a page, not a dead window: the report is on
 	// disk and the window says where (crash.go).
 	if s.crashShown {
@@ -95,15 +99,46 @@ func (s *State) View(c *ui.Context) {
 // hint.
 func (s *State) titleBar(c *ui.Context) {
 	t := c.Theme()
-	ui.Row(c).Padding(9, 14).Gap(10).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, "Kubelens").Bold().FontSize(15)
-		ui.Text(c, s.clusterLine()).FontSize(11).TextColor(t.TextMuted).SingleLine()
+	ui.Row(c).Padding(10, 16).Gap(10).AlignItems(ui.Center).Background(t.Surface).Children(func() {
+		// The mark: a small rounded square of the accent, so the window has a
+		// face rather than a line of text.
+		ui.Box(c).Size(14, 14).Radius(4).Background(t.Accent)
+		ui.Text(c, "Kubelens").Bold().FontSize(14)
+		ui.Text(c, "·").FontSize(12).TextColor(t.Border)
+		// The context is where the keyboard's work happens: it sits with the
+		// name, muted, and the server follows it only once one answers.
+		ui.Text(c, s.clusterName()).FontSize(12).TextColor(t.Text).SingleLine()
+		if server := s.clusterServer(); server != "" {
+			ui.Text(c, server).FontSize(11).TextColor(t.TextMuted).SingleLine()
+		}
 		ui.Spacer(c)
+		ui.Text(c, "Ctrl+K").FontSize(10).TextColor(t.TextMuted).Padding(0, 6)
 		if ui.Button(c, "Settings").Tooltip("Where the metrics read from, where this window keeps its state, and the keys (Ctrl+,)").
 			Clicked() {
 			s.openSettings()
 		}
 	})
+}
+
+// clusterName is the active context alone, for the title bar's own line.
+func (s *State) clusterName() string {
+	if s.active == "" {
+		return "no context"
+	}
+	return s.active
+}
+
+// clusterServer is the active context's server, once one answered.
+func (s *State) clusterServer() string {
+	for _, ctx := range s.contexts {
+		if ctx.Name != s.active {
+			continue
+		}
+		if s.phase == phaseLive {
+			return ctx.Server
+		}
+	}
+	return ""
 }
 
 // clusterLine names the context and, once it answers, its server.
@@ -131,7 +166,8 @@ const sidebarWidth float32 = 240
 func (s *State) sidebar(c *ui.Context) {
 	t := c.Theme()
 	ui.Column(c).Width(sidebarWidth).Shrink(0).FillHeight().Background(t.Surface).Children(func() {
-		ui.Text(c, "CLUSTERS").FontSize(10).Bold().TextColor(t.TextMuted).Padding(10, 14, 4, 14)
+		ui.Text(c, "CLUSTERS").FontSize(10).Bold().LetterSpacing(0.9).
+			TextColor(t.TextMuted).Padding(12, 14, 4, 14)
 		if s.contextErr != "" {
 			ui.Text(c, s.contextErr).FontSize(11).TextColor(t.Danger).Padding(2, 14)
 		} else {
@@ -163,8 +199,8 @@ func (s *State) catalog(c *ui.Context) {
 	t := c.Theme()
 	for i := range s.groups {
 		group := &s.groups[i]
-		ui.Text(c, strings.ToUpper(group.name)).FontSize(10).Bold().
-			TextColor(t.TextMuted).Padding(10, 14, 4, 14)
+		ui.Text(c, strings.ToUpper(group.name)).FontSize(10).Bold().LetterSpacing(0.9).
+			TextColor(t.TextMuted).Padding(12, 14, 4, 14)
 		list := ui.List(c, &group.list, len(group.kinds), func(j int) { s.kindRow(c, group, j) })
 		if i == 0 && s.focusCatalog {
 			// Ctrl+T put the keyboard here: an arrow or a click then opens
@@ -188,13 +224,27 @@ func (s *State) kindRow(c *ui.Context, group *kindGroup, j int) {
 		return
 	}
 	kind := group.kinds[j]
-	text := ui.Text(c, kind.Name).FontSize(13).Padding(4, 14).SingleLine()
-	if kind.Name == s.kind {
-		text.FontWeight(600)
+	chosen := kind.Name == s.kind
+	t := c.Theme()
+	row := ui.Row(c).FillWidth().AlignItems(ui.Center)
+	if chosen {
+		// A list paints its chosen row in the accent, whole. The row paints
+		// over that with a tint of it and an accent bar at the left edge, so a
+		// chosen kind reads as chosen without a block of saturated colour.
+		row = row.Background(tint(t.Surface, t.Accent, 0.15))
 	}
-	// The kind's own menu: opening it, and pinning it to the hotbar in the
-	// namespace the filter shows.
-	text.ContextMenu(func(m *ui.Menu) { s.kindMenu(m, group, j) })
+	row.Children(func() {
+		if chosen {
+			ui.Box(c).Width(2).FillHeight().Background(t.Accent)
+		}
+		text := ui.Text(c, kind.Name).FontSize(13).Padding(5, 14).SingleLine()
+		if chosen {
+			text.Bold().TextColor(t.Accent)
+		}
+		// The kind's own menu: opening it, and pinning it to the hotbar in the
+		// namespace the filter shows.
+		text.ContextMenu(func(m *ui.Menu) { s.kindMenu(m, group, j) })
+	})
 }
 
 // hotbar is the list of pinned shortcuts under the kinds: a kind in a
@@ -281,14 +331,25 @@ func (s *State) contextRow(c *ui.Context, i int) {
 	if active {
 		dot = phaseColor(t, s.phase)
 	}
-	row := ui.Row(c).Gap(8).AlignItems(ui.Center).Padding(5, 14).Children(func() {
-		ui.Text(c, "●").FontSize(9).TextColor(dot)
-		name := ui.Text(c, ctx.Name).FontSize(13).Grow(1).SingleLine()
+	row := ui.Row(c).FillWidth().AlignItems(ui.Center)
+	if active {
+		// As a chosen kind: the list paints the accent under the row, and the
+		// row paints a tint of it over that, with the accent at its left edge.
+		row = row.Background(tint(t.Surface, t.Accent, 0.15))
+	}
+	row.Children(func() {
 		if active {
-			name.TextColor(t.Text)
-		} else {
-			name.TextColor(t.TextMuted)
+			ui.Box(c).Width(2).FillHeight().Background(t.Accent)
 		}
+		ui.Row(c).Gap(8).AlignItems(ui.Center).Padding(5, 14).Children(func() {
+			ui.Text(c, "●").FontSize(9).TextColor(dot)
+			name := ui.Text(c, ctx.Name).FontSize(13).Grow(1).SingleLine()
+			if active {
+				name.TextColor(t.Accent).Bold()
+			} else {
+				name.TextColor(t.TextMuted)
+			}
+		})
 	})
 	if row.RowClicked() {
 		s.activate(i)
@@ -656,9 +717,15 @@ func (s *State) connectError(c *ui.Context) {
 // statusBar is the thin line at the bottom: connection state and counts.
 func (s *State) statusBar(c *ui.Context) {
 	t := c.Theme()
-	ui.Row(c).Padding(4, 12).Gap(6).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, "●").FontSize(8).TextColor(phaseColor(t, s.phase))
-		line := s.phaseName() + " · " + s.contextName() + " · " + s.kind
+	ui.Row(c).Padding(5, 12).Gap(8).AlignItems(ui.Center).Background(t.Surface).Children(func() {
+		// The connection state is a badge: a dot and its word on a pill, so that
+		// live, syncing and offline read at a glance along the bottom edge.
+		ui.Row(c).Gap(6).AlignItems(ui.Center).Padding(2, 8).Radius(999).
+			Background(tint(t.Surface, t.Text, 0.06)).Children(func() {
+			ui.Text(c, "●").FontSize(7).TextColor(phaseColor(t, s.phase))
+			ui.Text(c, s.phaseName()).FontSize(10).TextColor(t.Text).SingleLine()
+		})
+		line := s.contextName() + " · " + s.kind
 		if s.phase == phaseLive {
 			line += fmt.Sprintf(" · %d %s", len(s.rows), strings.ToLower(s.kind))
 		}
