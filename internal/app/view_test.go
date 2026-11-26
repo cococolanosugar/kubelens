@@ -453,6 +453,7 @@ func TestColumnMenuHidesAColumn(t *testing.T) {
 // does, and checks that the watch, the rows and the columns follow.
 func TestSwitchingKindChangesTheTable(t *testing.T) {
 	s, d := testState(t)
+	expandCatalog(s)
 	tt := ui.NewTester(s.View, 1440, 900)
 
 	if err := tt.Click("Deployments"); err != nil {

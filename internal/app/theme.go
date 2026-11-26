@@ -170,3 +170,30 @@ func slateTheme() *ui.Theme {
 func tint(base, accent ui.Color, amount float32) ui.Color {
 	return base.Mix(accent, amount)
 }
+
+// selectionTheme is the theme the table's own subtree draws in (ui.Themed): a
+// copy of t whose accent is a tint of itself, because the list paints the row
+// it chose in the accent, whole, and mygo v0.10.0 has no per-row hook (a
+// table's CellsStyle paints chosen rows only while it chooses cells, which
+// would take the row clicks and keys the window relies on).
+//
+// So the row a person chose reads as a tint rather than as a block of
+// saturated colour, and the text on it keeps the ordinary text colour. The
+// focus ring keeps the real accent, since a tinted ring would disappear; the
+// sort arrow and the column edge take the tint, because they share the accent
+// field, which is the trade this version's API leaves.
+func selectionTheme(t *ui.Theme) *ui.Theme {
+	sel := *t
+	sel.Accent = tint(t.Surface, t.Accent, selectionTint)
+	sel.AccentHover = tint(t.Surface, t.Accent, selectionTint+0.06)
+	sel.AccentPressed = tint(t.Surface, t.Accent, selectionTint+0.12)
+	sel.AccentText = t.Text
+	sel.InactiveAccent = tint(t.Surface, t.Accent, selectionTint/1.7)
+	sel.Focus = t.Accent
+	return &sel
+}
+
+// selectionTint is how much of the accent fills a chosen row: enough that the
+// row reads as chosen at a glance, little enough that the name stays in its
+// own colour on Paper and the dark presets.
+const selectionTint float32 = 0.26

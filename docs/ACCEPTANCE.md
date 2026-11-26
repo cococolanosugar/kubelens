@@ -327,3 +327,25 @@
 | 离线 `just ci` | gofmt / `go vet` / `mygo vet` / 测试全绿（`internal/app` 3.1 s） |
 | 构建 | `tools/build-signed.ps1` 成功；`kubelens-setup-1.11.0-amd64.exe` 与 `Kubelens.exe` 签名者指纹 `E7C36C0D14ECEF280D4A519B0D1E4B827DFF416D` |
 | 截图 | `build/paper-full.png`、`build/graphite-full.png`（1440×900，Pods 选中行 + 详情 + Dock 日志） |
+
+## 18. 追加：选中行真实路径、可折叠目录树与内存构成（1.11.1，全部来自这次现跑）
+
+| 项目 | 怎么验的 | 证据 | 结论 |
+|---|---|---|---|
+| 选中行是淡底而不是整块强调色 | 整张表在 `ui.Themed` 的子树里构建，那份主题的 Accent 是 tint（26%）、`AccentText` 是正文色；名字列前 2px 真强调色竖条 | 截图 `build/paper-full.png`（聚焦）、`build/paper-full-unfocused.png`（失焦仍可分辨：208,212,225 → 228,230,237） | ✅ 真集群截图 |
+| 截图走真实选中路径 | `TestFullScreenShot` 用 `Tester.Click(行名)` 选中、`Enter` 开详情，并断言 `s.sel` 真的持有该行（只写 `rowIdx` 时控件不画选中，1.11.0 的截图正是因此不真实） | `real_shot_test.go` 的断言 + 三张新截图 | ✅ |
+| 目录树默认折叠 | `TestCatalogStartsFolded`：窗口打开时只有分组标题、无 kind 行；CLUSTERS 仍展开 | `build/catalog-folded.png` | ✅ 截图 + 测试 |
+| 点标题展开/收起 | `TestClickingAHeadingOpensAndFoldsIt`：点 `WORKLOADS` 出现 Deployments，再点收起 | `build/catalog-expanded.png` | ✅ 截图 + 测试 |
+| 展开状态持久化 | `TestCatalogHeadingsSurviveARestart`：`toggleGroup` 写进 `settings.expandedGroups`，同一设置文件的新窗口 `groupOpen` 为真 | 测试通过 | ✅ 逻辑 |
+| 折叠分组不进焦点顺序 | 折叠时不构建该分组的 `ui.List`（不是画出来再隐藏） | 代码 + `TestCatalogStartsFolded` 断言无 kind 行 | ✅ 逻辑 |
+| 跳到折叠分组里的 kind | `TestAFoldedGroupNamesTheKindItShows`：标题变成 `WORKLOADS · Deployments`，分组保持折叠（选择 (b)） | 测试通过 | ✅ 逻辑 |
+| `Ctrl+T` 键盘走查 | `TestCtrlTOpensTheGroupsForTheWalk`：走查期间分组展开、`settings` 未变 | 测试通过 | ✅ 逻辑 |
+| 内存构成 | `KUBELENS_CLUSTER=1 KUBELENS_MEMORY=1 go test ./internal/app -run TestMemoryBreakdown -v`（只读堆、不画帧） | 未连集群 2.11 MiB；+连接 0.64；+详情 0.21；+4 万行日志 4.63；+分屏 0.01 | ✅ 现测 |
+| 工作集对照 | 同一机器、同一构建脚本，改动前/后各构建一次 | **106.1 MB → 106.8 MB**（+0.7，噪声内）；都高于 100 MB 线，与 1.11.0 记的 97.8 MB 差约 9 MB，疑为显示缩放/GPU 合成差异 | ⚠️ 账上最紧的一项，需重新标定或真正优化 |
+
+**这一版的数字（1.11.1）**
+
+| 项目 | 数字 |
+|---|---|
+| 离线 `just ci` | gofmt / `go vet` / `mygo vet` / 测试全绿（`internal/app` 约 2.6 s） |
+| 截图 | `build/paper-full.png`、`build/graphite-full.png`、`build/paper-full-unfocused.png`、`build/catalog-folded.png`、`build/catalog-expanded.png` |

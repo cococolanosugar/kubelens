@@ -128,6 +128,12 @@ func (s *State) useSettings(cfg store.Config) {
 		s.split = true
 		s.restoreSplit()
 	}
+	// The catalog's headings the window was left open on; the rest start
+	// folded.
+	s.expanded = make(map[string]bool, len(cfg.ExpandedGroups))
+	for _, name := range cfg.ExpandedGroups {
+		s.expanded[name] = true
+	}
 }
 
 // settings is what the window hands the store after a change worth keeping.
@@ -145,6 +151,16 @@ func (s *State) settings() store.Config {
 		SplitPct:       s.splitPct,
 		Theme:          string(s.themeChoice),
 		FollowSystem:   &s.followSystem,
+	}
+	if len(s.expanded) > 0 {
+		names := make([]string, 0, len(s.expanded))
+		for name, open := range s.expanded {
+			if open {
+				names = append(names, name)
+			}
+		}
+		sort.Strings(names)
+		cfg.ExpandedGroups = names
 	}
 	if len(s.pins) > 0 {
 		pins := make(map[string][]store.Pin, len(s.pins))

@@ -182,6 +182,7 @@ func TestTabMenuClosesTheOtherTabs(t *testing.T) {
 // pinned to the hotbar from the catalog.
 func TestCatalogMenuPinsAKind(t *testing.T) {
 	s, _ := testState(t)
+	expandCatalog(s)
 	tt := ui.NewTester(s.View, 1440, 900)
 
 	if err := tt.RightClick("Deployments"); err != nil {

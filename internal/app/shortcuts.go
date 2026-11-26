@@ -92,8 +92,12 @@ func (s *State) shortcuts(c *ui.Context) {
 	}
 	if c.Shortcut(ui.Ctrl, ui.KeyT) {
 		// The kind of a new tab is the catalog's to say: the keyboard goes
-		// there, and a choice opens the tab as a click does.
+		// there, and a choice opens the tab as a click does. The keyboard can
+		// only walk a group that is open, so this walk unfolds the groups for
+		// as long as it lasts, without changing what a person folded: the
+		// settings keep what the headings were.
 		s.focusCatalog = true
+		s.catalogWalk = true
 		s.status = "choose a resource kind for a new tab"
 		return
 	}

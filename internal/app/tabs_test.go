@@ -21,6 +21,7 @@ func openKinds(t *testing.T, kinds ...string) *State {
 
 func TestCatalogClickOpensOneTabPerKind(t *testing.T) {
 	s, d := testState(t)
+	expandCatalog(s)
 	tt := ui.NewTester(s.View, 1440, 900)
 
 	if err := tt.Click("Deployments"); err != nil {

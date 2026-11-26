@@ -171,6 +171,11 @@ type State struct {
 	kinds  []kube.Kind
 	groups []kindGroup
 
+	// The catalog's headings a person opened, by name: a heading left out of it
+	// starts folded, so the sidebar is a list of groups rather than of every
+	// kind the cluster has (settings.go keeps them).
+	expanded map[string]bool
+
 	// Hotbar pins, by context: each is a kind in a namespace.
 	pins map[string][]Pin
 
@@ -306,6 +311,11 @@ type State struct {
 	themeChoice  themeChoice
 	followSystem bool
 
+	// selectionMark is the accent the window draws in before the table's own
+	// themed subtree tints it (theme.go): the bar in front of a chosen name is
+	// drawn in the real accent, which the tinted subtree would hide.
+	selectionMark ui.Color
+
 	// The settings page: whether it is open, the Prometheus typed into it and
 	// what testing that address answered, from the background.
 	settingsOpen bool
@@ -372,8 +382,11 @@ type State struct {
 
 	// focusFilter and focusCatalog ask the next frame to put the keyboard in
 	// the filter field or in the catalog, which Ctrl+F and Ctrl+T set.
+	// catalogWalk opens every catalog heading while the keyboard walks it,
+	// without touching what a person folded.
 	focusFilter  bool
 	focusCatalog bool
+	catalogWalk  bool
 
 	// The bottom dock: a tab per stream, the tab shown, whether the dock is
 	// open and whether it takes the window, and the share of the window the

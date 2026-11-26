@@ -84,6 +84,10 @@ Clusters                          ← 集群列表（侧栏顶部）
 ```
 
 - 分区标题用 API group 原名（`gateway.solo.io`），不另起 "CUSTOM RES." 汇总层：一个 group 一个分区，扫起来比 `<group>/<kind>` 的长条短标签快。
+- **默认折叠**：分组（WORKLOADS / NETWORK / CLUSTER / HELM 以及每个 CRD group）打开窗口时只显示标题与 ▾/▸ 指示，点标题展开或收起；CLUSTERS（context 列表）与 HOTBAR 不折叠——那是选集群与快捷入口的门，折起来会把人挡在外面
+- 展开状态按分组名存进配置文件（`expandedGroups`），展开过一次下次启动就还在；`Ctrl+T` 的键盘走查会临时打开全部分组（不写回设置）
+- 折叠的分组仍会说出自己藏着哪个 kind：标题显示成 `WORKLOADS · Deployments`，所以从 Hotbar / 命令面板 / 标签切到某个资源时，侧栏不会对它沉默
+- 折叠时该分组的列表不构建，键盘焦点顺序里没有它
 - 下方分区随集群变化（装/删 CRD 后重连即变），侧栏整体可滚动，Hotbar 始终在底部可见。
 - 只有 CRD 定义的资源会进侧栏；API server 自带的其余资源（ConfigMaps、Secrets 等）仍走各自规划中的分区，不靠 discovery 顺手加。
 
@@ -507,7 +511,7 @@ status.ok / warn / danger / neutral
 
 **对比度**（WCAG，正文 4.5:1、大字/次要 3:1）：Paper 正文对页面 13.6:1、次要 4.8:1；Graphite 正文 13.2:1、次要 6.6:1；Slate 正文 13.9:1、次要 6.9:1。三套的强调色对各自卡片面都在 4.5:1 以上，用作按钮底时 `AccentText` 取反色（Paper 白字、Graphite/Slate 近黑字）。
 
-**选中态**：`ui.Table` / `ui.List` 的选中行会用主题 Accent 整块填充（`ui.Selected`），我们不去改控件本身，而是在行内容上盖一层 `tint(Surface, Accent, 0.15)` 的不透明底并加 2px 强调色左缘条（侧栏的 context 行与 kind 行都是这套），所以选中是"淡填充 + 左条 + 强调色文字"，不是一块高饱和蓝。
+**选中态**：`ui.Table` / `ui.List` 的选中行会用主题 Accent 整块填充（`ui.Selected`，v0.10.0 没有 per-row 钩子）。侧栏的 context 行与 kind 行是自绘行，直接在行上铺 `tint(Surface, Accent, 0.15)` 并加 2px 强调色左缘条。表格行不行——行是控件画的，所以整张表在 `ui.Themed` 的子树里构建，那份主题把 Accent 换成它的 tint（26%）、`AccentText` 换成正文色，于是选中行是淡底 + 正文色文字；名字列前面另画 2px 真实强调色竖条（每行都留位、选中才上色，所以文字不会因为选中而左右跳）。窗口失焦时用同一 tint 的更淡版（约 12%），仍然看得清。副作用：表头的排序箭头与列宽拖拽边也用的是 Accent，在这份子树里一起变淡——这是 v0.10.0 单 Accent 字段的限制，已在 `DESIGN.md` 记录。
 
 **状态色**沿用主题的 `Success/Warning/Danger/TextMuted`；不靠颜色单独表意——状态点旁始终有文字（`Running` / `Pending` / `Terminating`）。
 

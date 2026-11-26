@@ -194,15 +194,39 @@ func (s *State) sidebar(c *ui.Context) {
 	})
 }
 
-// catalog lists the kinds the window browses, under their headings. Each group
-// is a list of its own, so the keyboard walks it, and one kind of the whole
-// catalog is chosen at a time.
+// catalog lists the kinds the window browses, under headings that fold: the
+// window opens with every group folded, so the sidebar is a list of groups
+// rather than of every kind a cluster with a few operators has. A heading a
+// person opened stays open across runs (settings.go), and one left folded
+// still says which of its kinds the window shows.
 func (s *State) catalog(c *ui.Context) {
 	t := c.Theme()
 	for i := range s.groups {
 		group := &s.groups[i]
-		ui.Text(c, strings.ToUpper(group.name)).FontSize(10).Bold().LetterSpacing(0.9).
-			TextColor(t.TextMuted).Padding(12, 14, 4, 14)
+		open := s.groupOpen(group.name) || s.catalogWalk
+		title := strings.ToUpper(group.name)
+		header := ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(6).
+			Padding(9, 12, 3, 12).
+			Label(title).
+			OnClick(func() { s.toggleGroup(group.name) })
+		header.Children(func() {
+			chevron := "▶"
+			if open {
+				chevron = "▼"
+			}
+			ui.Text(c, chevron).FontSize(8).TextColor(t.TextMuted)
+			shown := title
+			// A folded group names the kind the window shows, so a way to a
+			// kind from the hotbar, the palette or a tab never leaves the
+			// sidebar silent about where the person is.
+			if !open && groupHolds(group, s.kind) {
+				shown += " · " + s.kind
+			}
+			ui.Text(c, shown).FontSize(10).Bold().LetterSpacing(0.9).TextColor(t.TextMuted)
+		})
+		if !open {
+			continue
+		}
 		list := ui.List(c, &group.list, len(group.kinds), func(j int) { s.kindRow(c, group, j) })
 		if i == 0 && s.focusCatalog {
 			// Ctrl+T put the keyboard here: an arrow or a click then opens
@@ -215,9 +239,35 @@ func (s *State) catalog(c *ui.Context) {
 		// here, as the catalog does.
 		if group.idx != group.last {
 			group.last = group.idx
+			s.catalogWalk = false
 			s.openView(group.kinds[group.idx].Name, s.nsValue)
 		}
 	}
+}
+
+// groupOpen reports whether a catalog heading is open. A heading nothing says
+// is open starts folded: the catalog is long.
+func (s *State) groupOpen(name string) bool {
+	return s.expanded[name]
+}
+
+// toggleGroup opens or folds a catalog heading, and keeps it that way.
+func (s *State) toggleGroup(name string) {
+	if s.expanded == nil {
+		s.expanded = map[string]bool{}
+	}
+	s.expanded[name] = !s.expanded[name]
+	s.persist()
+}
+
+// groupHolds reports whether a group lists a kind, by its plural name.
+func groupHolds(group *kindGroup, kind string) bool {
+	for _, k := range group.kinds {
+		if k.Name == kind {
+			return true
+		}
+	}
+	return false
 }
 
 // kindRow shows one kind of the catalog, the chosen one in a heavier weight.
@@ -239,7 +289,7 @@ func (s *State) kindRow(c *ui.Context, group *kindGroup, j int) {
 		if chosen {
 			ui.Box(c).Width(2).FillHeight().Background(t.Accent)
 		}
-		text := ui.Text(c, kind.Name).FontSize(13).Padding(5, 14).SingleLine()
+		text := ui.Text(c, kind.Name).FontSize(13).Padding(5, 22).SingleLine()
 		if chosen {
 			text.Bold().TextColor(t.Accent)
 		}
@@ -667,35 +717,49 @@ func (s *State) table(c *ui.Context) {
 	// itself, are kept out of the table's width so that the column chosen last
 	// ends inside the window rather than under the edge or the bar.
 	submitted := false
+	// The list paints the row it chose in the accent, whole, and mygo v0.10.0
+	// gives a table no per-row hook, so the table builds in a copy of the theme
+	// whose accent is a tint of the real one (theme.go): the row reads as
+	// chosen rather than as a block of saturated colour. The bar in front of a
+	// chosen name keeps the real accent, taken here, before the copy hides it.
+	s.selectionMark = c.Theme().Accent
 	ui.Row(c).Grow(1).FillHeight().Padding(0, 0, 0, tableColumnChrome+tableEdgeInset).Children(func() {
-		// A double click or Enter opens the panel, as a single click only chooses
-		// the row: opening on every click would flash the panel as one scans.
-		//
-		// The menus are the table's: a right click on a cell asks the row's menu
-		// (CellMenu is given the row under the pointer), and the menu key on the
-		// focused table asks the menu of the row it chose, as mygo's tables do.
-		table := ui.Table(c, &s.rowList, columns, len(s.shown), func(row, col int) {
-			s.cell(c, row, columns[col].ID)
-		}).Grow(1).FillHeight()
-		// The menu key on the focused table asks the menu of the row it chose; a
-		// right click on a cell asks that row's, through rowList.CellMenu.
-		table.ContextMenu(func(m *ui.Menu) {
-			if s.rowIdx >= 0 && s.rowIdx < len(s.shown) {
-				s.rowMenu(m, s.rowIdx)
-				return
+		// Transparent keeps the page behind it: an opaque background here would
+		// be a layer of its own, which costs megabytes for a tint.
+		ui.Themed(c, selectionTheme(c.Theme())).Background(ui.Transparent).Grow(1).FillHeight().Children(func() {
+			// A double click or Enter opens the panel, as a single click only
+			// chooses the row: opening on every click would flash the panel as
+			// one scans.
+			//
+			// The menus are the table's: a right click on a cell asks the row's
+			// menu (CellMenu is given the row under the pointer), and the menu
+			// key on the focused table asks the menu of the row it chose, as
+			// mygo's tables do.
+			table := ui.Table(c, &s.rowList, columns, len(s.shown), func(row, col int) {
+				s.cell(c, row, columns[col].ID)
+			}).Grow(1).FillHeight()
+			// The menu key on the focused table asks the menu of the row it
+			// chose; a right click on a cell asks that row's, through
+			// rowList.CellMenu.
+			table.ContextMenu(func(m *ui.Menu) {
+				if s.rowIdx >= 0 && s.rowIdx < len(s.shown) {
+					s.rowMenu(m, s.rowIdx)
+					return
+				}
+				s.tableMenu(m)
+			})
+			if table.Submitted() {
+				submitted = true
+				if s.kind == kube.KindEvents {
+					// An event is a way to the object it is about rather than
+					// a thing to read: Enter and a double click both open that
+					// object.
+					s.jumpToObject()
+					return
+				}
+				s.openDetail()
 			}
-			s.tableMenu(m)
 		})
-		if table.Submitted() {
-			submitted = true
-			if s.kind == kube.KindEvents {
-				// An event is a way to the object it is about rather than a thing
-				// to read: Enter and a double click both open that object.
-				s.jumpToObject()
-				return
-			}
-			s.openDetail()
-		}
 	})
 	if submitted {
 		return
@@ -723,7 +787,16 @@ func (s *State) cell(c *ui.Context, row int, key string) {
 			ui.Text(c, value).FontSize(12).SingleLine()
 		})
 	case model.KeyName:
-		ui.Text(c, value).FontSize(12).FontWeight(550).SingleLine()
+		// The marker is drawn on every row, transparent unless the row is the
+		// chosen one, so that choosing a row moves no cell: the names keep one
+		// left edge whether or not one of them is chosen.
+		ui.Row(c).Gap(7).AlignItems(ui.Center).Children(func() {
+			bar := ui.Box(c).Width(2).Height(15).Radius(1)
+			if row == s.rowIdx {
+				bar.Background(s.selectionMark)
+			}
+			ui.Text(c, value).FontSize(12).FontWeight(550).SingleLine()
+		})
 	default:
 		ui.Text(c, value).FontSize(12).SingleLine()
 	}

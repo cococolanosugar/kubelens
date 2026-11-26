@@ -677,6 +677,23 @@ drawPane(i)    i 是当前 pane → 直接画
 - **键盘移动标签（v1.8）**：`Ctrl+Shift+←/→` 把当前标签移到另一个 pane 的末尾，等价于拖到对侧标签条（含「目标已有同资源就合并」「源 pane 变空就合回一个 pane」）；单 pane 时状态栏说明要先 `Ctrl+\`。命令面板里有同名命令（`action:movetab`），只在分屏时出现。
 - 实测：`TestRealClusterSplitPanes`（Pods 与 Deployments 各一 pane，行数与 client-go 直接列出来的相同、池里 2–4 条 watch、过滤互不影响）；分屏启动工作集 **95.5 MB**（与不分屏时同级）；截图 `build/v16-split.png`、`build/v17-narrow.png`、`build/v18-narrow.png`（900 DIP 单 pane：六列完整）、`build/v18-narrow-wide.png`（1440：七列）、`build/v18-narrow-move.png`（键盘移标签后的两个 pane）。
 
+### 8.14 选中行的淡底与可折叠的 Catalog（v1.11.1）
+
+**表格的选中行为什么不直接改控件。** `ui.Table` / `ui.List` 用 `ui.Selected` 把选中行整块填成主题 Accent，v0.10.0 没有 per-row 的样式钩子（`CellsStyle` 只在 `CellSelect` 下生效，那会把行点击改成单元格游标，窗口的多选、Enter 开详情都会跟着变）。所以整张表在 `ui.Themed(c, selectionTheme(c.Theme()))` 的子树里构建：那份主题把 `Accent` 换成它自己的 tint（26%）、`AccentText` 换成正文色、`InactiveAccent` 换成更淡的 tint（约 12%），`Focus` 保留真强调色。于是
+
+- 选中行 = 淡底 + 正文色文字，不再是整块饱和色，也不会整行反白；
+- 名字列前面另画 2px 真实强调色竖条：每行都留出这个位置，选中才上色，所以选中不会让文字左右跳；
+- 窗口失焦时用更淡的 tint，仍然看得清（`TestFullScreenShot` 出 `paper-full-unfocused.png` 作证据）。
+
+**代价写清楚**：表头的排序箭头与列宽拖拽边也读 Accent，在这份子树里一起变淡；`ui.Themed` 的 `Background` 若是不透明色会多一层合成层，用 `ui.Transparent` 避开。这两条都是 v0.10.0 单 Accent 字段的限制，不是可以绕过的实现细节。
+
+**Catalog 默认折叠。** 分组（WORKLOADS / NETWORK / CLUSTER / HELM 与每个 CRD group）打开时只显示标题与 ▾/▸；CLUSTERS 与 HOTBAR 不折叠。展开状态按分组名存 `settings.expandedGroups`（默认空 = 全折）。实现要点：
+
+- 折叠时**不构建**该分组的 `ui.List`，键盘焦点顺序里也就没有它（不是画出来再隐藏）；
+- 标题是一个可点的 `ui.Row`（`OnClick` 切换），`Label` 给无障碍与测试用；
+- 从 Hotbar / 命令面板 / 标签切到某个 kind 时**不强开**它所在的分组，而是把标题显示成 `WORKLOADS · Deployments`——不改变用户折叠过的状态，也让人知道窗口现在在哪个分组里（选 (b) 的理由：强开会把「我折起来了」这个决定反复推翻）；
+- `Ctrl+T` 的键盘走查是例外：它会临时打开全部分组（`catalogWalk`，不写回设置），因为键盘只能走已经打开的列表；选中一个 kind 后这次走查结束。
+
 
 
 ## 9. 安全模型
@@ -735,6 +752,22 @@ drawPane(i)    i 是当前 pane → 直接画
 - 剩余 4.5 MB 余量不建议再挤：后备缓冲 19.8 MB 是 GPU 表面的固有开销，调 GOGC 无效。要再降只能动 mygo 的渲染层，不属于本项目范围。
 - **行内存已按 v1.1 的重写落地**：`Row` 不再带 map，单元格按 `model.Schema` 的顺序存在 `[]string` 里；`name`/`namespace`/`status` 只存字段，`Value` 先答这三个再查 schema。一行 465 → **212 B**（−54%），排序与滚动帧时间持平或更好。
 - **量法本身要小心**：把「只建行」的内存测量塞进 `TestTenThousandCosts` 开头时，滚动最差帧从 11.4 ms 变成 17.0 ms（可复现）——那是这段测量自己的分配历史改了后面帧的堆布局，不是行结构变慢。所以它现在是独立的 `TestTenThousandRowBytes`，两个测试互不影响。
+
+### 10.1c 内存构成（v1.11.1，现测）
+
+`KUBELENS_CLUSTER=1 KUBELENS_MEMORY=1 go test ./internal/app -run TestMemoryBreakdown -v` 只读堆、不画帧（离屏一帧自己就要约 6 MiB 的帧缓冲，会把每一步都淹掉），在真集群上得到：
+
+| 窗口的状态 | 堆 | 相对上一步 |
+|---|---|---|
+| 还没连集群 | 2.11 MiB | — |
+| 连上（informer + 行模型 + 列缓存） | 2.75 MiB | +0.64 |
+| 详情面板打开 | 2.96 MiB | +0.21 |
+| 日志环形缓冲装满 4 万行 | 7.59 MiB | +4.63 |
+| 分屏（第二组标签） | 7.60 MiB | +0.01 |
+
+结论：**日志缓冲是唯一按使用量增长的常驻项**（约 119 B/行，4 万行 ≈ 4.7 MiB），分屏本身几乎不额外占堆（同一份行切片，两个 pane 共用 watch）。OS 层的工作集另有约 20 MiB 的 1440×900@2x 帧缓冲，加上 client-go 的传输缓冲与 GC 余量。
+
+同一窗口在同一台机器上现测工作集 **106.1 MB**（改动前）／**106.8 MB**（本次改动后，A/B 各构建一次），都高于 100 MB 的目标线；这与 v1.11 记录的 97.8 MB 相差约 9 MB，最可能是显示缩放/GPU 合成路径不同（工作集含 GPU 共享内存）。所以：**这条线的结论要么按同一测量环境重新标定，要么先做真正的内存优化再谈 100 MB**，不要拿两次不同环境下的数字互相证明。
 
 ### 10.1b v1.4 内存余量审计（日志环形缓冲）
 

@@ -2,8 +2,10 @@ package app
 
 import (
 	"context"
+	"image"
 	"image/png"
 	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -39,13 +41,25 @@ func TestFullScreenShot(t *testing.T) {
 	s.flush()
 	waitRows(t, s, 4, 60*time.Second)
 
-	// The row a person would look at: the talker, whose log is what the dock
-	// reads.
-	s.rowIdx = indexOfPod(s, talker)
-	s.selectRow()
-	s.openDetail()
+	// The row a person would look at is chosen the way a person chooses it: a
+	// click on its name, then Enter for the panel. Choosing the row by writing
+	// rowIdx would render a screenshot with nothing chosen, which is how the
+	// first version of this test lied about what the window looks like.
+	tt := ui.NewTester(s.View, 1440, 900)
+	if err := tt.Click(talker); err != nil {
+		t.Fatalf("clicking the row of %s: %v", talker, err)
+	}
+	// The rows the click left chosen: the window paints a row only while the
+	// selection holds its key, so a chosen rowIdx alone paints nothing.
+	if want := indexOfPod(s, talker); s.rowIdx != want {
+		t.Fatalf("the click chose row %d, want the row of %s at %d", s.rowIdx, talker, want)
+	}
+	if !s.sel.Has(s.shown[s.rowIdx].ID()) {
+		t.Fatalf("the click chose row %d, which the selection does not hold: the row would draw unchosen", s.rowIdx)
+	}
+	tt.TypeKey(0, ui.KeyEnter, "")
 	if !s.detailOpen {
-		t.Fatal("the detail panel did not open")
+		t.Fatal("Enter on the chosen row did not open the detail panel")
 	}
 	s.openLogs(namespace, talker)
 	tab := s.currentLogTab()
@@ -54,17 +68,17 @@ func TestFullScreenShot(t *testing.T) {
 	}
 	waitLogLine(t, s, tab, "app line", 30*time.Second)
 
-	for _, choice := range []themeChoice{themePaper, themeGraphite} {
-		s.followSystem = false
-		s.themeChoice = choice
-		s.status = "rendered in " + themeLabel(choice)
-		frame := ui.Render(s.View, 1440, 900, 1)
-		name := "paper-full.png"
-		if choice == themeGraphite {
-			name = "graphite-full.png"
-		}
+	// go test runs in the package's directory, so a relative path names a file
+	// beside the sources unless it is taken from the repository: people ask for
+	// build/paper-full.png.
+	if !filepath.IsAbs(out) {
+		out = filepath.Join(repoRoot(t), out)
+	}
+	dir := parentDir(out)
+	save := func(img *image.RGBA, name string) {
+		t.Helper()
 		path := out
-		if dir := parentDir(out); dir != "" {
+		if dir != "" {
 			path = dir + string(os.PathSeparator) + name
 		}
 		if err := os.MkdirAll(parentDir(path), 0o755); err != nil {
@@ -74,7 +88,7 @@ func TestFullScreenShot(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := png.Encode(file, frame); err != nil {
+		if err := png.Encode(file, img); err != nil {
 			file.Close()
 			t.Fatal(err)
 		}
@@ -83,6 +97,41 @@ func TestFullScreenShot(t *testing.T) {
 		}
 		t.Logf("wrote %s", path)
 	}
+
+	s.followSystem = false
+	tt.SetWindowActive(true)
+	for _, choice := range []themeChoice{themePaper, themeGraphite} {
+		s.themeChoice = choice
+		s.status = "rendered in " + themeLabel(choice)
+		tt.Frame()
+		name := "paper-full.png"
+		if choice == themeGraphite {
+			name = "graphite-full.png"
+		}
+		save(tt.Image(), name)
+	}
+	// The catalog as it opens, and with one group opened by a click: the
+	// headings fold by default (catalog_test.go), so the sidebar shows groups
+	// rather than every kind the cluster has.
+	s.themeChoice = themePaper
+	s.expanded, s.catalogWalk = nil, false
+	s.status = "the catalog folded, as the window opens"
+	tt.Frame()
+	save(tt.Image(), "catalog-folded.png")
+	if err := tt.Click("WORKLOADS"); err != nil {
+		t.Fatalf("opening a catalog group: %v", err)
+	}
+	s.status = "the WORKLOADS group opened"
+	tt.Frame()
+	save(tt.Image(), "catalog-expanded.png")
+
+	// The same chosen row in a window that does not have the keyboard: the tint
+	// fades, and a person must still see which row is chosen.
+	s.status = "rendered in Paper, window not focused"
+	tt.SetWindowActive(false)
+	tt.Frame()
+	save(tt.Image(), "paper-full-unfocused.png")
+	tt.SetWindowActive(true)
 }
 
 // createFixturePods adds the pods a full screen needs to look like work: one
@@ -143,6 +192,25 @@ func indexOfPod(s *State, name string) int {
 		}
 	}
 	return 0
+}
+
+// repoRoot is the repository of the tests, the directory go.mod names.
+func repoRoot(t *testing.T) string {
+	t.Helper()
+	dir, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for {
+		if _, err := os.Stat(filepath.Join(dir, "go.mod")); err == nil {
+			return dir
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			t.Fatal("no go.mod above the test's directory")
+		}
+		dir = parent
+	}
 }
 
 // parentDir is the directory of a path, or empty for one with none.

@@ -75,6 +75,10 @@ type Config struct {
 	// Panes is what each pane was left showing, left first: the kind and the
 	// namespace filter. A window left split opens on them again.
 	Panes []Pane `json:"panes,omitempty"`
+	// ExpandedGroups are the catalog's headings a person opened, by name. A
+	// heading it does not name starts folded: the catalog is long, and a
+	// window that showed every kind of every group spent the sidebar on it.
+	ExpandedGroups []string `json:"expandedGroups,omitempty"`
 }
 
 // Pane is what one pane of a split window shows: a kind, empty for none yet,
