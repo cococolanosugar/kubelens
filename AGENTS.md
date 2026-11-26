@@ -273,9 +273,10 @@ KUBELENS_CLUSTER=1 mise exec -- go test ./internal/app -run TestRealClusterAttac
   - 事件页：行的 `objectkind/objectapi/objectname/objectnamespace` 供跳转；kind 不在目录里（如 ReplicaSet）就打开事件本身并说明；等对象最多 5 秒。
   - 指标：只给 Pod / Node；面板可见时每 30 秒问一次，面板关了就不问；空数据显示「no samples」，不画 0 线；地址 `prometheusUrl` 或 `KUBELENS_PROMETHEUS`。
 - **实测**（M4a 后，2026-11-26）：
-  - 包体：`go tool mygo build` → `Kubelens.exe` **37.0 MB**（38,801,920 B）+ 安装包 **9.6 MB**（10,083,486 B）+ `ghostty-vt.dll` 2.1 MB。`mygo build` 已带 `-s -w -trimpath`（去掉的调试信息约 16.5 MB：未裁剪的构建是 55.1 MB）。到不了 <30 MB 的原因见 DESIGN §10.2：`k8s.io/api` 全部 API 组 7.5 MB + 类型元数据 7.4 MB，唯一出路是把内置资源也换成 dynamic client（代价大，未做）。
-  - 内存：连上 `docker-desktop` 工作集 **95.5 MB**，空 kubeconfig（无集群）90.9 MB；差 4.6 MB 是 client-go/discovery/缓存行。`GOGC=50/20` 无变化（95.9/95.8 MB），后备缓冲 19.8 MB 是固有开销。DESIGN §10 的 100 MB 线仍有余量。
-  - 1 万行（离线，`ui.Tester`）：首帧 19 ms、排序 1.7–5.8 ms、逐键过滤平均 1.2 ms、滚动 1000 帧 p50 4.0 ms / 最差 12.8 ms / 超过 16 ms 的帧 0、行内存 1087 B。真集群：watch→表格 5–6 ms，200 个 Pod 同时出现时单帧 flush 最慢 2.2 ms。
+  - 包体：`go tool mygo build` → `Kubelens.exe` **39,075,840 B（37.3 MiB）** + 安装包 **10,165,580 B（9.7 MiB）** + `ghostty-vt.dll` 2.1 MiB。`mygo build` 已带 `-s -w -trimpath`（未裁剪的构建 55.1 MB）。到不了 <30 MB 的原因见 DESIGN §10.2：`k8s.io/api` 符号 7.32 MB，而我们只用到 core/apps/batch/networking/autoscaling 共 2.88 MB。**v1.1 试过分组 typed client，只省 0.7 MiB 且所有 API 组仍在**——client-go 的每个生成 client 自己 import `kubernetes/scheme`，那会把每个组都注册进来；已回退，别再试这条路。
+  - 内存：连上 `docker-desktop` 工作集 **95.5 MB**（v1.1 行紧凑化后 95.2 MB），空 kubeconfig（无集群）90.9 MB；差 4.6 MB 是 client-go/discovery/缓存行。`GOGC=50/20` 无变化（95.9/95.8 MB），后备缓冲 19.8 MB 是固有开销。DESIGN §10 的 100 MB 线仍有余量。
+  - 1 万行（离线，`ui.Tester`）：首帧 19–20 ms、排序 1.1–5.9 ms、逐键过滤平均 1.2 ms、滚动 1000 帧 p50 4.0 ms / 最差 11.4 ms / 超过 16 ms 的帧 0。行内存 **212 B/行**（v1.1 前 465 B，单元格按 `model.Schema` 排成 `[]string`；表格 + 一帧 867 B/行，其中 518 B 是帧缓冲）。真集群：watch→表格 5–6 ms，200 个 Pod 同时出现时单帧 flush 最慢 2.2 ms。
+  - 行内存的测量要分两个测试：`TestTenThousandRowBytes`（只建行）与 `TestTenThousandCosts`（首帧/排序/过滤/滚动）。把前者塞进后者会改掉后面帧的堆布局，滚动最差帧会被抬到 17 ms——那是测量自己的分配历史，不是代码。`KUBELENS_PERF=1 go test ./internal/app -run 'TestTenThousand' -v`。
   - 测试入口：`KUBELENS_PERF=1 go test ./internal/app -run TestTenThousandCosts -v`、`KUBELENS_PERF_OUT=build/perf` 可落盘；`KUBELENS_CLUSTER=1 go test ./internal/app -run TestRealClusterWatchLatency -v`（会在临时命名空间建 200 个 Pod，跑完删掉）。
 - **实测**（M4c 后，2026-11-26）：真窗口连 `docker-desktop`，8 秒后工作集 **95.6–96.1 MB**（三次），与 M4a 的 95.5 MB 一致；冷启动的第一次曾测得 99.7 MB，复测没有复现（记在这里，免得下次误判成回归）。`just ci` 全绿（含新包 `internal/crashlog`）；`KUBELENS_CLUSTER=1` 真集群套件 141 秒全过；安装验证 15/15。
 - **测试不碰你本机的设置**：`internal/app/main_test.go` 的 `TestMain` 把 `KUBELENS_CONFIG` 指到临时目录，`realClusterSkip` 给每个真集群测试一份自己的配置；`store.Path()` 认这个环境变量（也可用来跑一个独立 profile）。别在测试里直接写 `%APPDATA%`。

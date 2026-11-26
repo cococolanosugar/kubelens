@@ -614,25 +614,43 @@ Events 标签 ─► 表格（按最后发生时间倒序）
 - **行内存已按 v1.1 的重写落地**：`Row` 不再带 map，单元格按 `model.Schema` 的顺序存在 `[]string` 里；`name`/`namespace`/`status` 只存字段，`Value` 先答这三个再查 schema。一行 465 → **212 B**（−54%），排序与滚动帧时间持平或更好。
 - **量法本身要小心**：把「只建行」的内存测量塞进 `TestTenThousandCosts` 开头时，滚动最差帧从 11.4 ms 变成 17.0 ms（可复现）——那是这段测量自己的分配历史改了后面帧的堆布局，不是行结构变慢。所以它现在是独立的 `TestTenThousandRowBytes`，两个测试互不影响。
 
-### 10.2 M4 实测：包体的构成（37.0 MB 到不了 30 MB 的原因）
+### 10.2 包体的构成（到不了 30 MB 的原因，v1.1 复核）
 
-`go tool nm -size` 对**未加 `-s -w` 的调试构建**（55.1 MB）按符号归类，`T/R/D` 段合计约 34 MB（其余是 pclntab/调试信息，发布构建已被 `-s -w` 去掉：37.0 MB 就是这么来的，`mygo build` 默认已带 `-s -w -trimpath`）。
+`go tool nm -size` 对**未加 `-s -w` 的调试构建**（55.1 MB）按符号归类，`T/R/D` 段合计约 34 MB。发布构建 `mygo build` 默认已带 `-s -w -trimpath`，去掉的调试信息约 16.5 MB。v1.1 收尾时的产物：`Kubelens.exe` **39,075,840 B（37.3 MiB）**、安装包 **10,165,580 B（9.7 MiB）**、`ghostty-vt.dll` 2.1 MiB。
 
-| 来源 | 代码+只读数据 | 备注 |
-|---|---|---|
-| Go 标准库（含 runtime） | 17.3 MB | 反射、net/http+TLS（client-go 用）、unicode |
-| `k8s.io/api/*` 全部 API 组 | **7.5 MB** | 我们只用 core/apps/batch/networking，但 typed clientset 把 rbac/storage/resource(DRA)/flowcontrol… 全拉了进来 |
-| 类型元数据（`type:*` 等） | 7.4 MB | 大部分同样是 k8s 类型 |
-| mygo + 编辑器 | 3.4 MB | UI、代码编辑器、终端绑定 |
-| client-go / apimachinery | 1.3 MB | |
-| protobuf / x/text | 1.4 MB | client-go 的 protobuf 序列化、CJK 宽度 |
+调试构建里最大的几块：`runtime.pclntab` 10.06 MB、类型元数据（`type:*`）4.49 MB、`go:func.*` 1.86 MB、`go:string.*` 0.93 MB、`runtime.rodata` 0.93 MB、mygo 的代码 3.32 MB、`k8s.io/api/*` 的符号合计 **7.32 MB**、client-go/apimachinery 的代码 1.39 MB。
 
-因此：
+`k8s.io/api` 的 7.32 MB 按组拆开（MB）：
 
-- 到 30 MB 以下**只有一条路**：把内置 10 种资源也改成 dynamic client（M3a 已有这条通路），整块去掉 `k8s.io/api` 的其余 API 组与 typed clientset。乐观上限 ≈ 7.5 MB + 一部分类型元数据，够用但不宽裕；代价是丢掉编译期类型检查、行模型要自己写字段提取、informer 改用 unstructured（内存更高）。**本轮只量化，不动手**。
-- 安装包层面 9.6 MB（NSIS lzma），已经压得很紧；包体主要影响首装下载量，37 MB 对桌面应用可以接受。
-- **术语更正**：产物不是「单文件」——`Kubelens.exe` 37.0 MB + `ghostty-vt.dll` 2.1 MB（终端用的原生库，运行期加载）。安装包会把两者都装到同一目录（mygo 打包 stage 目录下所有文件），裸 exe 单独拷走则需要 dll 在旁边。DESIGN 里旧的「单文件/单二进制」说法已按此修正。
-- **决定（M4）**：v1 不追 30 MB。7.5 MB 的收益要拿掉编译期类型检查、把 10 种内置资源的行模型改写成手写字段提取、informer 换 unstructured（内存更高）来换，风险与收益不划算；v1 的包体验收是「安装包 < 10 MB + exe/dll 装得下 + 功能完整」。30 MB 列为 v1.1 的可选优化，真要动时按 §10.2 的路线走。
+| 组 | 大小 | 组 | 大小 |
+|---|---|---|---|
+| core | 1.72 | extensions | 0.26 |
+| resource（DRA，3 个版本） | 1.08 | rbac | 0.23 |
+| admissionregistration | 0.58 | certificates | 0.21 |
+| apps | 0.54 | authorization | 0.18 |
+| flowcontrol | 0.46 | autoscaling | 0.17 |
+| storage | 0.38 | batch | 0.15 |
+| scheduling | 0.33 | 其余（authentication/discovery/node/coordination/lifecycle/policy/events/…） | 0.5 上下 |
+| networking | 0.30 | | |
+
+窗口真正用到的组是 core + apps + batch + networking + autoscaling，合计 **2.88 MB**；其余 **4.44 MB** 是链接进来却从不发请求的类型。
+
+**v1.1 试过的那条路：换成分组 typed client。结论：不行，已撤回。**
+
+把 `kubernetes.Interface` 换成 `k8s.io/client-go/kubernetes/typed/{core,apps,batch,networking}/v1` 四个 typed client（并把 exec/attach 的参数编码换成自己注册的 core/v1 scheme），构建从 37.3 MiB 降到 **36.6 MiB（−0.7）**，但 `go list -deps` 里 **所有 API 组仍在**。原因：client-go 的每个生成 client（`typed/core/v1/core_client.go` 等）自己在包级 import 了 `k8s.io/client-go/kubernetes/scheme`，而那个包把每个 API 组都注册一遍——只要用到任一生成 client，全部类型就被链进来。−0.7 MB 省掉的是 clientset 那个包的代码，不是类型。既然目标（砍掉没用到的组）达不到，这层改动就只为 1.9% 的包体增加一个抽象，已回退。
+
+剩下能走的路线与代价：
+
+| 路线 | 收益 | 代价 | 结论 |
+|---|---|---|---|
+| 手写 REST 客户端（`rest.Interface` 直接拼资源 URL，绕开生成 client 的 scheme） | ≤4.4 MB + 一部分类型元数据 | 10 种资源的 list/watch/delete/patch/logs/exec/forward 全部自己拼 URL 与解码，丢掉生成代码的正确性，200 多个测试要重验；只是为体积换正确性 | 不做，除非将来有硬性体积指标 |
+| 内置资源全改 dynamic client | 约 7 MB | 丢编译期类型检查、行模型手写字段提取、informer 换 unstructured（内存更高） | M4 已否决 |
+| UPX 压缩 exe | 约 60–70%（~12 MB） | 杀软误报、启动解压、delta 更新失效 | 不采用 |
+| 安装包再压 | — | 已经是 NSIS lzma，9.7 MiB | 已达标 |
+
+因此：**在保留类型安全和现有架构的前提下，30 MB 不可达**。v1 的包体验收是「安装包 < 10 MB + 装出来的 exe 与 dll 能跑完整功能」，这条已经做到（见 §11 的安装验证）。
+
+- **术语更正**：产物不是「单文件」——`Kubelens.exe` + `ghostty-vt.dll`（终端用的原生库，运行期从 exe 旁边加载）。安装包会把两者都装到同一目录（mygo 打包 stage 目录下所有文件），裸 exe 单独拷走则需要 dll 在旁边。DESIGN 里旧的「单文件/单二进制」说法已按此修正。
 
 ---
 
@@ -692,21 +710,23 @@ Events 标签 ─► 表格（按最后发生时间倒序）
 - [x] 右键菜单（`internal/app/menus.go`：表格行按 kind、事件行、标签、Catalog、表格空白处；菜单键/Shift+F10 同样可用；菜单动作在帧之间执行）
 - [x] 压测（1 万行合成数据 + 200 Pod 真集群；结果见 §10.1、§10.2）
 - [x] 视图测试补齐（`ui.Tester`）+ `mygo vet` 进 CI（`mygo vet` 已在 `just ci`；`internal/app` 覆盖率 81.7%，没有低于 60% 的函数，见 AGENTS §12）
-- [ ] 包体 < 30 MB：**v1 不再追这个数**。裸包 37.0 MB + `ghostty-vt.dll` 2.1 MB，安装包 9.6 MB；30 MB 的唯一路径是内置资源也改 dynamic client（代价见 §10.2），降级为 v1.1 的可选优化。v1 的包体验收改为「安装包 < 10 MB，装出来的 exe + dll 能跑完整功能」
+- [ ] 包体 < 30 MB：**v1.1 复核后确认不可达**（§10.2：`k8s.io/api` 7.32 MB 里只有 2.88 MB 是我们用到的组，但生成 client 必然经过 `kubernetes/scheme`，换分组 typed client 只省 0.7 MiB 且已回退；手写 REST 或全 dynamic 的代价更大）。裸包 37.3 MiB + `ghostty-vt.dll` 2.1 MiB，安装包 9.7 MiB。v1 的包体验收是「安装包 < 10 MB，装出来的 exe + dll 能跑完整功能」，已达标
 - **验收**：可发给同事日常使用（安装包已装真机验证过终端与卸载；仍缺的是人在真桌面瞄一眼托盘图标——本机截屏全黑，只能验到关窗后进程存活、窗口不可见）
 
 **合计：约 9–12 周**产出可用 v1（比原 7–10 周多约 1.5–2 周：按 `docs/UI.md` §5 对齐 Lens 开源核心，新增 Hotbar、表格列设置、新建资源、状态栏与指标页；分屏不做）。
 
 **v1 之后（P1）**：对象级指标增强；chart 仓库管理（repo add / search / 按仓库选新版本升级，见 §8.10 的边界）。
 
-### v1.1 · 运维闭环（进行中）
+### v1.1 · 运维闭环（完成）
+
+- **验收**：Helm 装/升/滚/卸、Service 转发、Node cordon、Attach 都在真集群（`docker-desktop`）上逐项跑过；`KUBELENS_CLUSTER=1` 的 20 个活体用例全过；`just ci` 离线全绿。行内存 465 → 212 B/行之后，滚动帧时间没有退步（p99 10.5 → 9.7 ms）。
 
 - [x] **Helm 管理**（§8.10）：releases 表、详情与 values、Upgrade（dry run → 确认 → 写）、Rollback、History、Uninstall；只跑 `helm` CLI，透传 `--kube-context` 与 `-n`/`--all-namespaces`；真集群装/升/滚/卸全验过
 - [x] Service 的 port-forward：client-go 只能连 Pod，所以先读 service 的 selector、挑一个 Running 且 Ready 的 Pod，再把 service port（按号或按名）解析到该 Pod 的容器端口（`targetPort` 是名字时在容器端口定义里查）。Pod 没匹配、没就绪、端口是 UDP 都给明确原话；Dock 里显示 `svc ns/name:port` 并注明 `via pod …`
 - [x] Node cordon / uncordon：patch `spec.unschedulable`，对话框按当前状态只说一个方向，状态栏与表格状态（`Ready,SchedulingDisabled`）跟着 watch 变；真集群上对 `desktop-control-plane` cordon 再 uncordon，测试用 cleanup 保证一定恢复
 - [x] Attach 到运行中的容器：`remotecommand` 的 attach 子资源（无 TTY，stdout/stderr 合流），Dock 标签 `Attach · pod/container`；没有命令输入框，Detach 只丢流不结束容器（真集群验：Detach 后容器仍 Running、日志继续增长）
 - [x] 行内存减半：`Row` 的 `map[string]string` 换成按 kind `Schema` 排列的 `[]string` + 共享字段，465 → **212 B/行**（1 万行 4.5 → 2.1 MiB），排序/过滤/滚动帧时间持平或更好（§10.1）
-- [ ] 包体 30 MB（可选，§10.2）
+- [x] 包体 30 MB（可选，§10.2）：**复核后不做**。分组 typed client 只省 0.7 MiB（生成 client 必经 `kubernetes/scheme`），手写 REST 或全 dynamic 的代价大于 4.4 MB 收益；结论、每组的数字与四条备选路线的代价都记在 §10.2
 - 边界：chart 仓库管理不进 v1.1（v1.2）；Helm 表格没有 watch，靠切标签/Refresh/操作后刷新；Service 转发只走 TCP（kubectl 同样只支持 TCP）
 
 ---
