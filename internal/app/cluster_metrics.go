@@ -18,9 +18,11 @@ import (
 // it. Like Helm it is a kind of the catalog without a watch of its own.
 const kindClusterMetrics = "Cluster metrics"
 
-// clusterMetricsKind is the catalog entry of the cluster's own page.
+// clusterMetricsKind is the catalog entry of the cluster's own page. It sits
+// under the Cluster heading with Nodes and Events: a heading of its own would
+// read as a second group of the same name, and folding would show two of them.
 func clusterMetricsKind() kube.Kind {
-	return kube.Kind{Name: kindClusterMetrics, KindName: "Cluster metrics", Group: "Cluster"}
+	return kube.Kind{Name: kindClusterMetrics, KindName: "Cluster metrics", Group: kube.GroupCluster}
 }
 
 // topEntry is one line of a ranking: what it is and how much of it there is.

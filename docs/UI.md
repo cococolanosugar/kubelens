@@ -88,6 +88,7 @@ Clusters                          ← 集群列表（侧栏顶部）
 - 展开状态按分组名存进配置文件（`expandedGroups`），展开过一次下次启动就还在；`Ctrl+T` 的键盘走查会临时打开全部分组（不写回设置）
 - 折叠的分组仍会说出自己藏着哪个 kind：标题显示成 `WORKLOADS · Deployments`，所以从 Hotbar / 命令面板 / 标签切到某个资源时，侧栏不会对它沉默
 - 折叠时该分组的列表不构建，键盘焦点顺序里没有它
+- **一个标题只出现一次**：应用自己追加的目录项（HELM 的 releases、CLUSTER 的 Cluster metrics）必须归进已有的分组——Cluster metrics 与 Nodes / Events 同在 CLUSTER 下。两个同名标题折起来后长得一模一样，只能靠展开才知道内容不同，测试盯着这条（`TestTheCatalogHeadsEveryGroupOnce`）。
 - 下方分区随集群变化（装/删 CRD 后重连即变），侧栏整体可滚动，Hotbar 始终在底部可见。
 - 只有 CRD 定义的资源会进侧栏；API server 自带的其余资源（ConfigMaps、Secrets 等）仍走各自规划中的分区，不靠 discovery 顺手加。
 

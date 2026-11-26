@@ -608,15 +608,20 @@ func (s *State) initKinds() {
 func shippedKinds() []kube.Kind { return append(kube.Kinds(), helmKind(), clusterMetricsKind()) }
 
 // kindGroups lists the catalog: the kinds under their heading, in sidebar
-// order. Each group's list chooses from its own kinds.
+// order. Each group's list chooses from its own kinds. A kind joins the heading
+// its group names, wherever that heading came: the catalog appends kinds of its
+// own after the cluster's (the Helm releases, then the cluster's own page), and
+// two headings of one name would read as two different groups.
 func kindGroups(kinds []kube.Kind) []kindGroup {
 	groups := make([]kindGroup, 0, 3)
+	at := make(map[string]int, 4)
 	for _, kind := range kinds {
-		if n := len(groups); n == 0 || groups[n-1].name != kind.Group {
-			groups = append(groups, kindGroup{name: kind.Group, idx: -1, last: -1})
+		if i, ok := at[kind.Group]; ok {
+			groups[i].kinds = append(groups[i].kinds, kind)
+			continue
 		}
-		group := &groups[len(groups)-1]
-		group.kinds = append(group.kinds, kind)
+		at[kind.Group] = len(groups)
+		groups = append(groups, kindGroup{name: kind.Group, idx: -1, last: -1, kinds: []kube.Kind{kind}})
 	}
 	for i := range groups {
 		groups[i].list.Selected = &groups[i].idx

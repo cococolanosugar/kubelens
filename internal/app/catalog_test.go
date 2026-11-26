@@ -1,6 +1,7 @@
 package app
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
@@ -110,6 +111,42 @@ func TestCtrlTOpensTheGroupsForTheWalk(t *testing.T) {
 		}
 	}
 	_ = store.Config{}
+}
+
+// The catalog heads every group once. Helm's releases and the cluster's own
+// page are entries the app appends after the cluster's kinds, and a heading of
+// their own would fold as a second group of a name the sidebar already shows:
+// two CLUSTER headings, whose kinds a person can tell apart only by opening
+// both.
+func TestTheCatalogHeadsEveryGroupOnce(t *testing.T) {
+	s, _ := testActionState(t)
+	heads := map[string]int{}
+	for _, group := range s.groups {
+		heads[group.name]++
+	}
+	for name, n := range heads {
+		if n > 1 {
+			t.Errorf("the catalog heads %q %d times, want once", name, n)
+		}
+	}
+	cluster := -1
+	for i, group := range s.groups {
+		if group.name == kube.GroupCluster {
+			cluster = i
+		}
+	}
+	if cluster < 0 {
+		t.Fatalf("the catalog has no %q heading: %v", kube.GroupCluster, heads)
+	}
+	var kinds []string
+	for _, kind := range s.groups[cluster].kinds {
+		kinds = append(kinds, kind.Name)
+	}
+	for _, want := range []string{kube.KindNodes, kube.KindEvents, kindClusterMetrics} {
+		if !slices.Contains(kinds, want) {
+			t.Errorf("the %q heading lists %v, without %q", kube.GroupCluster, kinds, want)
+		}
+	}
 }
 
 // The chosen kind inside an opened group is still the one the window shows.
