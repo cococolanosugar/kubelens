@@ -135,7 +135,7 @@
 
 | 能力 | 怎么验的 | 证据 | 档 |
 |---|---|---|---|
-| 时间窗 15m / 1h / 6h / 24h | 离线用例 `TestTheWindowDecidesTheStepAndTheRhythm`（步长与节奏）、`TestAnotherWindowAsksAgainOverTheNewSpan`（换窗后步长 60 s、跨度一小时、写入配置）；真集群切到 1h 后再断言跨度 | 配置 `metricsWindow` 重启保留；`deep-pod-15m.png` 与 `deep-pod-1h.png` | ✅ |
+| 时间窗 15m / 1h / 6h / 24h | 离线用例 `TestTheWindowDecidesTheStepAndTheRhythm`（步长与节奏）、`TestAnotherWindowAsksAgainOverTheNewSpan`（换窗后步长 60 s、跨度一小时、写入配置）、`TestClickingAWindowAsksAgainOverIt`（用 `ui.Tester` 真点「6h」，步长变 300 s、配置变 6h）；真集群切到 1h 后断言跨度 59–61 分钟 | 配置 `metricsWindow` 重启保留；`deep-pod-15m.png` 与 `deep-pod-1h.png`（两张图里 Window 控件选中的也不同） | ✅ |
 | requests / limits 参考线 | 真集群：`talker` Pod 的容器真的写了 50m/200m 与 32Mi/64Mi，页面从 Pod spec 求和 | 图例 `requested 0.100 cores` / `limit 0.400 cores`、`requested 64.0 MiB` / `limit 128.0 MiB`；两条虚线在图上 | ✅ |
 | 多容器按容器画 + 汇总 | 真集群两容器 Pod | CPU 两条容器线 + `pod` 汇总线，图例分别是 app / sidecar / pod | ✅ |
 | 网络收发 | 真集群 recording rule 造 `container_network_*` | `Network in` / `Network out` 两张图有采样（`deep-pod-15m.png`） | ⚠️（数值是造的，见 §3） |

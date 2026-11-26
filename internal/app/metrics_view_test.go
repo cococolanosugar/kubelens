@@ -357,6 +357,42 @@ func TestAnotherWindowAsksAgainOverTheNewSpan(t *testing.T) {
 	}
 }
 
+// Clicking a window on the page is choosing another question: it asks again
+// over the new span, with the step that window needs.
+func TestClickingAWindowAsksAgainOverIt(t *testing.T) {
+	prom := newPrometheus(t)
+	s, _ := testState(t)
+	s.prom = metrics.New(prom.server.URL)
+	openMetricsTab(t, s)
+	waitingForAnswers(t, s)
+
+	tt := ui.NewTester(s.View, 1440, 900)
+	if err := tt.Click("6h"); err != nil {
+		t.Fatalf("click the six-hour window: %v", err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		s.flush()
+		if s.metrics.window.label == "6h" {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if got := s.metrics.window.label; got != "6h" {
+		t.Fatalf("the page shows the %q window after a click, want 6h", got)
+	}
+	last, ok := prom.last()
+	if !ok {
+		t.Fatal("the page asked nothing for the six-hour window")
+	}
+	if last.step != "300" {
+		t.Errorf("six hours are sampled every %s seconds, want five minutes", last.step)
+	}
+	if got := s.settings().MetricsWindow; got != "6h" {
+		t.Errorf("the settings keep window %q after a click, want 6h", got)
+	}
+}
+
 // A pod with several containers is summed into one line as well: the pod's own
 // usage is the question, its containers are the answer's detail.
 func TestAPodsContainersAreSummedInOneLine(t *testing.T) {
