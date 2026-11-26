@@ -1,0 +1,127 @@
+# Kubelens 交付验收清单
+
+这份清单的目的只有一个：**说清楚每一项功能是怎么验的、当时的证据是什么、哪些其实没验**。所有数字都来自 2026-11-26 这次最终验收的实际执行，不抄旧报告。
+
+## 0. 怎么读
+
+| 标记 | 含义 |
+|---|---|
+| ✅ | 在**真集群**（本机 `docker-desktop`，单节点 v1.36.1）上验过，用例名写在表里 |
+| ⚠️ | 验过，但用的是模拟/合成数据（假 API server、脚本化流、造出来的 Prometheus 序列等），真集群上没跑 |
+| ❌ | 没验过，或只验到外围 |
+
+口径：这台机器（Windows / Docker Desktop 单节点），命令行一律 `mise exec --`。真集群测试必须显式开 `KUBELENS_CLUSTER=1`，否则跳过。
+
+---
+
+## 1. 最终验收执行（2026-11-26）
+
+| 项目 | 命令 | 结果 |
+|---|---|---|
+| 静态检查 | `mise exec -- just fmt-check vet` | **exit 0**（gofmt / `go vet ./...` / `go tool mygo vet`） |
+| 离线测试 | `mise exec -- go test ./... -count=1 -v` | **296 通过 / 33 跳过 / 0 失败**，8 个包全 green |
+| 真集群整套 | `KUBELENS_CLUSTER=1 mise exec -- go test ./internal/app -run TestRealCluster -count=1 -v` | **25 通过 / 3 跳过 / 0 失败**，测试耗时 168.6 s（墙钟 170.4 s） |
+| 性能夹具 | `KUBELENS_PERF=1 mise exec -- go test ./internal/app -run 'TestTenThousand\|TestThousandPods' -count=1 -v` | 全通过（数字见 §3） |
+| 构建 | `mise exec -- go tool mygo build` | **20.5 s**，产物见 §1.1 |
+| 安装包验收 | `pwsh -File tools\verify-install.ps1 -SkipBuild` | **15 项检查 0 失败**（装到临时目录 → 核对 → 自检 → 卸载 → 核对清空） |
+| 真窗口内存 | 1.0.0 版 exe，临时 `KUBELENS_CONFIG`，连 `docker-desktop` | 6 / 10 / 15 秒都是 **96.2 MB**，不崩 |
+| 版本 | `mygo.json` | **1.0.0**（从 0.1.0 升上来，本次唯一的行为外改动） |
+
+跳过的 33 个离线用例分三类，都不是失败：30 个 `TestRealCluster*`（要 `KUBELENS_CLUSTER=1`）、3 个性能夹具（要 `KUBELENS_PERF=1`）、3 个截图用例（要 `KUBELENS_SHOT`；真集群那套里跳过的 3 个正是截图门控的 `TestRealClusterNewWindows` / `TestRealClusterTerminalShot` / `TestRealClusterAttachShot`）。
+
+### 1.1 产物与校验和
+
+路径：`build\windows-amd64\`
+
+| 文件 | 字节 | SHA-256 |
+|---|---|---|
+| `kubelens-setup-1.0.0-amd64.exe`（安装包） | 10,133,256（9.7 MiB） | `45048312BFBC7B3D7E551CCEC5E1CFB60CFF5D9EF610DB00F2B06EF625CA34BC` |
+| `Kubelens.exe`（裸程序） | 38,762,496（37.0 MiB） | `6804914FC73EDA727730DE98445A5D2D801341F23DED501E954EBE907EF66638` |
+| `ghostty-vt.dll`（终端原生库，必须与 exe 同目录） | 2,173,952（2.1 MiB） | `53E8E2DD979702E8F2C48107AF19BE5A76EFC2E88EB7CF1097218E899665DA41` |
+
+安装包验收逐项（`tools/verify-install.ps1` 输出原文）：安装包存在 → 静默安装退出码 0 → `Kubelens.exe` / `ghostty-vt.dll` / `Uninstall.exe` 到位 → 卸载注册表项写入 → 开始菜单快捷方式写入 → **装好的那份能加载它旁边的终端库** → **装好的那份能在 `kubelens-test/talker` 容器里真跑一条命令** → 卸载退出码 0 → 注册表项/快捷方式/exe/dll/目录全部清空。
+
+---
+
+## 2. 功能验收
+
+| # | 功能 | 怎么验的 | 证据 | 结论 |
+|---|---|---|---|---|
+| 1 | 浏览与表格 | `TestRealClusterDump`（表格按界面导出 TSV，与 `kubectl get ... -A` 逐格对照，10 种资源）、`TestRealClusterFollowsChanges`（自建命名空间拉 2 副本 Deployment → 扩到 3 → 删掉，全程只靠 watch 让表格自己变） | 本次 dump：11 个命名空间、30 Pod / 18 Deployment / 3 STS / 2 DS / 0 Job / 0 CronJob / 21 Service / 0 Ingress / 1 Node / 13 Event，逐格一致（TSV 在 `build/cluster/`） | ✅ |
+| 2 | 任意 CRD 与动态列 | `TestRealClusterDiscovery`：自装 `widgets.kubelens.test` CRD（5 列、priority、条件过滤）→ 侧栏自动出现 → 数据对 `kubectl -o wide` 逐格 → 详情 YAML → 改 → dry run → apply → 删 CRD | 11 个 gloo CRD 加测试 CRD 都在侧栏按 group 出现，`priority>0` 默认隐藏 | ✅ |
+| 3 | watch 缓存池 | `TestRealClusterWatchPool` | 看遍所有 kind 后池子稳定在 6 个 watch，超出的真的关掉 | ✅ |
+| 4 | 日志 | `TestRealClusterLogs`：真 Pod 双容器 → 跟 app 行流 → 切 sidecar（旧行清空）→ `previous` 被集群拒绝时原样显示 | `previous terminated container "sidecar" … not found` 原文显示 | ✅ |
+| 5 | 内嵌终端 | `TestRealClusterTerminal`：真 SPDY exec、Resize、`sh -c 'exit 3'` | 读回 `kubelens-exec-ok / tick 0`；`command terminated with exit code 3` | ✅ |
+| 6 | Attach | `TestRealClusterAttach`：attach 到容器里跑着的进程，读到它的输出后 Detach | Detach 后流 0.6 ms 结束，容器仍 Running、日志行数继续涨 | ✅ |
+| 7 | 端口转发（Pod） | `TestRealClusterPortForward` | `127.0.0.1` 与 `::1` 都取到 Pod 里的 HTTP 内容；停掉后端口不再应答 | ✅ |
+| 8 | 端口转发（Service） | `TestRealClusterServiceForward`：selector → Ready Pod → 解析具名 targetPort | 同上；无后端时 `no pod matches its selector`；UDP/端口不存在有原话 | ✅ |
+| 9 | 删除 / 扩缩容 / 滚动重启 | `TestRealClusterActions` | 1→2 副本表格自己到 `2/2`；重启给 Pod 模板打 `restartedAt`；删除必须打名字，打错对话框不放行 | ✅ |
+| 10 | cordon / uncordon | `TestRealClusterCordon` | `desktop-control-plane` cordon → 表格 `Ready,SchedulingDisabled` → uncordon → `Ready`；cleanup 兜底、跑完查过 `UNSCHEDULABLE <none>` | ✅ |
+| 11 | 批量操作 | `TestRealClusterBatchDelete` | 5 个真 Pod 选 3 个删掉，集群确实剩 2 个（1.59 s）；打错 `delete` 不放行 | ✅ |
+| 12 | YAML 编辑 → dry run → apply | `TestRealClusterApply` | 改 label → dry run → diff → apply，集群上真有 `kubelens.io/edited=yes`；`replicas: not-a-number` 时 diff 页显示 `expected numeric (int or float), got string` 且 Write 置灰 | ✅ |
+| 13 | apply 冲突接管 | `TestRealClusterTakesTheFieldsOver`：先用 `kubectl apply --server-side --field-manager=kubectl` 抢字段，再在应用里改同一字段 | 先报 `conflict with "kubectl": .spec.replicas`，`Take the fields over` 后成功；非冲突拒绝不出现该按钮 | ✅ |
+| 14 | 新建资源 | `TestRealClusterCreate` | 建 Namespace（集群级）与 Pod，建完表格自己出现 | ✅ |
+| 15 | Helm 全链路 | `TestRealClusterHelm`：真 helm，在 `kubelens-test` 装本地最小 chart | 装 → 看 values（`color: blue`）→ 坏 YAML dry run 被拒 → 好值升到 revision 2（ConfigMap 真变绿）→ 回滚 revision 1（真变蓝）→ 卸载后表格与 `helm list` 都空 | ✅ |
+| 16 | Helm 仓库与从仓库安装 | `TestRealClusterHelmRepo`：进程内 `httptest` 起真 chart 仓库（隔离 `HELM_REPOSITORY_CONFIG/CACHE`） | 加仓库 → 搜到两版本 → 装 0.1.0 → 按仓库版本升 0.2.0（revision 2）→ 卸载 → 删仓库；3.2 s | ✅ |
+| 17 | 事件页 | `TestRealClusterEvents` / `TestRealClusterEventsFilteredToNothing` | 造一个拉不到镜像的 Pod 让 kubelet 写 Warning，按 Type=Warning 过滤条数追上 kubectl；双击切到 Pods 标签、切命名空间并选中该 Pod | ✅ |
+| 18 | 指标图 | `TestRealClusterMetrics`：Docker 里跑真 `prom/prometheus:v3.6.0`，走 `/api/v1/query_range` | 本次读到 `4 CPU samples and 4 memory samples of kubelens-talker-…/talker, from http://127.0.0.1:55888`，画成两条曲线 | ✅（数据来源见 §3） |
+| 19 | 右键菜单 | `TestRealClusterMenus`：真集群右键真 Pod、复制名字、打开删除对话框但不删 | 动作作用于点中的对象 | ✅ |
+| 20 | kubeconfig 多路径 | `TestRealClusterKubeconfigList` | 两个 kubeconfig 合并出 2 个 context，用第二个连上真集群取到 28 个 Pod | ✅ |
+| 21 | F5 重连 | `TestRealClusterReconnect` | 28 个 Pod 0.17 s 回来；状态栏显示 `connecting Ns` / `syncing` / `live` / `offline` | ✅ |
+| 22 | 多集群切换 | `TestRealClusterTenContexts` | 10 个 context 依次切换 **82–96 ms/次**（最慢 96 ms），goroutine **22→22**、堆 **3844→3867 KiB**，单 context 看 8 种资源后 watch 池仍是 6 | ✅（同为同一后端，见 §3） |
+| 23 | 标签页 / 快捷键 / 命令面板 / 设置页 / 欢迎页 | 离线视图测试（`ui.Tester` 无窗口）+ 截图用例：`TestCtrlTabWalksTheTabs` / `TestCtrlDigitJumpsToATab` / `TestCtrlTSendsTheKeyboardToTheCatalog` / `TestCtrlFPutsTheKeyboardInTheFilter` / `TestCtrlLReadsTheChosenPodsLogs` / `TestCtrlJTogglesTheDock`、`TestCommandPalette*`（4 个）、`TestSettingsPageShowsWhatItConfigures`、`TestFirstRunShowsTheWelcomePage` / `TestSkippingTheWelcomeKeepsTheWindowWorking` / `TestStartOpensTheChosenContext` | 快捷键逐个断言；设置页 `Ctrl+,`、欢迎页 `Start`/`Skip`/关页都写配置 | ⚠️（无真集群依赖，但也没在真窗口里人眼看） |
+| 24 | 崩溃日志与崩溃页 | 离线用例：真 panic → 断言报告含版本/步骤/栈、日志轮转与保留数、目录不可写时落 stderr；`TestCrashPageShot` 截图 | `%LOCALAPPDATA%\Kubelens\logs` 下 `kubelens.log`（1 MB × 3）+ `crash-<时间>.log` | ⚠️（日志写入与页面渲染验过；进程级致命 panic 由 mygo 兜底，未注入验证） |
+| 25 | 安装 / 卸载 | `tools/verify-install.ps1`（真装真卸，不动本机已装的那份） | 15 项 0 失败，见 §1.1 | ✅ |
+| 26 | 性能与内存 | 见 §3；真集群 watch 延迟 `TestRealClusterWatchLatency` | 1 万行首帧 18.3 ms、滚动无超 16 ms 帧；新 Pod 到表格**平均 4 ms、最慢 6 ms**，200 个 Pod 同时出现时 8.868 s 到齐（瓶颈在调度）、最慢单帧 flush 2.512 ms；工作集 96.2 MB | ✅（真集群）/⚠️（一万行是合成数据） |
+
+---
+
+## 3. 用模拟或合成数据验过的（⚠️）
+
+这几项在真集群上没法制造出同样的规模/数据源，所以先在这里讲清楚它们**到底证明了什么**。
+
+| 项目 | 怎么造的 | 证明了 | 没证明 |
+|---|---|---|---|
+| 1 万行表格 | `KUBELENS_PERF=1` 合成 10000 行（`ui.NewTester`，1440×900） | 首帧 **18.3 ms**；排序 1.5–6.1 ms；逐键过滤平均 **1.1 ms**、最差 3.1 ms；滚动 1000 帧 p50 **4.46** / p95 8.01 / p99 11.04 / 最差 **15.37 ms**，超 16 ms 帧 **0**；行本身 **213 B/行**（10000 行 2081 KiB），表格含帧缓冲 847 B/行 | 真集群上 1 万行同时在线（本机单节点调度不出 1 万个 Pod） |
+| 1000 Pod | 假 API server 喂 1000 个 Pod，**真的 client-go HTTP + informer + 表格** | 连接+list+synced **25.7 ms**、首帧 **19.3 ms**、管线内存 **2626 B/Pod**、1000 行排序 ≤0.6 ms、过滤平均 0.4 ms、突发 1000 个 ADDED 用 **9 帧**消化且最坏帧 **4.43 ms** | 真实控制面/etcd 在 1000 Pod 下的负载与会话行为 |
+| 多容器/日志流 | 测试里的脚本化流 + 真集群 `talker` 双容器 Pod | 分批交付（128 行或 50 ms）、暂停丢弃、切容器清空、previous 被拒 | 极端速率下的落盘/丢弃行为 |
+| 指标图数据 | Docker 跑真 `prom/prometheus:v3.6.0`，用 recording rule `label_replace` 造出目标 Pod 的 `container_*` 序列 | HTTP `/api/v1/query_range`、PromQL、时间戳解析、多 series 画图、错误/超时/空结果处理都是真的 | 本机集群没有 kubelet/cAdvisor 指标，所以曲线数值不是真容器用量 |
+| 10 个集群 | 临时 kubeconfig 的 10 个 context **全部指向同一个** `docker-desktop` | 窗口自身的连接 churn、标签/命名空间语义、watch 池、无连接泄漏（HTTP/2 那条真 bug 就是这么查出来的） | 10 个真实不同集群同时在线的带宽与内存 |
+
+---
+
+## 4. 没验的（❌）
+
+| 项目 | 为什么没验 | 影响 |
+|---|---|---|
+| 托盘图标是否真出现在通知区 | 这台机器桌面截屏全黑；自动化只能验到「发 WM_CLOSE 后进程还活着、窗口不可见」 | 需要人眼瞄一次；托盘失败时会退回"关窗即退出"，不会把应用藏丢 |
+| 代码签名 | 需要证书（要花钱） | SmartScreen 首次运行会拦一次 |
+| 自动更新 | 需要发布渠道（GitHub Releases/存储桶） | 升级只能手动换安装包 |
+| macOS / Linux | 只打包验证过 Windows | 其他平台未构建、未验收 |
+| 10 个真实不同集群 | 本机只有一个集群 | 多集群带宽/内存未验，只验了连接 churn |
+| 真集群 1000 Pod | 单节点调度不现实（真调度上限约 200） | 控制面规模行为未验 |
+| chart values schema 表单 | 功能没做（只用 YAML 编辑器填 values） | 用户要自己知道 chart 有哪些值 |
+| Helm 仓库认证/secret | 沿用 helm 自己配置，界面未做 | 私有仓库需先在 helm 里配好 |
+
+---
+
+## 5. 已知边界（不是缺陷，是选择）
+
+- 指标只有 Pod / Node 的 CPU 与内存，时间窗固定 15 分钟；没有 requests/limits、网络、集群级图表。
+- Attach 无 TTY，`vi`/`top` 不会重绘（attach 的固有语义）。
+- 端口转发只走 TCP；Service 转发到后端 Pod 端口，不是 nodePort。
+- 批量操作顺序执行、无中途取消（关掉对话框后继续，结束状态栏报结果）。
+- 命令面板是子串匹配、最多 12 条、无频率排序。
+- F5 会关掉打开着的日志/终端/转发标签（它们属于旧连接）。
+- 包体 37.0 MiB：保留类型安全与现有架构下 30 MB 不可达（原因与路线代价见 `DESIGN.md` §10.2）；v1 的包体验收是"安装包 < 10 MB + exe/dll 装得上且能用"，已达标。
+- 进程级致命 panic（非绘制路径）仍由 mygo 的 `crash.log` 兜底，窗口自己的崩溃页只覆盖绘制帧。
+
+---
+
+## 6. 需要拍板才能继续的三件
+
+1. **代码签名**：买证书 → 签名 exe 与卸载器 → SmartScreen 不再拦。没有证书就无法做。
+2. **自动更新**：mygo 自带 GitHub Releases + delta 更新 + `install.ps1`，但要定发布渠道（用哪个 GitHub 账号建仓）。
+3. **跨平台**：macOS/Linux 打包与验收，需要对应平台或 CI。
+
+**结论**：功能面可以发给同事试用——所有写操作都在真集群上验过，安装包真装真卸过。发之前必须说清"未签名、无自动更新"这两条，以及托盘图标需要人眼确认一次。

@@ -289,5 +289,9 @@ KUBELENS_CLUSTER=1 mise exec -- go test ./internal/app -run TestRealClusterAttac
   - 10 个 context（真集群，同一个后端十个名字）：每次切换 **81–104 ms**，走完 goroutine **14→14**、堆 2820→2893 KiB，单 context 看 8 种资源后 watch 池仍是 6；切回来会重新拨号（没有跨 context 缓存）。入口：`KUBELENS_CLUSTER=1 go test ./internal/app -run TestRealClusterTenContexts -v`。
   - **别在连接自己的 `http.Transport` 上开 `ForceAttemptHTTP2`**：h2 下取消 watch 只结束一条 stream，`CloseIdleConnections` 会留下整条连接——十个 context 走完多 8 个 socket、6 个 goroutine，五秒不回落。client-go 默认的 HTTP/1.1 取消 watch 就关连接，切 context 时 socket 真的还回去。这条用 `internal/kube/connection_idle_test.go` 的计数服务器盯着。
   - 连接自建 transport 而不是用 client-go 的 `transport.New`（它按 TLS 配置缓存、没有上限）：每个连接一个池，`Close` 关 idle 连接，十个集群就是十个可回收的池。
+- **v1.0.0 交付（2026-11-26）**：`mygo.json` 版本 0.1.0 → **1.0.0**。逐项验收证据在 `docs/ACCEPTANCE.md`（✅ 真集群 / ⚠️ 模拟数据 / ❌ 未验 三档），用户文档在 `README.md`（安装、首次启动、功能地图、快捷键、配置字段、日志位置、已知限制、故障排查）。
+  - 最终验收实测：离线 `go test ./...` **296 通过 / 33 跳过 / 0 失败**；`KUBELENS_CLUSTER=1` 真集群 **25 通过 / 3 跳过（截图门控）/ 0 失败，168.6 s**；`just fmt-check vet` exit 0。
+  - 构建 20.5 s：`Kubelens.exe` 38,762,496 B、`kubelens-setup-1.0.0-amd64.exe` 10,133,256 B、`ghostty-vt.dll` 2,173,952 B；SHA-256 写在 ACCEPTANCE §1.1。安装验证 15/15。真窗口连集群工作集 **96.2 MB**（6/10/15 秒）。
+  - 仍然要人拍板的三件：代码签名（要证书）、自动更新（要发布渠道）、macOS/Linux 打包。托盘图标是否真出现在通知区仍需人眼看一次。
 - 本机 `~/.kube/config` 里只有 `docker-desktop`（127.0.0.1:52327，Docker Desktop 没起时连不上），联调时注意；不要提交。
 
