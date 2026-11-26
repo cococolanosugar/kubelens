@@ -297,3 +297,5 @@ KUBELENS_CLUSTER=1 mise exec -- go test ./internal/app -run TestRealClusterAttac
   - 仍然要人拍板的三件：代码签名（要证书）、自动更新（要发布渠道）、macOS/Linux 打包。托盘图标是否真出现在通知区仍需人眼看一次。
 - 本机 `~/.kube/config` 里只有 `docker-desktop`（127.0.0.1:52327，Docker Desktop 没起时连不上），联调时注意；不要提交。
 
+
+- **分屏用 `ui.SplitPercent`，但三件事要自己补**（v1.6 实测）：① 它一直存在（另有 `Split`、`SplitVertical`、`SplitVerticalPercent`、`SplitReset`、`SplitSecond`）；当初 M1 卡的是 `SplitSecond`，不是 `Split`。② 挂在 `ui.Row` 里时必须显式 `.Grow(1).FillHeight()`，否则它按内容高度居中、窗口上方留一大块空白。③ pane 里的表格列宽是固定值，两个半宽的 pane 会把 `Split` 撑出窗口（实测两 pane 各 738 DIP、分隔条跑到 979、右 pane 被裁）：分屏时把列宽按比例缩、过滤条换紧凑版，别指望布局自己收。
