@@ -56,6 +56,7 @@
 | 7 | 端口转发（Pod） | `TestRealClusterPortForward` | `127.0.0.1` 与 `::1` 都取到 Pod 里的 HTTP 内容；停掉后端口不再应答 | ✅ |
 | 8 | 端口转发（Service） | `TestRealClusterServiceForward`：selector → Ready Pod → 解析具名 targetPort | 同上；无后端时 `no pod matches its selector`；UDP/端口不存在有原话 | ✅ |
 | 9 | 删除 / 扩缩容 / 滚动重启 | `TestRealClusterActions` | 1→2 副本表格自己到 `2/2`；重启给 Pod 模板打 `restartedAt`；删除必须打名字，打错对话框不放行 | ✅ |
+| 9b | Deployment 回滚与暂停 | `TestRealClusterRollout`：真集群改两次模板造 3 个 revision | history 读到 `r1 apply 1, r2 apply 2, r3* apply 3`；回滚到 r1 后模板回到 build 1、控制器记成 revision 4；pause 后改模板不产生新 revision/ReplicaSet（9→9）、resume 后到 revision 5；对已清理的 revision 99 报 `no revision 99` 并说明 limit（`build/v13-rollout-history.png`、`v13-rollout-rollback.png`） | ✅ |
 | 10 | cordon / uncordon | `TestRealClusterCordon` | `desktop-control-plane` cordon → 表格 `Ready,SchedulingDisabled` → uncordon → `Ready`；cleanup 兜底、跑完查过 `UNSCHEDULABLE <none>` | ✅ |
 | 11 | 批量操作 | `TestRealClusterBatchDelete` | 5 个真 Pod 选 3 个删掉，集群确实剩 2 个（1.59 s）；打错 `delete` 不放行 | ✅ |
 | 12 | YAML 编辑 → dry run → apply | `TestRealClusterApply` | 改 label → dry run → diff → apply，集群上真有 `kubelens.io/edited=yes`；`replicas: not-a-number` 时 diff 页显示 `expected numeric (int or float), got string` 且 Write 置灰 | ✅ |

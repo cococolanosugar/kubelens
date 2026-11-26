@@ -23,7 +23,7 @@
 | 多集群 | 自动读取 kubeconfig（含 `KUBECONFIG` 多文件合并），列出 context 并切换 |
 | 资源浏览 | 核心工作负载（Pod / Deployment / StatefulSet / DaemonSet / Job / CronJob / Service / Ingress / ConfigMap / Secret 元数据 / Node / Event），实时 watch 更新 |
 | 资源详情 | 概要、YAML、事件、容器状态、关联对象 |
-| 写操作 | 删除、扩缩容、滚动重启、YAML 编辑后 apply（带 dry-run diff 预览） |
+| 写操作 | 删除、扩缩容、滚动重启、回滚到某个 revision、暂停/恢复滚动更新、YAML 编辑后 apply（带 dry-run diff 预览） |
 | 日志 | 实时 tail，多容器、关键字过滤、暂停 |
 | 容器终端 | 内嵌 Pod shell（Ghostty 终端视图） |
 | Port-forward | 建立/停止端口转发，展示本地地址 |
@@ -444,21 +444,29 @@ Forwarder：LocalPort() / Stop() / Done() / Err()
 - 关闭标签 / 切集群 → `Stop` → 监听关闭、SPDY 流断开
 - 未做：Service 转发、右键菜单入口（M3 的菜单一起做）
 
-### 8.5 删除 / 扩缩容 / 重启
+### 8.5 删除 / 扩缩容 / 重启 / 回滚 / 暂停
 
 ```
-详情面板「Restart / Scale / Delete」─► 对话框（对象全名 + 命名空间）
+详情面板「Restart / Scale / History / Pause / Delete」─► 对话框（对象全名 + 命名空间）
         │                                └─ 删除要打一遍名字，按钮才可点
         ▼
-goroutine ─► kube.Delete / Scale / Restart ─► 结果经 actionResult 回主线程
+goroutine ─► kube.Delete / Scale / Restart / Rollback / SetPaused ─► 结果经 actionResult 回主线程
         │                                    └─ 失败：错误原样留在对话框里，不关
         └─ 成功：关对话框 + 状态栏一句；表格由 watch 自己跟上
 ```
 
 - 三种操作都走 client-go 的 typed client：删除按 kind 分派；扩缩容先 Get 再写 `Spec.Replicas`；重启给 Pod 模板打 `kubectl.kubernetes.io/restartedAt`（与 `kubectl rollout restart` 同一条路，不解散控制器）
-- 「能不能做」由 kind 决定（`CanScale`/`CanRestart`），面板只显示该对象的按钮
+- 「能不能做」由 kind 决定（`CanScale`/`CanRestart`/`CanRollback`/`CanPause`），面板只显示该对象的按钮
 - 危险操作的确认不跟随「关掉确认对话框」的设置项（UI.md §4.13）
 - 判权失败、冲突、对象已消失：错误字符串原样显示，动词与对象名由我们补在前面
+
+**回滚（Deployment 才有）**：`History` 读 Deployment 拥有的 ReplicaSet，按 `deployment.kubernetes.io/revision` 注解排序，镜像、`kubernetes.io/change-cause`、创建时间一起显示，当前 revision 打 `current` 徽标；页面底部写明 `spec.revisionHistoryLimit`（默认 10）——控制器会删掉更老的 ReplicaSet，那段历史真的不存在，页面不假装是全量。
+
+`Rollback` 与 `kubectl rollout undo --to-revision=N` 同一语义：取目标 ReplicaSet 的 `spec.template` 写回 Deployment，**只换 Pod 模板**（Deployment 自己的 labels/annotations/selector/replicas 都不动），并删掉 Deployment 上的 revision 注解，让控制器把这次回滚记成一个**新** revision（编号继续往上）。目标 revision 的 ReplicaSet 已被清理时直接报错并说明 limit，不会退而求其次回到最近的一版。
+
+**暂停 / 恢复（Deployment 才有）**：patch `spec.paused`。暂停后改 Pod 模板不会产生新 ReplicaSet、不会删已有 Pod；恢复后继续。**不进状态列**：状态列继续按 Available/Progressing 口径说它在做什么，暂停显示在详情面板的 `Rollout: paused` 字段上，菜单与按钮按当前状态只给一个方向。
+
+ReplicaSet 不在 watch 里，所以历史是打开对话框时由后台读一次、经 `rolloutAnswers` 回主线程的（同一套「后台不写 state」的纪律）；rollback / pause 与删除共用 `runAction` 那条结果通道。
 
 ### 8.6 新建资源（模板）
 

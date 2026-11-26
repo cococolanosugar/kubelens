@@ -41,13 +41,13 @@ Helm 的查找顺序：设置页里填的路径 → `KUBELENS_HELM` → `PATH` �
 - **Hotbar**：把常用资源+命名空间钉在底部，一键切过去。
 - **详情面板**：Overview / YAML（只读）；Pod 与 Node 还有 **Metrics** 页（CPU / 内存 / 网络，可切 15m / 1h / 6h / 24h，Pod 图上画 requests 与 limits 参考线）。
 - **Dock**（底部）：日志、终端、Attach、端口转发，都是标签，可以并存。
-- **右键菜单**：行上是查看/编辑/日志/终端/转发/扩缩容/重启/删除/复制，标签上能关，Catalog 上能钉到 Hotbar，空白处能刷新/新建/改列/切命名空间/开设置。`Shift+F10` 或菜单键等效。
+- **右键菜单**：行上是查看/编辑/日志/终端/转发/扩缩容/重启/回滚历史/暂停或恢复/删除/复制，标签上能关，Catalog 上能钉到 Hotbar，空白处能刷新/新建/改列/切命名空间/开设置。`Shift+F10` 或菜单键等效。
 - **命令面板**（`Ctrl+K`）：跳资源、切 context/命名空间、开日志/终端/转发、刷新、开设置。
 - **事件页**：按类型/原因过滤，双击事件跳到它说的那个对象。
 - **集群指标**（侧栏 CLUSTER → Cluster metrics）：集群 CPU/内存用量与 allocatable 对照、Top 8 Pod（CPU 与内存各一张）、各节点 CPU 条形榜。
 
 - **Helm**：release 列表、values、Upgrade（dry run → 确认 → 写）、Rollback、History、Uninstall，以及 chart 仓库管理和从仓库安装新 release。全部走 `helm` CLI，不嵌 SDK。
-- **写操作**：删除、扩缩容、滚动重启、cordon/uncordon、YAML 编辑 → dry run → diff → server-side apply；另外可以从模板新建 9 种资源。每个都有确认对话框，删除和卸载要打名字。编辑期间对象如果被别人（kubectl / helm / operator）改过，写之前会先停下来做三方合并：你的改动和别人的改动都保留，同一个字段两边都改了就逐字段让你选边；字段所有权冲突（409）可以显式接管。
+- **写操作**：删除、扩缩容、滚动重启、回到某个 revision（`Rollout history` → `Roll back…`）、暂停/恢复滚动更新、cordon/uncordon、YAML 编辑 → dry run → diff → server-side apply；另外可以从模板新建 9 种资源。每个都有确认对话框，删除和卸载要打名字。编辑期间对象如果被别人（kubectl / helm / operator）改过，写之前会先停下来做三方合并：你的改动和别人的改动都保留，同一个字段两边都改了就逐字段让你选边；字段所有权冲突（409）可以显式接管。
 
 ## 快捷键
 

@@ -174,9 +174,12 @@ Clusters                          ← 集群列表（侧栏顶部）
 - **Service**：client-go 只能连 Pod，所以填 `svc/ns/name` 时先按 service 的 selector 找一个 Running 且 Ready 的 Pod，再把 service port（号码或名字）解析到该 Pod 的容器端口（`targetPort` 是名字就在容器端口定义里查）。Dock 显示 `svc ns/name:port` 并注明 `via pod …`；selector 没匹配、后端没就绪、端口是 UDP 都直接说原话
 - 入口：Pod 与 Service 行的右键菜单、过滤条上的 Forward
 
-### 4.10 危险操作（删除 / 扩缩容 / 重启 / cordon）
+### 4.10 危险操作（删除 / 扩缩容 / 重启 / 回滚 / 暂停 / cordon）
 - 入口：详情面板按钮 + 行右键菜单
 - **每个都要确认**：标题写对象全名 + 类型 + 命名空间；删除要**把名字打一遍**才可点 Delete，并写明不可逆；扩缩容对话框预填当前副本数；重启说明「逐个替换 Pod」
+- **rollout history（Deployment）**：`History` 打开一页，列 revision（`r1`、`r2`…，当前那条带 `current` 徽标）、镜像、change-cause、创建时间；底部写明 `spec.revisionHistoryLimit`——控制器删掉的更老 revision 确实不在了
+- **回到某个 revision**：行上的 `Roll back…` 打开确认（写明从哪个 revision 回到哪个、Pod 会变回哪个镜像、控制器会把它记成一个**新** revision）；当前那条的回滚按钮置灰
+- **pause / resume（Deployment）**：按当前状态只给一个方向，说明「暂停后不产生新 Pod、也不删已有 Pod，可恢复」；暂停不写进状态列，详情面板显示 `Rollout: paused`
 - **cordon / uncordon**：对话框按节点当前状态只说一个方向（`Ready,SchedulingDisabled` 就读作已 cordon），说明「新 Pod 不会被调度到这台节点，已在上面跑的不动，可逆」；成功后表格状态跟着 watch 变
 - 失败原因原样显示在对话框里（如 `is forbidden: User … cannot delete resource …`），对话框不关，改完可重试
 - 成功：关对话框、状态栏写一句做了什么，表格由 watch 自己跟上
@@ -338,7 +341,9 @@ Clusters                          ← 集群列表（侧栏顶部）
 菜单项按 kind 生成，动作永远作用于**右键点中的那一行**（右键会先选中它），而不是之前选中的行。菜单项的点击在帧之间执行，不会在绘制中途改动界面。
 
 - **表格行（Pod）**：Open、Edit YAML…、Logs、Terminal、Port forward…、Copy（Name / Namespace / YAML）、Delete…
-- **表格行（Deployment / StatefulSet / DaemonSet）**：Open、Edit YAML…、Scale…、Restart…、Copy（同上）、Delete…
+- **表格行（Deployment）**：Open、Edit YAML…、Scale…、Restart…、Rollout history…、Pause rollout…/Resume rollout…（按当前状态）、Copy（同上）、Delete…
+- **表格行（StatefulSet / DaemonSet）**：Open、Edit YAML…、Scale…（仅 StatefulSet）、Restart…、Copy（同上）、Delete…
+- **表格行（Node）**：Open、Edit YAML…、Cordon…/Uncordon…（按当前状态）、Copy（同上）、Delete…
 - **表格行（其他 kind，含 CRD 实例）**：Open、Edit YAML…、Copy（同上）、Delete…
 - **表格行（Helm release）**：Upgrade…、Rollback…、History、Get values、Copy（Name / Namespace / Chart）、Uninstall…
 - **事件行**：Go to <对象 kind>、Copy message、Copy（Name / Reason）、Open the event
