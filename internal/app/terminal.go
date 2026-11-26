@@ -55,15 +55,26 @@ type terminalScreen interface {
 // newTerminalScreen builds the screen of a session. A test replaces it with one
 // that draws nothing: the real one loads the terminal's native library.
 var newTerminalScreen = func(session kube.Session) (terminalScreen, error) {
-	term, err := terminal.New(terminal.Options{
-		Conn:         session,
-		ResizeByConn: true,
-		Font:         terminal.Font{Size: 12},
-	})
+	term, err := terminal.New(terminalOptions(session))
 	if err != nil {
 		return nil, err
 	}
 	return widgetScreen{term: term}, nil
+}
+
+// terminalOptions is what a container's terminal is built with: the session, the
+// dock's font, and the clipboard as a desktop terminal has it. Selecting copies
+// to the clipboard, and the keys that copy and paste are the terminal's own,
+// Ctrl+Shift+C and Ctrl+Shift+V on Windows and Linux and Cmd+C and Cmd+V on
+// macOS: they reach the terminal rather than the window, so a shell inside can
+// still use Ctrl+C to interrupt.
+func terminalOptions(session kube.Session) terminal.Options {
+	return terminal.Options{
+		Conn:         session,
+		ResizeByConn: true,
+		Font:         terminal.Font{Size: 12},
+		CopyOnSelect: terminal.CopyOnSelectClipboard,
+	}
 }
 
 // widgetScreen is the terminal widget as a terminalScreen.

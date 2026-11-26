@@ -80,6 +80,15 @@ func (s *State) useSettings(cfg store.Config) {
 	// A file the window wrote before was a window someone already answered the
 	// welcome page of; one without the mark is a first run, which shows it.
 	s.onboarded = cfg.Onboarded
+	if len(cfg.RecentCommands) > 0 {
+		// A file from a version that remembered more keeps the newest few: the
+		// list is an opening for the palette, not a history of the window.
+		recent := append([]string{}, cfg.RecentCommands...)
+		if len(recent) > recentCommandsMax {
+			recent = recent[:recentCommandsMax]
+		}
+		s.recentCommands = recent
+	}
 	s.onboarding = !cfg.Onboarded
 	if s.onboarding {
 		// The page starts on the context the window would open anyway.
@@ -108,13 +117,14 @@ func (s *State) useSettings(cfg store.Config) {
 // settings is what the window hands the store after a change worth keeping.
 func (s *State) settings() store.Config {
 	cfg := store.Config{
-		Version:       store.Version,
-		LastContext:   s.active,
-		PrometheusURL: s.prometheus,
-		MetricsWindow: windowAt(s.metricsWindowIdx).label,
-		HelmBin:       s.helmPath,
-		Onboarded:     s.onboarded,
-		Kubeconfigs:   append([]string(nil), s.kubeconfigs...),
+		Version:        store.Version,
+		LastContext:    s.active,
+		PrometheusURL:  s.prometheus,
+		MetricsWindow:  windowAt(s.metricsWindowIdx).label,
+		HelmBin:        s.helmPath,
+		Onboarded:      s.onboarded,
+		Kubeconfigs:    append([]string(nil), s.kubeconfigs...),
+		RecentCommands: append([]string(nil), s.recentCommands...),
 	}
 	if len(s.pins) > 0 {
 		pins := make(map[string][]store.Pin, len(s.pins))

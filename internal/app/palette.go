@@ -22,9 +22,16 @@ import (
 // paletteMax is how many matches the palette lists.
 const paletteMax = 12
 
+// recentCommandsMax is how many commands the palette remembers: enough for the
+// places a day goes, short enough that the file stays small and the list stays
+// an opening.
+const recentCommandsMax = 12
+
 // paletteCommand is one thing the palette can do: what it says, what it is, and
-// what running it does.
+// what running it does. The id is what the window remembers as used, so it stays
+// the same across runs even when the title names the object it acts on.
 type paletteCommand struct {
+	id    string
 	title string
 	hint  string
 	run   func()
@@ -47,18 +54,116 @@ func (s *State) closePalette() {
 	s.paletteIdx = 0
 }
 
-// paletteMatches is what the palette lists: the commands whose title holds what
-// is typed, in the order they were built.
+// paletteMatches is what the palette lists: the commands that answer what is
+// typed, best answer first. An empty field opens on what the window was last
+// used for, since a palette that opens on "Go to CronJobs" is a menu.
 func (s *State) paletteMatches() []paletteCommand {
-	query := strings.ToLower(strings.TrimSpace(s.paletteQuery))
-	out := make([]paletteCommand, 0, 16)
+	query := strings.TrimSpace(s.paletteQuery)
+	rank := s.recentRank()
+	type scored struct {
+		cmd    paletteCommand
+		score  int
+		recent int
+	}
+	matches := make([]scored, 0, 16)
 	for _, cmd := range s.paletteCommands() {
-		if query != "" && !strings.Contains(strings.ToLower(cmd.title+" "+cmd.hint), query) {
+		score, ok := paletteScore(query, cmd.title, cmd.hint)
+		if !ok {
 			continue
 		}
-		out = append(out, cmd)
+		at, used := rank[cmd.id]
+		if !used {
+			at = len(rank) + 1
+		}
+		matches = append(matches, scored{cmd: cmd, score: score, recent: at})
+	}
+	sort.SliceStable(matches, func(i, j int) bool {
+		if matches[i].score != matches[j].score {
+			return matches[i].score > matches[j].score
+		}
+		return matches[i].recent < matches[j].recent
+	})
+	out := make([]paletteCommand, len(matches))
+	for i, m := range matches {
+		out[i] = m.cmd
 	}
 	return out
+}
+
+// paletteScore rates how well a command answers what is typed: the characters of
+// the query in order anywhere in what the command says, with a run of them and a
+// word start worth more than a scattered hit, so "kl" finds "Kubeconfigs" before
+// "Toggle the dock". The hint answers as a plain substring, at a lower weight,
+// for a command whose title does not carry what the person called it.
+func paletteScore(query, title, hint string) (int, bool) {
+	if query == "" {
+		return 0, true
+	}
+	lowerQuery := strings.ToLower(query)
+	want := []rune(lowerQuery)
+	have := []rune(strings.ToLower(title))
+	score, from, prev := 0, 0, -2
+	for _, r := range want {
+		found := -1
+		for i := from; i < len(have); i++ {
+			if have[i] == r {
+				found = i
+				break
+			}
+		}
+		if found < 0 {
+			if hint != "" && strings.Contains(strings.ToLower(hint), lowerQuery) {
+				return 1, true
+			}
+			return 0, false
+		}
+		score += 2
+		if found == prev+1 {
+			score += 4
+		}
+		if found == 0 || !paletteWordChar(have[found-1]) {
+			score += 3
+		}
+		from, prev = found+1, found
+	}
+	if strings.HasPrefix(strings.ToLower(title), lowerQuery) {
+		score += 6
+	}
+	return score, true
+}
+
+// paletteWordChar reports whether r is part of a word, so the char before a
+// match says whether it starts one.
+func paletteWordChar(r rune) bool {
+	return r == '_' || r == '-' || r == '.' || r >= '0' && r <= '9' || r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r > 127
+}
+
+// recentRank is the commands the window was used for lately, best first.
+func (s *State) recentRank() map[string]int {
+	rank := make(map[string]int, len(s.recentCommands))
+	for i, id := range s.recentCommands {
+		if _, seen := rank[id]; !seen {
+			rank[id] = i
+		}
+	}
+	return rank
+}
+
+// notePaletteUse remembers a command that was run, newest first.
+func (s *State) notePaletteUse(id string) {
+	if id == "" {
+		return
+	}
+	out := make([]string, 0, recentCommandsMax)
+	out = append(out, id)
+	for _, other := range s.recentCommands {
+		if other == id || len(out) >= recentCommandsMax {
+			continue
+		}
+		out = append(out, other)
+	}
+	s.recentCommands = out
+	s.persist()
 }
 
 // paletteCommands is everything the palette can run, built from the state: the
@@ -70,9 +175,9 @@ func (s *State) paletteCommands() []paletteCommand {
 	for _, kind := range sortKindsByName(s.kinds) {
 		name := kind.Name
 		cmds = append(cmds, paletteCommand{
+			id:    "kind:" + name,
 			title: "Go to " + name,
-			hint:  kind.Group,
-			run:   func() { s.openView(name, s.nsValue) },
+			hint:  kind.Group, run: func() { s.openView(name, s.nsValue) },
 		})
 	}
 	if len(s.contexts) > 1 {
@@ -83,6 +188,7 @@ func (s *State) paletteCommands() []paletteCommand {
 			}
 			at := i
 			cmds = append(cmds, paletteCommand{
+				id:    "ctx:" + name,
 				title: "Switch to context " + name,
 				hint:  ctx.Cluster,
 				run:   func() { s.activate(at) },
@@ -96,6 +202,7 @@ func (s *State) paletteCommands() []paletteCommand {
 			}
 			label := ns
 			cmds = append(cmds, paletteCommand{
+				id:    "ns:" + label,
 				title: "Namespace " + label,
 				hint:  "of " + s.active,
 				run:   func() { s.nsValue = label; s.status = "namespace: " + s.namespaceLabel() },
@@ -105,6 +212,7 @@ func (s *State) paletteCommands() []paletteCommand {
 	if live && len(s.shown) > 0 {
 		row := s.shown[max(s.rowIdx, 0)]
 		cmds = append(cmds, paletteCommand{
+			id:    "row:" + row.Namespace + "/" + row.Name,
 			title: "Show " + row.Name,
 			hint:  "details of the row shown",
 			run:   func() { s.openRow(max(s.rowIdx, 0)) },
@@ -113,16 +221,19 @@ func (s *State) paletteCommands() []paletteCommand {
 	if live && s.kind == kube.KindPods && s.rowIdx >= 0 && s.rowIdx < len(s.shown) {
 		cmds = append(cmds,
 			paletteCommand{
+				id:    "logs:" + s.shown[s.rowIdx].Namespace + "/" + s.shown[s.rowIdx].Name,
 				title: "Logs of " + s.shown[s.rowIdx].Name,
 				hint:  "the chosen pod",
 				run:   func() { s.openLogsSelected() },
 			},
 			paletteCommand{
+				id:    "terminal:" + s.shown[s.rowIdx].Namespace + "/" + s.shown[s.rowIdx].Name,
 				title: "Terminal in " + s.shown[s.rowIdx].Name,
 				hint:  "the chosen pod",
 				run:   func() { s.openTerminalSelected() },
 			},
 			paletteCommand{
+				id:    "forward:pod:" + s.shown[s.rowIdx].Namespace + "/" + s.shown[s.rowIdx].Name,
 				title: "Port forward " + s.shown[s.rowIdx].Name,
 				hint:  "the chosen pod",
 				run:   func() { s.openForwardSelected() },
@@ -131,6 +242,7 @@ func (s *State) paletteCommands() []paletteCommand {
 	}
 	if s.kind == kube.KindServices && s.rowIdx >= 0 && s.rowIdx < len(s.shown) {
 		cmds = append(cmds, paletteCommand{
+			id:    "forward:svc:" + s.shown[s.rowIdx].Namespace + "/" + s.shown[s.rowIdx].Name,
 			title: "Port forward " + s.shown[s.rowIdx].Name,
 			hint:  "the chosen service",
 			run:   func() { s.openForwardSelected() },
@@ -138,17 +250,19 @@ func (s *State) paletteCommands() []paletteCommand {
 	}
 	if live {
 		cmds = append(cmds, paletteCommand{
+			id:    "action:refresh",
 			title: "Refresh the table",
 			hint:  "re-read the rows",
 			run:   func() { s.rowsDirty = true; s.refresh(); s.status = "refreshed " + s.kind },
 		})
 		if s.kind == kindHelm {
 			cmds = append(cmds,
-				paletteCommand{title: "Install a release…", hint: "from a chart repository", run: func() { s.openInstall() }},
-				paletteCommand{title: "Chart repositories…", hint: "what helm knows", run: func() { s.openRepos() }},
+				paletteCommand{id: "action:install", title: "Install a release…", hint: "from a chart repository", run: func() { s.openInstall() }},
+				paletteCommand{id: "action:repos", title: "Chart repositories…", hint: "what helm knows", run: func() { s.openRepos() }},
 			)
 		} else {
 			cmds = append(cmds, paletteCommand{
+				id:    "action:create",
 				title: "Create an object…",
 				hint:  "from a template",
 				run:   func() { s.openCreate() },
@@ -156,9 +270,9 @@ func (s *State) paletteCommands() []paletteCommand {
 		}
 	}
 	cmds = append(cmds,
-		paletteCommand{title: "Settings…", hint: "Ctrl+,", run: func() { s.openSettings() }},
-		paletteCommand{title: "Toggle the dock", hint: "Ctrl+J", run: func() { s.toggleDock() }},
-		paletteCommand{title: "Close the tab", hint: "Ctrl+W", run: func() { s.closeView(s.tabIdx) }},
+		paletteCommand{id: "action:settings", title: "Settings…", hint: "Ctrl+,", run: func() { s.openSettings() }},
+		paletteCommand{id: "action:dock", title: "Toggle the dock", hint: "Ctrl+J", run: func() { s.toggleDock() }},
+		paletteCommand{id: "action:closetab", title: "Close the tab", hint: "Ctrl+W", run: func() { s.closeView(s.tabIdx) }},
 	)
 	return cmds
 }
@@ -240,6 +354,7 @@ func (s *State) palettePage(c *ui.Context) {
 // somewhere, not a place.
 func (s *State) runPalette(cmd paletteCommand) {
 	s.closePalette()
+	s.notePaletteUse(cmd.id)
 	if cmd.run != nil {
 		cmd.run()
 	}

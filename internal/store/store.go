@@ -58,6 +58,10 @@ type Config struct {
 	// reads them, as kubectl reads KUBECONFIG: empty means the default of the
 	// machine.
 	Kubeconfigs []string `json:"kubeconfigs,omitempty"`
+	// RecentCommands are the palette commands run lately, newest first, as the
+	// palette names them. A palette that opens on where a person goes all day
+	// asks for less typing. It is bounded by the window, not by this file.
+	RecentCommands []string `json:"recentCommands,omitempty"`
 }
 
 // Path is where the window keeps its settings: %APPDATA%\Kubelens\config.json on
