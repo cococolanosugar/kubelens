@@ -131,7 +131,11 @@ func (s *State) upgradePage(c *ui.Context) {
 func (s *State) upgradeRendered(c *ui.Context) {
 	t := c.Theme()
 	objects := 1 + strings.Count(s.upgradeResult.Manifest, "\n---\n")
-	ui.Text(c, "The dry run rendered "+strconv.Itoa(objects)+" objects: "+s.upgradeResult.Description).
+	noun := " objects"
+	if objects == 1 {
+		noun = " object"
+	}
+	ui.Text(c, "The dry run rendered "+strconv.Itoa(objects)+noun+": "+s.upgradeResult.Description).
 		FontSize(11).TextColor(t.Success).MaxWidth(900)
 	ui.Scroll(c).MaxHeight(150).Children(func() {
 		ui.Text(c, s.upgradeResult.Manifest).FontSize(11).MaxWidth(900)
