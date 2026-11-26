@@ -54,8 +54,8 @@ type terminalScreen interface {
 
 // newTerminalScreen builds the screen of a session. A test replaces it with one
 // that draws nothing: the real one loads the terminal's native library.
-var newTerminalScreen = func(session kube.Session) (terminalScreen, error) {
-	term, err := terminal.New(terminalOptions(session))
+var newTerminalScreen = func(session kube.Session, dark bool) (terminalScreen, error) {
+	term, err := terminal.New(terminalOptions(session, dark))
 	if err != nil {
 		return nil, err
 	}
@@ -68,11 +68,19 @@ var newTerminalScreen = func(session kube.Session) (terminalScreen, error) {
 // Ctrl+Shift+C and Ctrl+Shift+V on Windows and Linux and Cmd+C and Cmd+V on
 // macOS: they reach the terminal rather than the window, so a shell inside can
 // still use Ctrl+C to interrupt.
-func terminalOptions(session kube.Session) terminal.Options {
+func terminalOptions(session kube.Session, dark bool) terminal.Options {
+	// The terminal takes the window's side of the theme: a dark block in a light
+	// window reads as another application's, and a light one in a dark window
+	// glares.
+	theme := terminal.LightTheme()
+	if dark {
+		theme = terminal.DarkTheme()
+	}
 	return terminal.Options{
 		Conn:         session,
 		ResizeByConn: true,
 		Font:         terminal.Font{Size: 12},
+		Theme:        theme,
 		CopyOnSelect: terminal.CopyOnSelectClipboard,
 	}
 }
@@ -152,7 +160,8 @@ func (t *termTab) draw(c *ui.Context, s *State) {
 	case t.term != nil:
 		t.term.view(c).Grow(1).FillWidth().AutoFocus()
 	default:
-		s.note(c, "No terminal", "Reconnect starts the command in the container chosen.")
+		s.noteWith(c, "No terminal", "Reconnect starts the command in the container chosen.",
+			"Reconnect", func() { s.startTerminal(t, t.container, t.command) })
 	}
 }
 
@@ -482,7 +491,7 @@ func (s *State) applyTermOpened(o termOpened) {
 	tab.applied = o.container
 	tab.err, tab.ended = "", false
 	tab.session = o.session
-	screen, err := newTerminalScreen(o.session)
+	screen, err := newTerminalScreen(o.session, s.themeDark)
 	if err != nil {
 		tab.err = err.Error()
 		crashlog.Errorf("terminal screen of %s/%s: %v", tab.namespace, tab.pod, err)

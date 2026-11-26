@@ -91,6 +91,11 @@ func (s *State) logLines(c *ui.Context, tab *logTab) {
 			}
 		})
 	case len(tab.shown) == 0:
+		if tab.filterApplied != "" {
+			s.noteWith(c, "No log lines match the filter", tab.emptyHint(),
+				"Clear the filter", func() { tab.filter = ""; tab.refilter("") })
+			return
+		}
 		s.note(c, "No log lines to show", tab.emptyHint())
 	default:
 		// Following the end is the list's job: it stays at the end while lines

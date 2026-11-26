@@ -106,6 +106,10 @@ func newView(kind string) *viewState {
 	// on all of them.
 	v.rowList.Selection = &v.sel
 	v.rowList.MenuKeepsSelection = true
+	// A row stands a little higher than the table's least, and its corners round
+	// with the theme: a dense table reads as a wall of text otherwise.
+	v.rowList.RowHeight = 30
+	v.rowList.RoundRows = true
 	// Rows come and go as objects do: the list follows the row it chose by ID,
 	// within this tab's table alone.
 	v.rowList.Key = func(row int) any {

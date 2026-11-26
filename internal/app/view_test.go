@@ -380,7 +380,7 @@ func TestDetailPanelOpensOnEnter(t *testing.T) {
 	tt := ui.NewTester(s.View, 1280, 800)
 	openFirstDetail(t, s, tt)
 
-	for _, want := range []string{"Overview", "YAML", "Containers", "ghcr.io/example/app:1", "10.0.1.7", "Ready"} {
+	for _, want := range []string{"Overview", "YAML", "CONTAINERS", "ghcr.io/example/app:1", "10.0.1.7", "Ready"} {
 		if !tt.HasText(want) {
 			t.Errorf("detail panel has no %q; texts %q", want, tt.Texts())
 		}
@@ -526,7 +526,7 @@ func TestDetailPanelShowsAnotherKindsFields(t *testing.T) {
 	s.openDetail()
 
 	tt := ui.NewTester(s.View, 1440, 900)
-	for _, want := range []string{"Overview", "YAML", "Deployment", "Containers"} {
+	for _, want := range []string{"Overview", "YAML", "Deployment", "CONTAINERS", "CONDITIONS"} {
 		if !tt.HasText(want) {
 			t.Errorf("detail panel has no %q; texts %q", want, tt.Texts())
 		}

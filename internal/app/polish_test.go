@@ -96,7 +96,7 @@ func TestTheDesktopPickerAddsAKubeconfig(t *testing.T) {
 }
 
 func TestTheTerminalCopiesOnSelectAndKeepsItsClipboardKeys(t *testing.T) {
-	opts := terminalOptions(nil)
+	opts := terminalOptions(nil, false)
 	if opts.CopyOnSelect != terminal.CopyOnSelectClipboard {
 		t.Errorf("copy on select is %v, want the clipboard", opts.CopyOnSelect)
 	}

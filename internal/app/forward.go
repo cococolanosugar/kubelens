@@ -115,8 +115,9 @@ func (t *forwardTab) draw(c *ui.Context, s *State) {
 	ui.Divider(c)
 	switch {
 	case len(t.sessions) == 0:
-		s.note(c, "No port forwarded yet",
-			"Choose a pod or a service in the table, type its port, and Start: the port is then on this machine's loopback.")
+		s.noteWith(c, "No port forwarded yet",
+			"Choose a pod or a service in the table, type its port, and Start: the port is then on this machine's loopback.",
+			"Forward a port…", func() { s.openForward() })
 	default:
 		ui.List(c, &t.list, len(t.sessions), func(i int) { t.row(c, s, i) })
 	}

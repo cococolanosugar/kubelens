@@ -19,7 +19,9 @@ func (s *State) View(c *ui.Context) {
 	// The appearance (theme.go): the preset the settings page keeps, or the
 	// light or dark one the system's own appearance asks for while the window
 	// follows it. The default theme's Dark is read before it is replaced.
-	c.SetTheme(s.currentTheme(c.Theme().Dark))
+	theme := s.currentTheme(c.Theme().Dark)
+	c.SetTheme(theme)
+	s.themeDark = theme.Dark
 	// A frame that panicked is a page, not a dead window: the report is on
 	// disk and the window says where (crash.go).
 	if s.crashShown {
@@ -381,10 +383,12 @@ func (s *State) filterBar(c *ui.Context) {
 		})
 		return
 	}
-	if s.split {
+	if s.split || s.filterBarNarrow(c) {
 		// Half a window holds the choices a person scans with, and the rest in
 		// one menu: the bar of a pane is half the width it was made for, and a
-		// row of buttons wider than the pane would push it off the window.
+		// row of buttons wider than the pane would push it off the window. A
+		// window with the detail panel open is as narrow, so it takes the same
+		// bar rather than a row of buttons cut off at the panel.
 		s.compactFilterBar(c)
 		return
 	}
@@ -475,6 +479,33 @@ func (s *State) filterBar(c *ui.Context) {
 				FontSize(11).TextColor(t.TextMuted)
 		}
 	})
+}
+
+// filterBarCompactWidth is the widest table that still gets the full filter bar:
+// past it the buttons of the bar would run off the pane.
+const filterBarCompactWidth = 1000
+
+// filterBarNarrow reports whether the pane drawn has less room than the full
+// filter bar needs. The table's width is measured as the body is drawn, so
+// before that it is taken from the window and the detail panel.
+func (s *State) filterBarNarrow(c *ui.Context) bool {
+	width := s.tableWidth
+	if width <= 0 {
+		w, _ := c.Size()
+		w -= sidebarWidth + 1
+		if s.detailOpen {
+			w -= s.drawer + 1
+		}
+		if s.split {
+			share := s.splitPct / 100
+			if share <= 0 || share >= 1 {
+				share = 0.5
+			}
+			w *= share
+		}
+		width = w
+	}
+	return width < filterBarCompactWidth
 }
 
 // compactFilterBar is the bar of a pane in a split window: the namespace, the
@@ -569,7 +600,7 @@ func (s *State) columnItems(m *ui.Menu) {
 func (s *State) body(c *ui.Context) {
 	switch {
 	case s.phase == phaseNoContext:
-		s.note(c, "No cluster to show", "Kubelens reads your kubeconfig. Add a context there and reopen the window.")
+		s.noteWith(c, "No cluster to show", "Kubelens reads your kubeconfig. Add a context there, or name another file in the settings.", "Open settings", s.openSettings)
 	case s.phase == phaseError:
 		s.connectError(c)
 	case s.phase == phaseConnecting:
@@ -585,9 +616,15 @@ func (s *State) body(c *ui.Context) {
 	case !s.synced():
 		s.waiting(c)
 	case len(s.rows) == 0:
-		s.note(c, "No "+strings.ToLower(s.kind)+" here", s.noRowsHint())
+		title := "No " + strings.ToLower(s.kind) + " here"
+		if _, ok := templateFor(s.kind); ok {
+			s.noteWith(c, title, s.noRowsHint(), "Create one", s.openCreate)
+			return
+		}
+		s.note(c, title, s.noRowsHint())
 	case len(s.shown) == 0:
-		s.note(c, "Nothing matches this filter", "Clear the filter or choose another namespace.")
+		s.noteWith(c, "Nothing matches this filter", "Clear the filter or choose another namespace.",
+			"Clear the filter", func() { s.query = "" })
 	default:
 		s.table(c)
 	}
@@ -694,10 +731,22 @@ func (s *State) cell(c *ui.Context, row int, key string) {
 
 // note fills the body with a title and an explanation, as an empty state does.
 func (s *State) note(c *ui.Context, title, detail string) {
+	s.noteWith(c, title, detail, "", nil)
+}
+
+// noteWith is note with the button that leaves the emptiness, for the places
+// where there is one: a title, why it is empty, and what a person can do about
+// it read as one sentence rather than as an error.
+func (s *State) noteWith(c *ui.Context, title, detail, action string, run func()) {
 	t := c.Theme()
-	ui.Column(c).Grow(1).AlignItems(ui.Center).Justify(ui.Center).Gap(8).Padding(40).Children(func() {
-		ui.Text(c, title).FontSize(14).Bold()
-		ui.Text(c, detail).FontSize(12).TextColor(t.TextMuted).MaxWidth(520)
+	ui.Column(c).Grow(1).AlignItems(ui.Center).Justify(ui.Center).Gap(12).Padding(40).Children(func() {
+		ui.Column(c).AlignItems(ui.Center).Gap(6).MaxWidth(560).Children(func() {
+			ui.Text(c, title).FontSize(15).Bold().TextColor(t.Text)
+			ui.Text(c, detail).FontSize(12.5).TextColor(t.TextMuted)
+		})
+		if action != "" && run != nil && ui.Button(c, action).Clicked() {
+			run()
+		}
 	})
 }
 
@@ -816,7 +865,9 @@ func (s *State) detailPanel(c *ui.Context) {
 }
 
 // overview lists the object's fields, its containers and conditions (a pod's
-// own) and its labels.
+// own) and its labels. The fields sit in a grid of two, each label over its
+// value; a container is a card of its own, because a running image and the
+// restarts it has taken are one thing to read together.
 func (s *State) overview(c *ui.Context) {
 	detail := s.detail
 	if detail == nil {
@@ -824,36 +875,23 @@ func (s *State) overview(c *ui.Context) {
 	}
 	t := c.Theme()
 	ui.Scroll(c).Grow(1).Children(func() {
-		ui.Column(c).Padding(12, 14).Gap(5).Children(func() {
-			for _, field := range detail.Fields {
-				s.field(c, field.Name, field.Value)
-			}
-			s.field(c, "Created", detail.Created.Format("2006-01-02 15:04:05"))
+		ui.Column(c).Padding(12, 14, 14, 14).Gap(6).Children(func() {
+			fields := append([]model.Label{}, detail.Fields...)
+			fields = append(fields, model.Label{Name: "Created", Value: detail.Created.Format("2006-01-02 15:04:05")})
+			s.fields(c, fields)
 
 			if len(detail.Containers) > 0 {
-				s.section(c, "Containers")
+				s.section(c, "CONTAINERS")
 				for _, container := range detail.Containers {
-					ui.Column(c).Gap(2).Padding(4, 0, 6, 0).Children(func() {
-						ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-							dot := t.Warning
-							if container.Ready {
-								dot = t.Success
-							}
-							ui.Text(c, "●").FontSize(8).TextColor(dot)
-							ui.Text(c, container.Name).FontSize(12).Bold().Grow(1).SingleLine()
-							ui.Text(c, fmt.Sprintf("%d restarts", container.Restarts)).
-								FontSize(11).TextColor(t.TextMuted)
-						})
-						ui.Text(c, container.Image).FontSize(11).TextColor(t.TextMuted).SingleLine()
-						ui.Text(c, container.State).FontSize(11).TextColor(t.TextMuted).SingleLine()
-					})
+					s.containerCard(c, container)
 				}
 			}
 
 			if len(detail.Conditions) > 0 {
-				s.section(c, "Conditions")
+				s.section(c, "CONDITIONS")
 				for _, condition := range detail.Conditions {
-					ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+					ui.Row(c).Gap(8).AlignItems(ui.Center).Padding(1, 0).Children(func() {
+						ui.Text(c, "●").FontSize(8).TextColor(conditionColor(t, condition.Status))
 						ui.Text(c, condition.Type).FontSize(12).Grow(1).SingleLine()
 						ui.Text(c, condition.Status).FontSize(11).TextColor(t.TextMuted)
 						if condition.Reason != "" {
@@ -864,29 +902,89 @@ func (s *State) overview(c *ui.Context) {
 			}
 
 			if len(detail.Labels) > 0 {
-				s.section(c, "Labels")
+				s.section(c, "LABELS")
 				for _, label := range detail.Labels {
-					ui.Text(c, label.Name+"="+label.Value).FontSize(11).TextColor(t.TextMuted).SingleLine()
+					ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+						ui.Text(c, label.Name).Font("monospace").FontSize(10.5).TextColor(t.TextMuted).SingleLine()
+						ui.Text(c, "=").FontSize(10.5).TextColor(t.TextMuted)
+						ui.Text(c, label.Value).Font("monospace").FontSize(10.5).SingleLine()
+					})
 				}
 			}
 		})
 	})
 }
 
-// field is one label and its value in the panel. The value wraps: a message or
-// a list of images is longer than the panel is wide.
-func (s *State) field(c *ui.Context, label, value string) {
+// fields lays labels and values two to a row, each label over its value: a
+// label beside its value keeps neither readable once a value wraps.
+func (s *State) fields(c *ui.Context, fields []model.Label) {
+	for i := 0; i < len(fields); i += 2 {
+		row := i
+		ui.Row(c).Gap(14).AlignItems(ui.Start).FillWidth().Children(func() {
+			s.fieldCell(c, fields[row])
+			if row+1 < len(fields) {
+				s.fieldCell(c, fields[row+1])
+				return
+			}
+			ui.Box(c).Grow(1)
+		})
+	}
+}
+
+// fieldCell is one label over its value.
+func (s *State) fieldCell(c *ui.Context, field model.Label) {
 	t := c.Theme()
-	ui.Row(c).Gap(10).AlignItems(ui.Start).Children(func() {
-		ui.Text(c, label).FontSize(11).TextColor(t.TextMuted).Width(92).Shrink(0)
-		ui.Text(c, value).FontSize(12).Grow(1)
+	ui.Column(c).Grow(1).Gap(1).Padding(0, 0, 2, 0).Children(func() {
+		ui.Text(c, field.Name).FontSize(10).TextColor(t.TextMuted).SingleLine()
+		ui.Text(c, field.Value).FontSize(12)
 	})
 }
 
-// section titles a group inside the panel.
+// containerCard draws one container as a card: its name and readiness, the
+// image it runs, and where it is in its life.
+func (s *State) containerCard(c *ui.Context, container model.ContainerDetail) {
+	t := c.Theme()
+	ui.Column(c).Gap(3).Padding(8, 10).Radius(6).Border(1, t.Border).
+		Background(t.Background).Children(func() {
+		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+			dot := t.Warning
+			if container.Ready {
+				dot = t.Success
+			}
+			ui.Text(c, "●").FontSize(8).TextColor(dot)
+			ui.Text(c, container.Name).FontSize(12).Bold().Grow(1).SingleLine()
+			if container.Restarts > 0 {
+				ui.Text(c, fmt.Sprintf("%d restarts", container.Restarts)).FontSize(10).
+					TextColor(t.Warning).Padding(1, 6).Radius(999).
+					Border(1, t.Warning.Alpha(0.4)).SingleLine()
+			}
+		})
+		ui.Text(c, container.Image).Font("monospace").FontSize(10.5).
+			TextColor(t.TextMuted).SingleLine()
+		if container.State != "" {
+			ui.Text(c, container.State).FontSize(11).TextColor(t.TextMuted).SingleLine()
+		}
+	})
+}
+
+// conditionColor colors what a condition says: green for a condition that
+// holds, red for one that does not, gray for one that says nothing yet.
+func conditionColor(t *ui.Theme, status string) ui.Color {
+	switch status {
+	case "True":
+		return t.Success
+	case "False":
+		return t.Danger
+	}
+	return t.TextMuted
+}
+
+// section titles a group inside the panel: small, upper case, spaced, so that a
+// group reads as a group without a rule of its own.
 func (s *State) section(c *ui.Context, title string) {
 	t := c.Theme()
-	ui.Text(c, title).FontSize(10).Bold().TextColor(t.TextMuted).Padding(10, 0, 0, 0)
+	ui.Text(c, title).FontSize(10).Bold().LetterSpacing(0.8).TextColor(t.TextMuted).
+		Padding(12, 0, 2, 0)
 }
 
 // pinColor colors a hotbar row from the theme, cycling as pins come.

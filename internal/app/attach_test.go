@@ -67,7 +67,7 @@ func testAttachState(t *testing.T) (*State, *fakeAttach) {
 func fakeTerminalScreens(t *testing.T) {
 	t.Helper()
 	old := newTerminalScreen
-	newTerminalScreen = func(kube.Session) (terminalScreen, error) { return &fakeScreen{}, nil }
+	newTerminalScreen = func(kube.Session, bool) (terminalScreen, error) { return &fakeScreen{}, nil }
 	t.Cleanup(func() { newTerminalScreen = old })
 }
 

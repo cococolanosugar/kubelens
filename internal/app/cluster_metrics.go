@@ -189,9 +189,10 @@ func (s *State) clusterMetricsBody(c *ui.Context) {
 func (s *State) clusterMetricsContent(c *ui.Context) {
 	t := c.Theme()
 	if s.prom == nil {
-		s.note(c, "No Prometheus configured",
+		s.noteWith(c, "No Prometheus configured",
 			"Set prometheusUrl in "+settingsPathHint()+" to the Prometheus that scrapes this cluster, "+
-				"or start Kubelens with KUBELENS_PROMETHEUS=http://host:9090, and open this page again.")
+				"or start Kubelens with KUBELENS_PROMETHEUS=http://host:9090, and open this page again.",
+			"Open settings", s.openSettings)
 		return
 	}
 	w := windowAt(s.metricsWindowIdx)

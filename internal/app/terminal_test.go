@@ -148,7 +148,7 @@ func useFakeTerminalScreen(t *testing.T) *screens {
 	t.Helper()
 	built := &screens{}
 	old := newTerminalScreen
-	newTerminalScreen = func(kube.Session) (terminalScreen, error) {
+	newTerminalScreen = func(kube.Session, bool) (terminalScreen, error) {
 		screen := &fakeScreen{}
 		built.mu.Lock()
 		built.built = append(built.built, screen)

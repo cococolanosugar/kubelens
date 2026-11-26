@@ -118,6 +118,10 @@ type State struct {
 	// connectedAt is when the cluster answered, so the window can tell a
 	// cluster that is still listing from one that never will.
 	connectedAt time.Time
+	// themeDark is whether the theme drawn last is a dark one: the terminal of a
+	// dock tab takes its own palette from that side of the window's theme.
+	themeDark bool
+
 	// connectingAt is when the dial of the context shown started, so the status
 	// bar can say how long it has been trying rather than "connecting" forever.
 	connectingAt time.Time
@@ -1725,28 +1729,73 @@ func fitColumns(defs []columnDef, hidden map[string]bool, showNS bool, budget in
 		})
 	}
 	if budget > 0 {
-		// Every column of a table with room to plan gets its width, the name
-		// taking what the others leave: a column without one makes the table lay
-		// its cells out by flex, which lets the name take more than the room and
-		// pushes the last column past the window's edge.
-		flex := -1
-		var others float32
-		for i := range columns {
-			if columns[i].Width <= 0 {
-				flex = i
-				continue
-			}
-			others += columns[i].Width
-		}
-		if flex >= 0 {
-			width := float32(budget) - others
-			if width < max(columns[flex].MinWidth, 16) {
-				width = max(columns[flex].MinWidth, 16)
-			}
-			columns[flex].Width = width
-		}
+		spreadColumns(columns, budget)
 	}
 	return columns
+}
+
+// nameGrowth is how much wider the name column grows before the other columns
+// take the rest of the room: a wide window should not leave a name of twenty
+// characters floating in a column of six hundred.
+const nameGrowth = 200
+
+// spreadColumns gives a table every column of the room it has.
+//
+// A column without a width makes the table lay its cells out by flex, which lets
+// the name take more than the room and pushes the last column past the window's
+// edge, so every column is given one here. The name takes the first half of what
+// the fixed columns leave, up to nameGrowth; the others share what remains, each
+// up to half again its own width. What is still left goes back to the name, which
+// is where a table of two columns wants it.
+func spreadColumns(columns []ui.TableColumn, budget int) {
+	widths := make([]float32, len(columns))
+	name := -1
+	var total float32
+	for i := range columns {
+		width := columns[i].Width
+		if width <= 0 {
+			width = max(columns[i].MinWidth, 16)
+		}
+		if columns[i].ID == model.KeyName {
+			name = i
+		}
+		widths[i] = width
+		total += width
+	}
+	left := float32(budget) - total
+	if left > 0 && name >= 0 {
+		grow := min(left*0.5, nameGrowth)
+		widths[name] += grow
+		left -= grow
+	}
+	if left > 0 {
+		others := len(widths)
+		if name >= 0 {
+			others--
+		}
+		if others <= 0 {
+			if name >= 0 {
+				widths[name] += left
+			}
+		} else {
+			share := left / float32(others)
+			var given float32
+			for i := range widths {
+				if i == name {
+					continue
+				}
+				grow := min(share, widths[i]*0.5)
+				widths[i] += grow
+				given += grow
+			}
+			if name >= 0 && left-given > 0 {
+				widths[name] += left - given
+			}
+		}
+	}
+	for i := range columns {
+		columns[i].Width = widths[i]
+	}
 }
 
 // showNamespaceColumn reports whether the table shows namespaces: a namespaced

@@ -50,9 +50,10 @@ func (s *State) helmBody(c *ui.Context) {
 	case !s.synced():
 		s.note(c, "No releases read yet", "The Helm tab reads its releases through helm; ask again with Refresh.")
 	case len(s.rows) == 0:
-		s.note(c, "No Helm releases here", s.helmRowsHint())
+		s.noteWith(c, "No Helm releases here", s.helmRowsHint(), "Install a chart…", s.openInstall)
 	case len(s.shown) == 0:
-		s.note(c, "Nothing matches this filter", "Clear the filter or choose another namespace.")
+		s.noteWith(c, "Nothing matches this filter", "Clear the filter or choose another namespace.",
+			"Clear the filter", func() { s.query = "" })
 	default:
 		s.table(c)
 	}
