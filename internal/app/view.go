@@ -989,25 +989,29 @@ func (s *State) overview(c *ui.Context) {
 }
 
 // fields lays labels and values two to a row, each label over its value: a
-// label beside its value keeps neither readable once a value wraps.
+// label beside its value keeps neither readable once a value wraps. The rows
+// keep a gap of their own, and the cells one wider than the page's sections, so
+// that a grid of eight fields reads as four pairs rather than as one block.
 func (s *State) fields(c *ui.Context, fields []model.Label) {
-	for i := 0; i < len(fields); i += 2 {
-		row := i
-		ui.Row(c).Gap(14).AlignItems(ui.Start).FillWidth().Children(func() {
-			s.fieldCell(c, fields[row])
-			if row+1 < len(fields) {
-				s.fieldCell(c, fields[row+1])
-				return
-			}
-			ui.Box(c).Grow(1)
-		})
-	}
+	ui.Column(c).Gap(10).Children(func() {
+		for i := 0; i < len(fields); i += 2 {
+			row := i
+			ui.Row(c).Gap(18).AlignItems(ui.Start).FillWidth().Children(func() {
+				s.fieldCell(c, fields[row])
+				if row+1 < len(fields) {
+					s.fieldCell(c, fields[row+1])
+					return
+				}
+				ui.Box(c).Grow(1)
+			})
+		}
+	})
 }
 
 // fieldCell is one label over its value.
 func (s *State) fieldCell(c *ui.Context, field model.Label) {
 	t := c.Theme()
-	ui.Column(c).Grow(1).Gap(1).Padding(0, 0, 2, 0).Children(func() {
+	ui.Column(c).Grow(1).Gap(3).Children(func() {
 		ui.Text(c, field.Name).FontSize(10).TextColor(t.TextMuted).SingleLine()
 		ui.Text(c, field.Value).FontSize(12)
 	})
