@@ -194,6 +194,25 @@ func TestAFilteredAwayRowLeavesTheChoice(t *testing.T) {
 	}
 }
 
+func TestABatchThatFailsAfterItsDialogClosedSaysSo(t *testing.T) {
+	s, src := testActionState(t)
+	s.chooseRowsForTest(0, 1)
+	src.err = errors.New("forbidden")
+	s.askDeleteChosen()
+	s.typed = "delete"
+	s.runBatchDelete()
+	// The dialog is closed while the run goes on: the status line is the only
+	// place left to say what the cluster refused.
+	s.closeDialog()
+	waitActions(t, s, func() bool { return s.batchFinished })
+	if s.confirm != confirmNone {
+		t.Error("closing the dialog reopened it")
+	}
+	if !strings.Contains(s.status, "0 of 2 pods") || !strings.Contains(s.status, "2 failed") {
+		t.Errorf("the status says %q, want it to count what the run did", s.status)
+	}
+}
+
 // chooseRowsForTest chooses the rows at the given places of the table, as a
 // person with Ctrl would.
 func (s *State) chooseRowsForTest(rows ...int) {

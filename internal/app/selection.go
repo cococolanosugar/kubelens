@@ -276,13 +276,22 @@ func (s *State) applyBatch(p batchProgress) {
 		return
 	}
 	s.batchRunning, s.batchFinished = false, true
-	if len(s.batchErrList) > 0 {
+	// A run the dialog no longer shows says what it did in the status line: a
+	// person who closed the dialog went on watching the table, and the table
+	// does not list the objects the cluster refused.
+	open := s.confirm == confirmDeleteMany || s.confirm == confirmCordonMany
+	switch {
+	case len(s.batchErrList) == 0:
+		s.status = fmt.Sprintf("%s %d %s", p.verb, p.done, strings.ToLower(s.kind))
+		s.closeDialog()
+	case !open:
+		s.status = fmt.Sprintf("%s %d of %d %s, %d failed: %s",
+			p.verb, p.done-len(s.batchErrList), p.total, strings.ToLower(s.kind),
+			len(s.batchErrList), s.batchErrList[0])
+	default:
 		// The dialog stays open with what failed: closing it would leave the
 		// person to guess which of the objects they asked about are gone.
-		return
 	}
-	s.closeDialog()
-	s.status = fmt.Sprintf("%s %d %s", p.verb, p.done, strings.ToLower(s.kind))
 }
 
 // flushBatch takes the answers of the run over the chosen rows.
