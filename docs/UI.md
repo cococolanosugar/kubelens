@@ -138,14 +138,17 @@ Clusters                          ← 集群列表（侧栏顶部）
 - 创建前做 dry-run 校验，错误内联在编辑器里
 
 ### 4.6 YAML 编辑与 apply
-- 详情 YAML 标签：只读 →「Edit」进入编辑 →「Preview」做服务端 dry run → 并排 diff（左原/右改）→「Apply」写库
-- dry run 被拒时同一个 diff 页面上显示集群原文，Apply 置灰；写入失败（409 冲突、字段校验）也不关页面
-- 写用 server-side apply，`fieldManager=kubelens`
+- 详情 YAML 标签：只读 →「Edit」进入编辑 →「Preview」做服务端 dry run → 并排 diff（左原/右改）→「Write」写库
+- dry run 被拒时同一个 diff 页面上显示集群原文，Write 置灰；写入失败（409 冲突、字段校验）也不关页面
+- 写用 server-side apply，`fieldManager=kubelens`；写出去的对象不带 `resourceVersion`（那是版本，不是字段）
 - 语法高亮、折叠、查找替换、行号
-- 顶部：`预览 diff` / `应用` / `丢弃`
-- 流程：dry-run → 并排 diff（左原/右试算，词级高亮）→ 确认 → server-side apply
-- 409 冲突：提示"对象在编辑期间被修改"，给"重新拉取并合并"/"放弃"
-- **比 Lens 强的地方**：Lens 直接 apply；我们强推 diff 预览
+- 顶部：`Preview` / `Write` / `Cancel`
+- **对象在编辑期间被改过**（Preview 之前或 Write 之前各查一次）：先出「The cluster changed this object while you were editing it」——列出集群改动的字段，两个按钮 `Cancel`（编辑不动、不写）与 `Re-fetch and merge`
+  - 合并无冲突：合并结果写回编辑器，自动重新做 dry run → diff，用户看过再 Write
+  - 合并有冲突：「Both sides changed these fields」逐字段列出路径、`yours:`、`cluster:`，每个字段 `Keep mine` / `Take the cluster's`；全部决定后 `Merge and check`（有未决定的字段时按钮灰）
+  - 冲突路径可读：`spec.template.spec.containers[name=web].image`、`metadata.labels.stage`
+- 409 冲突（字段所有权在别的 manager 手上）：diff 上给「Take the fields over」，默认永不自动强制
+- **比 Lens 强的地方**：Lens 直接 apply；我们强推 diff 预览，并且编辑期间对象被改时是三方合并（内置资源按 merge key 合并列表，冲突逐字段选边），不是"重新拉取覆盖"也不是"放弃重来"
 
 ### 4.7 日志
 - 容器下拉（含 init 容器，排在前面并标 `(init)`）、跟随、暂停、时间戳、换行、清屏

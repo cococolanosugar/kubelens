@@ -74,6 +74,7 @@
 | 24 | 崩溃日志与崩溃页 | 离线用例：真 panic → 断言报告含版本/步骤/栈、日志轮转与保留数、目录不可写时落 stderr；`TestCrashPageShot` 截图 | `%LOCALAPPDATA%\Kubelens\logs` 下 `kubelens.log`（1 MB × 3）+ `crash-<时间>.log` | ⚠️（日志写入与页面渲染验过；进程级致命 panic 由 mygo 兜底，未注入验证） |
 | 25 | 安装 / 卸载 | `tools/verify-install.ps1`（真装真卸，不动本机已装的那份） | 15 项 0 失败，见 §1.1 | ✅ |
 | 26 | 性能与内存 | 见 §3；真集群 watch 延迟 `TestRealClusterWatchLatency` | 1 万行首帧 18.3 ms、滚动无超 16 ms 帧；新 Pod 到表格**平均 4 ms、最慢 6 ms**，200 个 Pod 同时出现时 8.868 s 到齐（瓶颈在调度）、最慢单帧 flush 2.512 ms；工作集 96.2 MB | ✅（真集群）/⚠️（一万行是合成数据） |
+| 27 | 编辑期间对象变了 → 三方合并（1.2.0） | `TestRealClusterMergesAChangeThatArrivedDuringTheEdit`：编辑里加一个标签，同时用 kubectl 加另一个标签；再让两边加同一个标签 | 先出「The cluster changed this object while you were editing it」页并列出集群改的字段；合并后两个标签都在集群里；同一个标签双方写成 `beta`/`prod` → 冲突页逐字段选边 → 选集群侧后集群里是 `prod`，早先合并进去的标签仍在（详见 §8） | ✅ |
 
 ---
 
@@ -147,3 +148,21 @@
 | 刷新节奏随窗口 | 离线：15m→30 s、1h→1m、6h→2m、24h→5m；`TestTheMetricsPageAsksOnlyWhileItShows` | 页面底部显示 `refreshed every 1m` 等 | ✅ |
 
 数字：`just ci` 离线 **306 通过 / 34 跳过 / 0 失败**；真集群整套 **26 通过 / 3 跳过 / 0 失败（157.3 s）**；构建 **19.6 s**、`Kubelens.exe` **37.0 MiB**、安装包 **9.7 MiB**、真窗口工作集 **95.1–95.3 MB**（6/10/15 s，基线 96.0，无回归）；安装包真装真卸 **15/15**。
+
+## 8. 追加：编辑期间对象变了 → 三方合并（1.2.0）
+
+1.1.0 之后补的一轮：YAML 编辑期间对象被别人改过时，不再只能"放弃重来"或"整体接管字段"，而是把两边的改动合并起来（`internal/kube/merge.go`、`internal/app/merge.go`，设计见 `DESIGN.md` §8.7.1）。
+
+| 能力 | 怎么验的 | 证据 | 档 |
+|---|---|---|---|
+| 变化检测不看 status | 离线 `TestSameObjectIgnoresTheBookkeeping`（status / managedFields / resourceVersion 变都不算）；`TestAnEditWhoseObjectChangedAsksBeforeWriting` | 只被探针更新的对象不会误报，真集群连续编辑不会反复弹变化页 | ✅ |
+| 变化页列出集群改了什么 | 离线 `TestAnEditWhoseObjectChangedAsksBeforeWriting`（`metadata.labels` 被点名）；真集群 `TestRealClusterMerges…` | `build/real-merge-changed.png`：`What the cluster changed: · metadata.labels` + `Cancel` / `Re-fetch and merge` | ✅ |
+| 三方合并保留两边改动 | 真集群：应用里加 `kubelens.io/edit=yes`，同时 `kubectl label … team=a` | 合并后集群里两个标签都在（`labels map[kubelens.io/edit:yes team:a]`）；`build/real-merge-diff.png` | ✅ |
+| 列表按 merge key 合并 | 离线 `TestAListMergesPerElement`（改镜像 + 别人加 env，同一 containers 列表互不覆盖）、`TestBothAddedAKeyIsOneConflictPerKey` | 内置资源的 schema 决定 merge key；`kindNamed` 里没有的 CRD 只按 map 合并（`TestAKindWithoutSchemaMergesMaps`） | ✅（kube 层单测）/⚠️（CRD 分支只有单测，真集群未造 CRD 冲突） |
+| 冲突逐字段选边、不自动选 | 离线 `TestAFieldBothSidesChangedAsksWhichToKeep`（未决定时 Merge 按钮灰、不发请求）、`TestTakingTheClustersValueIsWhatTheMergedObjectCarries`；真集群同标签 `beta`/`prod` | `build/real-merge-conflict.png`：`metadata.labels.stage`、`yours: "beta"` / `cluster: "prod"`、`Keep mine` / `Take the cluster's` | ✅ |
+| 合并结果必须再过 dry run + diff | 离线流程测试（`reFetchAndMerge` 后必然出现 `diffOpen` 且那次 Apply 是 dry run） | 合并只改编辑器文本，不写集群；`merged → check → Write` | ✅ |
+| 写之前再查一次 | 离线 `TestAnObjectChangedAfterTheCheckAsksAgain`（dry run 通过后对象又变 → 不写、回到变化页） | 写请求数没有增加，`diffOpen` 关闭 | ✅ |
+| 写出去不带 resourceVersion | 离线 `TestAnApplyLeavesTheVersionOut`；真集群踩到过 `Operation cannot be fulfilled … the object has been modified`（对象被探针更新后 RV 变旧） | 修掉后真集群合并写成功 | ✅ |
+| 合并后 base 换成集群那一版 | 真集群连续两次编辑：第二次不会再报第一次的变化 | 第二次只报自己这次的冲突 | ✅ |
+
+数字（这次实测）：离线 **322 通过 / 35 跳过 / 0 失败**（比 1.1.0 的 306/34 多 16 个用例）；真集群整套 **27 通过 / 3 跳过 / 0 失败（161.6 s）**；真窗口连集群工作集三次 **97.5 / 97.2 / 96.5 MB**（6/10/15 s 同一轮里稳定，仍在 100 MB 线内，基线 95.1–95.3）；`Kubelens.exe` **37.1 MiB**、安装包 **9.7 MiB**；版本 **1.2.0**。截图：`build/real-merge-changed.png`、`real-merge-diff.png`、`real-merge-conflict.png`。

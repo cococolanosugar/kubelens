@@ -481,26 +481,45 @@ goroutine ─► kube.Delete / Scale / Restart ─► 结果经 actionResult 回
 ```
 YAML 标签「Edit」 ─► 可编辑 Buffer（内容 = 详情里那份 YAML，带 apiVersion/kind）
     │
-「Preview」 ─► kube.Apply(DryRun: [All]) ─► 集群按写库的方式校验
-    │                                        ├─ 通过 → DiffView(原 YAML, 编辑后) + Apply 可点
-    │                                        └─ 拒绝 → 同一个 diff 上显示集群原文，Apply 灰
+「Preview」 ─► 读一次对象现在是什么样（Connection.Object）
+    │            ├─ 与编辑开始那份相同（status / managedFields / resourceVersion 不算）
+    │            │     └─► kube.Apply(DryRun: [All]) ─► 集群按写库的方式校验
+    │            │            ├─ 通过 → DiffView(原 YAML, 编辑后) + Write 可点
+    │            │            └─ 拒绝 → 同一个 diff 上显示集群原文，Write 灰
+    │            └─ 不同 ─► 「the cluster changed this object」页：列出集群改动的字段
+    │                     ├─ Cancel → 编辑不动、不写
+    │                     └─ Re-fetch and merge ─► 三方合并（base / 你的编辑 / 集群现在）
+    │                           ├─ 无冲突 → 合并结果写回编辑器 → 再走一遍 Preview 这条链
+    │                           └─ 有冲突 → 冲突页：每个字段 Keep mine / Take the cluster's
+    │                                            └─ 全部决定 → Merge and check → 同上
     ▼
-「Apply」 ─► server-side apply（FieldManager: kubelens）─► 关 diff、退编辑、状态栏一句
-                                                       ├─ 失败（如 409 冲突）→ diff 不关，原文留在页面上
-                                                       └─ 冲突且用户点「Take the fields over」
-                                                          ─► 再跑一次 dry run（Force）→ 通过则 Apply 带 Force
+「Write」 ─► 再读一次对象 ─► 与 dry run 通过的那份不同？ ─► 回到「the cluster changed」页（不写）
+                            └─ 相同 ─► server-side apply（FieldManager: kubelens）
 ```
 
 - 对象按 resource 写：`Kind` 自带 `schema.GroupVersionResource`，走 dynamic client 的 `Apply`，不为每种资源写一遍 apply
 - 校验与写入是同一份对象：dry run 通过的那份 `map[string]any` 就是随后写进去的
 - YAML → JSON 在 Go 侧用 `sigs.k8s.io/yaml`；缺 `metadata.name` / `apiVersion` / `kind` 时在本地就拒绝，不发请求
-- `Apply` 按钮只在「dry run 通过」且「没有错误」时可点（UI.md：没看过 diff 不给点）
+- `Write` 按钮只在「dry run 通过」且「没有错误」时可点（UI.md：没看过 diff 不给点）
 - **冲突不自动强制**：集群说 `conflict with "kubectl" …` 时，diff 上出现一句说明（字段的所有权会转到这次修改，对方写下的值会被替换）+「Take the fields over」按钮；点了才用 `Force` 再 check 一次，check 通过才允许写，写入同样带 `Force`。非冲突的拒绝（字段类型不对、RBAC）不给这个按钮；写完即清掉 `Force`，下一次修改重新由用户决定
 - `Force` 走 `ApplyOptions.Force` → `metav1.ApplyOptions.Force`，只有 `takeOverFields` 能置位
-- 未做（M4）：冲突的「重新拉取并合并」按钮（现在只能 Cancel 后重来，或整体接管）
-
 - 用 `types.ApplyPatchType`（server-side apply），不用全量 `Update`，避免覆盖他人字段
 - `fieldManager` 固定为 `kubelens`，便于审计排查
+
+#### 8.7.1 编辑期间对象变了：三方合并（`internal/kube/merge.go`、`internal/app/merge.go`）
+
+同一份对象在你编辑时被别人改了（kubectl、helm、operator、另一个标签），写下去就是覆盖。这条链路把它变成一次合并：
+
+- **什么叫「变了」**：`kube.SameObject` 比较的是去掉 `status`、`metadata.managedFields`、`metadata.resourceVersion` 之后的对象——这三样是集群的账（status 每次探针都在动，RV 随之跳），不是编辑的字段。所以「只有 status 变了」不会误报。
+- **何时问**：`Preview`（dry run 之前）和 `Write`（写之前）各读一次对象。dry run 之前比的是「编辑开始的那份」，Write 之前比的是「dry run 通过的那份」——中间有人改，同样停下来问。
+- **合并语义（kubectl 的三方合并）**：只由一方改的字段取那一方；两边改成一样的算共享；两边改成不一样的算冲突。内置 kind 用 schema 里的 merge key（containers 按 `name`、ports 按 `containerPort`、env 按 `name`…），所以「你改镜像、别人加环境变量」在同一列表里互不影响；集群自定义的 kind（CRD）没有 schema，只按 map 键合并，列表整体当一个值，两边都改就是冲突。
+- **冲突路径可读且可回填**：冲突用同一套走查得出，路径写成 `spec.template.spec.containers[name=web].image`，`MergeStep` 记下怎么走回去，用户选边时按路径写回 `ours` 再合并。
+- **不自动选边**：冲突页逐字段给 `Keep mine` / `Take the cluster's`，全部决定才允许 `Merge and check`；有未决定的字段时合并按钮是灰的，且什么都不写。
+- **合并结果必须再过一遍 dry run + diff**：合并只改编辑器里的文本，不碰集群；`Merge and check` 之后走的就是上面那条 Preview 链路。
+- **合并后 base 换成集群那一版**：`editBase = 集群现在的对象`，所以下一次比较以它为基准，不会反复报同一个变化。
+- **status 保留编辑里的那份**：合并结果不带集群的新 status（那是集群自己写的），避免把我们没读过的状态写回去。
+- **写出去的对象不带 `resourceVersion`**：apply 写的是字段而不是版本；带上旧 RV，对象只要被探针更新过就会被当成 stale 拒绝（真集群上实测到 `Operation cannot be fulfilled … the object has been modified`）。「有没有变」由上面的比较负责，不由 RV 负责。
+- **测试**：`internal/kube` 8 个合并单测（只集群改 / 只我改 / 同字段双方改 / 列表按 key 合并 / 双方加同名 key / CRD 只合 map / 双方删除 / ChangedFields），`internal/app` 4 个流程测试（变化页、冲突两种选择、写前又变），真集群 `TestRealClusterMergesAChangeThatArrivedDuringTheEdit`（改标签被 kubectl 抢先 → 合并后两个标签都在；同一标签双方写 → 冲突 → 选集群侧 → 集群确实是集群的值）。
 
 ### 8.8 事件页
 
