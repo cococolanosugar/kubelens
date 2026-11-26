@@ -676,9 +676,9 @@ func (s *State) applyDial(r dialResult) {
 		}
 	}
 	s.nsOptions = append([]string{allNamespaces}, r.src.Namespaces()...)
-	if !slices.Contains(s.nsOptions, s.nsValue) {
-		s.nsValue = allNamespaces
-	}
+	// Tabs outlive a change of context: one left watching another cluster's
+	// namespace would ask this cluster for objects it cannot list.
+	dropped := s.dropForeignNamespaces()
 	// The fresh connection watches pods until it is told otherwise.
 	if s.kind != kube.KindPods && s.kind != kindHelm {
 		r.src.SetKind(s.kind)
@@ -688,6 +688,11 @@ func (s *State) applyDial(r dialResult) {
 	s.connectHelm(s.active)
 	s.watchNamespace(true)
 	s.status = ""
+	if dropped > 0 {
+		// The namespace the tab showed is another cluster's: saying so beats a
+		// table that quietly switched to every namespace.
+		s.status = fmt.Sprintf("%d tab(s) showed a namespace %s does not have: every namespace now", dropped, s.active)
+	}
 	// The kinds the cluster defines joined its catalog while it answered;
 	// they join the window's catalog here, in the same frame as the rows.
 	if lister, ok := r.src.(interface{ Kinds() []kube.Kind }); ok {
@@ -695,9 +700,26 @@ func (s *State) applyDial(r dialResult) {
 	}
 }
 
-// addKinds adds the kinds a cluster defined to the catalog. A kind whose
-// columns the cluster marks as extra starts with them hidden, as kubectl shows
-// them only under -o wide.
+// dropForeignNamespaces points every tab whose filter names a namespace this
+// cluster does not have back at every namespace, and reports how many tabs it
+// moved. A tab is the window's, not the context's: the one left in another
+// cluster's namespace would ask this cluster for objects it cannot list, which
+// is an empty table and a watch that fails, rather than a table.
+func (s *State) dropForeignNamespaces() int {
+	moved := 0
+	for _, v := range s.views {
+		if v.nsValue == allNamespaces || v.nsValue == "" || slices.Contains(s.nsOptions, v.nsValue) {
+			continue
+		}
+		// nsApplied is where the rows came from, so the next frame does not
+		// treat the change as one the user made and re-point the watch twice.
+		v.nsValue, v.nsApplied, v.ns = allNamespaces, allNamespaces, ""
+		v.clearRows()
+		moved++
+	}
+	return moved
+}
+
 func (s *State) addKinds(kinds []kube.Kind) {
 	added := 0
 	for _, kind := range kinds {
