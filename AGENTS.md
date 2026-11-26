@@ -315,3 +315,6 @@ KUBELENS_CLUSTER=1 mise exec -- go test ./internal/app -run TestRealClusterAttac
 - **分屏 pane 的可用宽度要自己算**（v1.7）：`c.Size()` 给的是整窗内容宽，不是 pane 的。`ui.SplitPercent` 的 pane 宽 ≈ `(窗口宽 − 侧栏 240 − 两条分隔线) × 比例`，详情面板打开再减抽屉宽。按这个预算选列（`internal/app` 的 `noteTableWidth` / `columnBudget` / `fitColumns`），别再把列宽乘个系数糊过去——半窗宽下那样做表头会碎、最后一列会出界。
 - **`ui.Table` 里只要有一列没有 `Width`，整张表就按 flex 布局**（v1.8 实测）：那一列（通常是 Name，`Grow(1)`）会抢走剩余宽度，把末尾的列顶到表格外——窄窗 900 DIP 时 `Restarts` 被切一半、`Age` 完全看不见，而按宽度算的预算明明还有余。**有预算时给每一列都定死宽度**（名字列拿「预算 − 其它列」），表格才按条带布局、最后一列才落在预算内。另外 `ui.Table` 不会替你留出滚动条与窗口边缘的位置：容器右边要留 `tableColumnChrome(12) + tableEdgeInset(10)`，否则最后一个值贴着窗口边、读起来像被截断。
 - **单 pane 也要算列预算**（v1.8）：窗口被拖窄和分屏半宽是同一件事，`columnBudget` 不要再用 `if !s.split` 直接返回 0——那样只有分屏时才收列，单 pane 窄窗照样溢出。
+
+- **`ui.Table` 的行高与行角可调，表头样式不可调**（v1.11 实测）：`ListState.RowHeight`（>0 时每行固定为该高度，表头仍用主题高度）与 `ListState.RoundRows`（按主题圆角画选中/悬停行）是公开 API，所以行高能加、圆角能做；但表头的字号与颜色**没有**公开入口——`ListState.HeaderCell` 只是「在标题与排序箭头之后追加内容」，改不了标题本身。要更小的表头字只能改主题或等上游 API，别自己画假表头。
+- **表格的宽度余量要自己分**（v1.11）：`fitColumns` 只决定「哪些列留下」，留下的列各自拿到多少宽度得再算一遍（`spreadColumns`）——名字列先长、其余列分剩下的、剩下的回给名字列。只把名字列设成 `Width: 0` 会让它吞掉全部余量，看起来像最后一列之后还有一大片空。

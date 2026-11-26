@@ -306,3 +306,24 @@
 | 安装包真装真卸 | `tools/verify-install.ps1 -SkipBuild` **15 项 0 失败** |
 | 真窗口工作集（连集群） | 6/10/15 秒 **97.4 / 97.4 / 97.5 MB**（线是 100） |
 | 证书/密钥 | `build\signing\`：pfx + password.txt + .cer + thumbprint.txt + `mygo-update.key`；**都不进仓库**，私钥丢失等于已装客户端永久断更新 |
+
+## 17. 追加：布局与层级（1.11.0，全部来自这次现跑）
+
+| 项目 | 怎么验的 | 证据 | 结论 |
+|---|---|---|---|
+| 宽窗口表格填满 | `columns_spread_test.go`：1440 宽断言列宽总和 ≈ 预算、名字列有上限、顺序不变 | `namespace 165 / name 327 / ready 96 / status 185 / restarts 111 / age 96 / node 195`，总 1175 ≈ 预算；截图 `build/paper-full.png` 无空带 | ✅ 逻辑 + 截图 |
+| 行高与圆角 | `internal/app` 的表格测试（`RowHeight = 30`、`RoundRows`）；截图 | 行高 30 DIP；截图见上 | ✅ 截图 |
+| 详情面板卡片化 | `TestDetailPanelOpensOnEnter`、`TestDetailPanelShowsAnotherKindsFields`（断言 CONTAINERS / CONDITIONS / 镜像行） | 字段两列网格、容器卡片带边框、条件带状态点；截图 | ✅ 截图 |
+| 空态统一 | `empty_states_test.go`：空 kind 给 `Create one`（点开 create 对话框）、过滤无结果给 `Clear the filter`（点了真清空并恢复行）、无 Prometheus 给 `Open settings`（点了真开设置页）；终端断线给 `Reconnect`（逻辑随 `TestNoTerminal…` 覆盖） | 测试通过 | ✅ 逻辑，界面人眼待看 |
+| 窄栏 More 菜单 | 表格宽度 < 1000 DIP 时换紧凑过滤条（与分屏同一套） | 截图里开详情面板后看不到被挤出的按钮 | ✅ 截图 |
+| 终端跟随明暗 | `TestTheTerminalTakesTheWindowsSide`：Paper → `themeDark=false`，Graphite → `themeDark=true`，`terminalOptions` 带主题 | 测试通过；终端窗口本身没人眼看 | ⚠️ 逻辑 |
+| 表头样式 | 确认 `ui.Table` 没有公开的表头字体/颜色 API（`HeaderCell` 只在标题后追加内容） | 结论写进 `docs/UI.md` | ❌ 无法做 |
+| 内存 | 真窗口连集群，三次独立启动，6/10/15 秒取样 | **97.8 / 97.8 / 98.5 MB**（线是 100，余量约 1.5 MB） | ⚠️ 账上最紧的一项 |
+
+**这一版的数字（1.11.0）**
+
+| 项目 | 数字 |
+|---|---|
+| 离线 `just ci` | gofmt / `go vet` / `mygo vet` / 测试全绿（`internal/app` 3.1 s） |
+| 构建 | `tools/build-signed.ps1` 成功；`kubelens-setup-1.11.0-amd64.exe` 与 `Kubelens.exe` 签名者指纹 `E7C36C0D14ECEF280D4A519B0D1E4B827DFF416D` |
+| 截图 | `build/paper-full.png`、`build/graphite-full.png`（1440×900，Pods 选中行 + 详情 + Dock 日志） |

@@ -511,5 +511,16 @@ status.ok / warn / danger / neutral
 
 **状态色**沿用主题的 `Success/Warning/Danger/TextMuted`；不靠颜色单独表意——状态点旁始终有文字（`Running` / `Pending` / `Terminating`）。
 
+## 布局与层级（v1.11）
+
+- **表格填满宽度**：宽度够时每列都拿到宽度，名字列先长（最多 +200 DIP），其余列按自身宽度分剩下的一半（各自不超过原宽 1.5 倍），最后余下的回给名字列。这样宽窗口不会在最后一列之后留一条空带，名字也不会被撑成一片虚空。窄窗与分屏仍按优先级整列隐藏（v1.7/v1.8），两套逻辑不冲突。
+- **行高 30 DIP、行角随主题圆角**（`ListState.RowHeight` / `RoundRows`）：默认行高偏挤，加高 4–6 DIP 后表格读起来不挤成一片。
+- **详情面板分区卡片**：字段是「标签在上、值在下」的两列网格；每个容器一张带 1px 边框与 6 DIP 圆角的卡片（名字 + Ready 点 + 非零重启数的徽标、等宽镜像名、状态行）；Conditions 用状态点（True 绿 / False 红 / 其它灰）；Labels 用等宽小字 `key = value`；分区标题是 10px 大写、字距 0.8 的 muted 小标题。
+- **窄栏收进 More 菜单**：表格宽度（含开详情面板后的剩余宽度）小于 1000 DIP 时，过滤条换成紧凑版——命名空间、过滤框、`More` 菜单（Create / Columns / 该 kind 的动作 / Helm 页）、右侧计数；不再出现按钮被挤出窗外的 `Att…`。
+- **空态统一**：大号标题 + 一句解释 + 一个能离开这里的按钮（`Create one` / `Clear the filter` / `Open settings` / `Install a chart…` / `Forward a port…` / `Reconnect`）。空表、过滤无结果、未配置 Prometheus、无 Helm release、无端口转发、终端断开都是这套。
+- **终端跟着窗口的明暗走**：`terminal.LightTheme()` / `DarkTheme()` 按当前主题选，浅色窗口里的终端不再是黑块。
+- **`ui.Table` 表头样式没有公开 API**（`ListState.HeaderCell` 只在标题后追加内容，改不了标题本身的字号与颜色），所以表头字体沿用控件默认；行高与圆角可以调，见上。
+
+
 
 
