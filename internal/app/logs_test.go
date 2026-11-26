@@ -363,7 +363,7 @@ func TestAWindowThatFellBehindSaysSo(t *testing.T) {
 		t.Fatal("the drained channel refused a batch")
 	}
 	tab.drain()
-	want := []string{"first", "… 1 lines dropped: the window fell behind", "after"}
+	want := []string{"first", "── 1 lines dropped: the window fell behind ──", "after"}
 	if len(tab.lines) != len(want) {
 		t.Fatalf("the tab holds %q, want %q", tab.lines, want)
 	}
@@ -371,6 +371,9 @@ func TestAWindowThatFellBehindSaysSo(t *testing.T) {
 		if tab.lines[i] != want[i] {
 			t.Errorf("line %d is %q, want %q", i, tab.lines[i], want[i])
 		}
+	}
+	if !isLogMark(tab.lines[1]) {
+		t.Errorf("the dropped-lines line %q does not read as the tab's own mark", tab.lines[1])
 	}
 	if len(tab.shown) != len(want) {
 		t.Errorf("the filter keeps %v, want every line including the mark", tab.shown)

@@ -46,9 +46,11 @@ func announceCrash(path string) {
 	}).Show()
 }
 
-// wireDesktop hands the window the two things only the shell can do for it:
-// show a folder, and say that a crash went to the log.
+// wireDesktop hands the window the things only the shell can do for it: show a
+// folder, show the desktop's file dialogs, and say that a crash went to the log.
 func wireDesktop(state *app.State) {
 	state.SetOpenFolder(openFolder)
+	state.SetPickPaths(pickPaths)
+	state.SetSaveFile(saveFile)
 	crashlog.SetNotify(announceCrash)
 }

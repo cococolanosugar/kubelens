@@ -109,6 +109,9 @@ func (s *State) kubeconfigSection(c *ui.Context) {
 		if ui.PrimaryButton(c, "Add").Clicked() {
 			s.addKubeconfig()
 		}
+		if ui.Button(c, "Browse…").Tooltip("Choose a kubeconfig file").Clicked() {
+			s.browseKubeconfig()
+		}
 	})
 	if len(s.kubeProblems) > 0 {
 		ui.Text(c, "The window cannot read these, and skips them as kubectl does:").

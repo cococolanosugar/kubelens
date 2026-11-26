@@ -1,6 +1,8 @@
 package app
 
 import (
+	"strings"
+
 	"github.com/egoist/mygo/ui"
 )
 
@@ -30,12 +32,16 @@ func (s *State) logControls(c *ui.Context, tab *logTab) {
 		// which ui.SearchField cannot say.
 		ui.TextInput(c, &tab.filter).Search().Placeholder("Filter logs").
 			Width(180).Label("Filter logs")
+		ui.Toggle(c, &tab.filterRegex, "Regex")
 		if ui.Button(c, pauseLabel(tab.paused)).Tooltip("Stop applying what the container writes").Clicked() {
 			tab.paused = !tab.paused
 		}
 		ui.Toggle(c, &tab.previous, "Previous")
 		ui.Toggle(c, &tab.timestamps, "Timestamps")
 		ui.Toggle(c, &tab.wrap, "Wrap")
+		if ui.Button(c, "Save…").Tooltip("Write the lines shown to a file").Clicked() {
+			s.saveLogsAs(tab)
+		}
 		if ui.Button(c, "Clear").Clicked() {
 			tab.clear()
 		}
@@ -44,6 +50,10 @@ func (s *State) logControls(c *ui.Context, tab *logTab) {
 	})
 	// The controls write the tab; the stream follows what they chose.
 	s.applyLogControls(tab)
+	if tab.filterError != "" {
+		ui.Text(c, "The filter is not a regular expression: "+tab.filterError).
+			FontSize(11).TextColor(t.Danger).MaxWidth(760).Padding(0, 10)
+	}
 }
 
 // pauseLabel names the pause button after what pressing it does.
@@ -79,7 +89,8 @@ func (s *State) logLines(c *ui.Context, tab *logTab) {
 }
 
 // logLine draws one line of the log, numbering it from the filter's list. The
-// time the cluster stamped it with shows when the tab asks for it.
+// time the cluster stamped it with shows when the tab asks for it, and what the
+// filter matched is marked on the line itself.
 func (s *State) logLine(c *ui.Context, tab *logTab, i int) {
 	t := c.Theme()
 	if i < 0 || i >= len(tab.shown) {
@@ -89,14 +100,43 @@ func (s *State) logLine(c *ui.Context, tab *logTab, i int) {
 	if !ok {
 		return
 	}
+	if isLogMark(line) {
+		// The tab's own note: muted, so a seam reads as one rather than as
+		// something the container wrote.
+		ui.Text(c, strings.TrimSpace(strings.TrimSuffix(line, logMarkPrefix[:len(logMarkPrefix)-1]))).
+			Font("monospace").FontSize(11).TextColor(t.TextMuted).Padding(1, 10).SingleLine()
+		return
+	}
 	stamp, message := splitLogStamp(line)
 	ui.Row(c).Gap(10).AlignItems(ui.Start).Padding(1, 10).Children(func() {
 		if tab.timestamps && stamp != "" {
 			ui.Text(c, stamp).Font("monospace").FontSize(10.5).TextColor(t.TextMuted.Alpha(0.8)).Shrink(0)
 		}
+		s.logMessage(c, tab, message)
+	})
+}
+
+// logMessage draws what the container wrote, with the first match of the filter
+// marked on a background. A line that wraps is drawn whole: splitting it would
+// say where it wraps, which is the wrap's job, not the filter's.
+func (s *State) logMessage(c *ui.Context, tab *logTab, message string) {
+	t := c.Theme()
+	start, end, ok := tab.firstMatch(message)
+	if tab.wrap || !ok || start < 0 || end > len(message) || start >= end {
 		text := ui.Text(c, message).Font("monospace").FontSize(11.5).Grow(1)
 		if !tab.wrap {
 			text.SingleLine()
+		}
+		return
+	}
+	ui.Row(c).Gap(0).AlignItems(ui.Start).Grow(1).Children(func() {
+		if before := message[:start]; before != "" {
+			ui.Text(c, before).Font("monospace").FontSize(11.5).Shrink(0)
+		}
+		ui.Text(c, message[start:end]).Font("monospace").FontSize(11.5).Shrink(0).
+			TextBackground(t.Accent.Alpha(0.22))
+		if after := message[end:]; after != "" {
+			ui.Text(c, after).Font("monospace").FontSize(11.5).Shrink(0)
 		}
 	})
 }

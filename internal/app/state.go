@@ -301,6 +301,13 @@ type State struct {
 	crashFrames int
 	openFolder  func(path string)
 
+	// The desktop's dialogs, and what they answered: only the shell may show
+	// one, and a dialog blocks until it is answered, so it runs on a goroutine
+	// and answers on a channel the frame drains.
+	pickPaths     func(title string, multiple bool) ([]string, error)
+	saveFile      func(name string, data []byte) (string, error)
+	dialogAnswers chan dialogAnswer
+
 	// focusFilter and focusCatalog ask the next frame to put the keyboard in
 	// the filter field or in the catalog, which Ctrl+F and Ctrl+T set.
 	focusFilter  bool
@@ -351,6 +358,9 @@ type State struct {
 	paletteQuery string
 	paletteIdx   int
 	paletteList  ui.ListState
+	// recentCommands is what the palette was used for lately, newest first:
+	// the settings file keeps it, so the second run of the day is shorter.
+	recentCommands []string
 
 	// The create dialog: what to make, what to call it, and the template the
 	// form writes until the user edits it.
@@ -484,6 +494,7 @@ func newState(load func() ([]kube.Context, string, error), dial Fetcher) *State 
 		helmAnswers:    make(chan helmAnswer, 16),
 		helmValues:     map[string]string{},
 		rolloutAnswers: make(chan rolloutAnswer, 4),
+		dialogAnswers:  make(chan dialogAnswer, 4),
 		dockPct:        67,
 		pins:           map[string][]Pin{},
 		hidden:         map[string]map[string]bool{},

@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"regexp"
 
 	"sort"
 	"strconv"
@@ -18,9 +19,12 @@ import (
 )
 
 // maxLogLines bounds what one tab keeps: the newest lines, the oldest dropped.
-// A hundred thousand lines is more than a screen of reading after something
-// went wrong, and small enough to filter in a frame.
-const maxLogLines = 100_000
+// Forty thousand lines is hours of a chatty container, and a measured 122 B a
+// line (TestTheFilledRingCostsWhatItCosts), so a tab filled to the ceiling costs
+// about 4.9 MiB: the window's memory budget holds even then. A hundred thousand
+// lines were 11.6 MiB, which took a filled tab over the budget for a history no
+// one scrolls back to.
+const maxLogLines = 40_000
 
 // logTailLines is how much of a container's earlier output a tab asks for
 // before it follows: enough to see why a pod restarted, not the whole history.
@@ -74,7 +78,18 @@ type logTab struct {
 	// new line joins the filter without rescanning the buffer.
 	filter        string
 	filterApplied string
-	scanned       int
+	// filterRegex reads the filter as a regular expression rather than as a
+	// run of characters to find, and filterError says why the one typed does
+	// not compile: the tab keeps what it showed rather than dropping every
+	// line on a typo.
+	filterRegex bool
+	filterError string
+	// filterTried is the filter and its mode the buffer was last filtered
+	// for, so an expression that does not compile is not tried again every
+	// frame it still does not compile.
+	filterTried string
+	expr        *regexp.Regexp
+	scanned     int
 
 	follow     bool
 	paused     bool
@@ -242,9 +257,28 @@ func (s *State) applyOpened(o logOpened) {
 	if tab.container == "" || !s.hasContainer(tab, tab.container) {
 		tab.container = o.container
 	}
+	wasEnded := tab.ended
 	tab.applied, tab.previousApplied = o.container, tab.previous
 	tab.err, tab.ended = "", false
+	tab.noteSeam(o.container, wasEnded)
 	s.readLogs(tab, o.stream, o.chunks)
+}
+
+// noteSeam writes a mark where the log starts over, when the tab already showed
+// lines: another run of the container, or the same one read again after its
+// stream ended. Without it a log that jumps looks complete.
+func (t *logTab) noteSeam(container string, wasEnded bool) {
+	if len(t.lines) == 0 {
+		return
+	}
+	switch {
+	case t.previous:
+		t.appendMark("reading the run before this one of " + container)
+	case wasEnded:
+		t.appendMark("the stream ended; reading " + container + " again from now")
+	default:
+		t.appendMark("now reading " + container)
+	}
 }
 
 // hasContainer reports whether a tab may choose name.
@@ -374,12 +408,13 @@ func (s *State) flushStreams() {
 	s.flushForwards()
 	s.flushActions()
 	s.flushApplies()
+	s.takeDialogResults()
 }
 
 // drain applies what one stream read since the last frame. A paused tab drops
 // what came in rather than grow behind the reader, as the log page says it does.
 func (t *logTab) drain() {
-	if t.filter != t.filterApplied {
+	if t.filterKey() != t.filterTried {
 		t.refilter(t.filter)
 	}
 	for {
@@ -412,9 +447,13 @@ func (s *State) applyLogControls(tab *logTab) {
 		return
 	}
 	if tab.container != tab.applied || tab.previous != tab.previousApplied {
-		// The lines of another container, or of another run of it, are not the
-		// lines this stream writes: the tab starts over.
-		tab.clear()
+		// The lines of another container are not the lines this stream writes:
+		// the tab starts over. Asking for the last run of the container it
+		// reads keeps them, with a mark where this run ends and that one
+		// begins, since the two runs are the same log of the same container.
+		if tab.container != tab.applied {
+			tab.clear()
+		}
 		s.startLogs(tab, tab.container, tab.previous)
 	}
 }
@@ -444,18 +483,62 @@ func (t *logTab) append(lines []string) {
 	}
 }
 
-// appendDropped marks where the tab fell so far behind the stream that lines
-// were left out, so a log that jumps says why it jumped instead of looking
-// complete. The mark passes the filter: it is the tab talking, not the
-// container.
-func (t *logTab) appendDropped(n int) {
+// logMarkPrefix starts and ends a line the tab writes itself rather than reading
+// it from the container: the view draws those muted, and a saved log keeps them
+// as the seams they are.
+const logMarkPrefix = "── "
+
+// appendMark notes a seam in the log the tab shows. A mark passes the filter: it
+// is the tab talking, not the container.
+func (t *logTab) appendMark(text string) {
 	number := t.first + len(t.lines)
-	t.lines = append(t.lines, fmt.Sprintf("… %d lines dropped: the window fell behind", n))
+	t.lines = append(t.lines, logMarkPrefix+text+" "+logMarkPrefix[:len(logMarkPrefix)-1])
 	t.shown = append(t.shown, number)
 	t.scanned = t.first + len(t.lines)
 	if over := len(t.lines) - maxLogLines; over > 0 {
 		t.drop(over)
 	}
+}
+
+// appendDropped marks where the tab fell so far behind the stream that lines
+// were left out, so a log that jumps says why it jumped instead of looking
+// complete.
+func (t *logTab) appendDropped(n int) {
+	t.appendMark(fmt.Sprintf("%d lines dropped: the window fell behind", n))
+}
+
+// isLogMark reports whether a line is the tab's own note rather than output.
+func isLogMark(line string) bool {
+	return strings.HasPrefix(line, logMarkPrefix)
+}
+
+// logText is what saving the tab writes: a short header saying what was read and
+// filtered, then the lines as the cluster stamped them.
+func (t *logTab) logText() []byte {
+	var b strings.Builder
+	fmt.Fprintf(&b, "# %s/%s", t.namespace, t.pod)
+	if t.applied != "" {
+		fmt.Fprintf(&b, " container=%s", t.applied)
+	}
+	if t.previous {
+		b.WriteString(" (the run before the current one)")
+	}
+	fmt.Fprintf(&b, "\n# %d lines saved of %d kept", len(t.shown), len(t.lines))
+	if q := strings.TrimSpace(t.filter); q != "" {
+		mode := "contains"
+		if t.filterRegex {
+			mode = "regex"
+		}
+		fmt.Fprintf(&b, ", filter %s %q", mode, q)
+	}
+	b.WriteString("\n")
+	for _, number := range t.shown {
+		if line, ok := t.line(number); ok {
+			b.WriteString(line)
+			b.WriteByte('\n')
+		}
+	}
+	return []byte(b.String())
 }
 
 // drop forgets the oldest n lines, and the numbers the filter kept among them.
@@ -480,9 +563,28 @@ func (t *logTab) drop(n int) {
 	}
 }
 
-// refilter recomputes what the filter keeps, when the query changes.
+// refilter recomputes what the filter keeps, when the query or its mode changes.
+// A regular expression that does not compile keeps the lines the tab showed and
+// reports why, since a half-typed expression is a normal state of that field.
 func (t *logTab) refilter(query string) {
-	t.filterApplied = strings.ToLower(strings.TrimSpace(query))
+	t.filterTried = t.filterKey()
+	query = strings.TrimSpace(query)
+	var expr *regexp.Regexp
+	if t.filterRegex && query != "" {
+		compiled, err := regexp.Compile("(?i)" + query)
+		if err != nil {
+			t.filterError = err.Error()
+			return
+		}
+		expr = compiled
+	}
+	t.filterError = ""
+	t.expr = expr
+	if t.filterRegex {
+		t.filterApplied = query
+	} else {
+		t.filterApplied = strings.ToLower(query)
+	}
 	t.shown = t.shown[:0]
 	for i, line := range t.lines {
 		if t.matches(line) {
@@ -492,12 +594,45 @@ func (t *logTab) refilter(query string) {
 	t.scanned = t.first + len(t.lines)
 }
 
+// filterKey is the filter and the mode it read, as one string: the buffer is
+// filtered again when this changes.
+func (t *logTab) filterKey() string {
+	if t.filterRegex {
+		return "re:" + t.filter
+	}
+	return "in:" + t.filter
+}
+
 // matches reports whether the line passes the tab's filter, as it stands.
 func (t *logTab) matches(line string) bool {
-	if t.filterApplied == "" {
+	switch {
+	case t.expr != nil:
+		return t.expr.MatchString(line)
+	case t.filterApplied != "":
+		return strings.Contains(strings.ToLower(line), t.filterApplied)
+	default:
 		return true
 	}
-	return strings.Contains(strings.ToLower(line), t.filterApplied)
+}
+
+// firstMatch is where the filter matches a line, for marking it in the view: the
+// first match only, because a log line is read at a glance rather than searched.
+func (t *logTab) firstMatch(line string) (start, end int, ok bool) {
+	switch {
+	case t.expr != nil:
+		if at := t.expr.FindStringIndex(line); at != nil {
+			return at[0], at[1], true
+		}
+	case t.filterApplied != "":
+		at := strings.Index(strings.ToLower(line), t.filterApplied)
+		if at >= 0 {
+			// The lowered line is the same length as the line itself, byte for
+			// byte, in every case the filter can match: a match of a lowered
+			// line is a match here.
+			return at, at + len(t.filterApplied), true
+		}
+	}
+	return 0, 0, false
 }
 
 // line reads the line numbered number.
