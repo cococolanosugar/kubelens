@@ -114,7 +114,7 @@ func (s *State) kubeconfigSection(c *ui.Context) {
 		ui.Text(c, "The window cannot read these, and skips them as kubectl does:").
 			FontSize(11).TextColor(t.Danger).MaxWidth(480)
 		for _, problem := range s.kubeProblems {
-			ui.Text(c, problem).FontSize(11).TextColor(t.Danger).MaxWidth(480).SingleLine()
+			ui.Text(c, problem).FontSize(11).TextColor(t.Danger).MaxWidth(480)
 		}
 	}
 	if s.kubeErr != "" {
