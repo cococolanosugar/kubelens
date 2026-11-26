@@ -45,6 +45,11 @@ const (
 	// after another, and keep the answers of each.
 	confirmDeleteMany
 	confirmCordonMany
+	// confirmRollback takes a Deployment back to a revision its ReplicaSets
+	// kept, and confirmPause stops its rolling update where it is (or lets it
+	// go on): both are reversible, so each asks once.
+	confirmRollback
+	confirmPause
 )
 
 // actionTarget is the object a dialog will change, and what it will set it to.
@@ -59,6 +64,14 @@ type actionTarget struct {
 	Replicas string
 	// Unschedulable is what a cordon sets: true to keep pods off the node.
 	Unschedulable bool
+	// Revision is the revision a rollback goes back to, Images the pod
+	// template it ran and CurrentRevision the one the deployment is on now,
+	// which the confirm dialog names so the move is not a number alone.
+	Revision        int
+	CurrentRevision int
+	Images          string
+	// Paused is what a pause sets: true to stop the rolling update.
+	Paused bool
 }
 
 // where names the object as the dialog says it: with its namespace.
@@ -213,6 +226,15 @@ func (s *State) dialogs(c *ui.Context) {
 		}
 		return
 	}
+	// A deployment's rollout history is a page of its own: the revisions its
+	// ReplicaSets kept, each one a rollback away.
+	if s.rolloutOpen {
+		ui.Modal(c, &s.rolloutOpen, func() { s.rolloutDialog(c) })
+		if !s.rolloutOpen {
+			s.closeRollout()
+		}
+		return
+	}
 	// The change that arrived while an edit was open is asked about before the
 	// merge, and the merge's conflicts before the diff: the object the edit
 	// writes must be built from the person's answers.
@@ -322,6 +344,47 @@ func (s *State) dialogBody(c *ui.Context) {
 			}
 			if ui.PrimaryButton(c, verb).Clicked() {
 				s.runCordon()
+			}
+		})
+	case confirmRollback:
+		ui.Text(c, "Roll "+s.target.Kind+" "+s.target.Name+" back to revision "+
+			strconv.Itoa(s.target.Revision)+"?").Bold().MaxWidth(460)
+		ui.Text(c, s.target.where()).FontSize(11).TextColor(t.TextMuted)
+		if s.target.CurrentRevision > 0 && s.target.CurrentRevision != s.target.Revision {
+			ui.Text(c, "It is on revision "+strconv.Itoa(s.target.CurrentRevision)+" now.").
+				FontSize(12).TextColor(t.TextMuted)
+		}
+		if s.target.Images != "" {
+			ui.Text(c, "Its pods go back to "+s.target.Images+".").
+				FontSize(12).TextColor(t.TextMuted).MaxWidth(460)
+		}
+		ui.Text(c, "The controller rolls the pods out again and counts this as a new revision, "+
+			"so the history keeps going up rather than back.").
+			FontSize(12).TextColor(t.TextMuted).MaxWidth(460)
+		ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
+			if ui.Button(c, "Cancel").Clicked() {
+				s.closeDialog()
+			}
+			if ui.PrimaryButton(c, "Roll back").Clicked() {
+				s.runRolloutUndo()
+			}
+		})
+	case confirmPause:
+		verb, effect := "Pause", "stops where it is"
+		if !s.target.Paused {
+			verb, effect = "Resume", "goes on"
+		}
+		ui.Text(c, verb+" the rollout of "+s.target.Kind+" "+s.target.Name+"?").Bold().MaxWidth(460)
+		ui.Text(c, s.target.where()).FontSize(11).TextColor(t.TextMuted)
+		ui.Text(c, "A paused controller makes no new pods and deletes none: a rollout "+effect+
+			", and the pods running now stay. This is reversible.").
+			FontSize(12).TextColor(t.TextMuted).MaxWidth(460)
+		ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
+			if ui.Button(c, "Cancel").Clicked() {
+				s.closeDialog()
+			}
+			if ui.PrimaryButton(c, verb).Clicked() {
+				s.runPause()
 			}
 		})
 	case confirmHelmUninstall:
@@ -495,6 +558,20 @@ func (s *State) actionButtons(c *ui.Context) {
 			}
 			if ui.Button(c, label).Tooltip(tip).Clicked() {
 				s.askCordon()
+			}
+		}
+		if kube.CanRollback(s.kind) {
+			if ui.Button(c, "History").Tooltip("The revisions this deployment went through").Clicked() {
+				s.openRollout()
+			}
+		}
+		if kube.CanPause(s.kind) {
+			label, tip := "Pause", "Stop the rolling update where it is"
+			if detail.Paused {
+				label, tip = "Resume", "Let the rolling update go on"
+			}
+			if ui.Button(c, label).Tooltip(tip).Clicked() {
+				s.askPause()
 			}
 		}
 		if ui.Button(c, "Delete").Tooltip("Remove the object from the cluster").Clicked() {

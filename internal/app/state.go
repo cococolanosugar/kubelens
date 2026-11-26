@@ -240,6 +240,17 @@ type State struct {
 	historyConfirm  int
 	historyBusy     bool
 
+	// The rollout history of the deployment the panel shows: the revisions its
+	// ReplicaSets remember, read from the background because the watch does not
+	// hold them.
+	rolloutOpen    bool
+	rolloutTarget  actionTarget
+	rollout        kube.Rollout
+	rolloutErr     string
+	rolloutLoading bool
+	rolloutBusy    bool
+	rolloutAnswers chan rolloutAnswer
+
 	// The welcome page of a first run, and whether it was answered: the mark
 	// rides in the settings file, so a window that ran before opens on its
 	// table instead.
@@ -458,24 +469,25 @@ func dialCluster(ctx context.Context, name string) (Source, error) {
 // so tests need no kubeconfig and no cluster.
 func newState(load func() ([]kube.Context, string, error), dial Fetcher) *State {
 	s := &State{
-		ctx:         context.Background(),
-		dial:        dial,
-		results:     make(chan dialResult, 4),
-		openings:    make(chan logOpened, 4),
-		execs:       make(chan termOpened, 4),
-		forwards:    make(chan forwardOpened, 4),
-		actions:     make(chan actionResult, 4),
-		batches:     make(chan batchProgress, 16),
-		applies:     make(chan applyOutcome, 4),
-		metricAsk:   make(chan metricAnswer, 2),
-		clusterAsk:  make(chan clusterAnswer, 2),
-		promTests:   make(chan promTest, 2),
-		helmAnswers: make(chan helmAnswer, 16),
-		helmValues:  map[string]string{},
-		dockPct:     67,
-		pins:        map[string][]Pin{},
-		hidden:      map[string]map[string]bool{},
-		savedNS:     map[string]string{},
+		ctx:            context.Background(),
+		dial:           dial,
+		results:        make(chan dialResult, 4),
+		openings:       make(chan logOpened, 4),
+		execs:          make(chan termOpened, 4),
+		forwards:       make(chan forwardOpened, 4),
+		actions:        make(chan actionResult, 4),
+		batches:        make(chan batchProgress, 16),
+		applies:        make(chan applyOutcome, 4),
+		metricAsk:      make(chan metricAnswer, 2),
+		clusterAsk:     make(chan clusterAnswer, 2),
+		promTests:      make(chan promTest, 2),
+		helmAnswers:    make(chan helmAnswer, 16),
+		helmValues:     map[string]string{},
+		rolloutAnswers: make(chan rolloutAnswer, 4),
+		dockPct:        67,
+		pins:           map[string][]Pin{},
+		hidden:         map[string]map[string]bool{},
+		savedNS:        map[string]string{},
 	}
 	s.nsOptions = []string{allNamespaces}
 	s.views, s.tabIdx = newViews(), 0
@@ -874,6 +886,7 @@ func (s *State) flush() {
 	}
 	s.flushPromTests()
 	s.flushHelm()
+	s.flushRollout()
 	// The Helm releases come from helm rather than from the watch: taking the
 	// watch's rows here would write another kind's objects into their table.
 	if s.src != nil && s.kind != kindHelm && s.kind != kindClusterMetrics {

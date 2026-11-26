@@ -28,11 +28,55 @@ type fakeSource struct {
 	// containers is what PodContainers answers, for the requests and limits a
 	// metrics page draws its reference lines at.
 	containers []kube.Container
+	// The rollout a deployment's history reads, and what the window asked of it.
+	mu         sync.Mutex
+	rollout    kube.Rollout
+	rolloutErr error
+	rolledBack []int
+	pausedTo   []bool
 }
 
 // PodContainers answers the containers the test gave the source.
 func (f *fakeSource) PodContainers(_ context.Context, namespace, pod string) ([]kube.Container, error) {
 	return f.containers, nil
+}
+
+// The rollout the test gives the source: what reading a deployment's history
+// answers, and what a rollback and a pause were asked for.
+func (f *fakeSource) Revisions(_ context.Context, namespace, name string) (kube.Rollout, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.rolloutErr != nil {
+		return kube.Rollout{}, f.rolloutErr
+	}
+	return f.rollout, nil
+}
+
+func (f *fakeSource) Rollback(_ context.Context, namespace, name string, revision int) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.rolloutErr != nil {
+		return f.rolloutErr
+	}
+	f.rolledBack = append(f.rolledBack, revision)
+	return nil
+}
+
+func (f *fakeSource) SetPaused(_ context.Context, namespace, name string, paused bool) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.rolloutErr != nil {
+		return f.rolloutErr
+	}
+	f.pausedTo = append(f.pausedTo, paused)
+	return nil
+}
+
+// rolloutCalls is what the window asked of the deployment's rollout.
+func (f *fakeSource) rolloutCalls() (rolledBack []int, pausedTo []bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]int(nil), f.rolledBack...), append([]bool(nil), f.pausedTo...)
 }
 
 // Kinds answers with the kinds the test's cluster defines.

@@ -136,6 +136,22 @@ func (s *State) rowMenu(m *ui.Menu, row int) {
 			s.askRestart()
 		})
 	}
+	if kube.CanRollback(kind) {
+		s.menuItem(m, "Rollout history…", !live, 0, 0, func(c *ui.Context) {
+			s.openRow(row)
+			s.openRollout()
+		})
+	}
+	if kube.CanPause(kind) {
+		label := "Pause rollout…"
+		if s.shown[row].Paused {
+			label = "Resume rollout…"
+		}
+		s.menuItem(m, label, !live, 0, 0, func(c *ui.Context) {
+			s.openRow(row)
+			s.askPause()
+		})
+	}
 	if kube.CanCordon(kind) {
 		label := "Cordon…"
 		if nodeIsCordoned(s.shown[row].Status) {
