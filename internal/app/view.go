@@ -58,6 +58,10 @@ func (s *State) View(c *ui.Context) {
 					ui.SplitPercent(c, &s.splitPct, func() { s.drawPane(c, 0) },
 						func() { s.drawPane(c, 1) }).Grow(1).FillHeight().SplitReset(50)
 					s.noteShare()
+					// The pane drawn last was the right one: measure the pane the
+					// window acts on again, so what is outside a frame (the tab
+					// strip, a test) sees the room the active pane's table has.
+					s.noteTableWidth(c)
 					return
 				}
 				s.drawPane(c, s.paneActive)
@@ -118,9 +122,13 @@ func (s *State) clusterLine() string {
 }
 
 // sidebar lists the kubeconfig contexts and the kinds the window can show.
+// sidebarWidth is the room the catalog keeps down the left edge. A split pane
+// measures itself against what is left of the window (noteTableWidth).
+const sidebarWidth float32 = 240
+
 func (s *State) sidebar(c *ui.Context) {
 	t := c.Theme()
-	ui.Column(c).Width(240).Shrink(0).FillHeight().Background(t.Surface).Children(func() {
+	ui.Column(c).Width(sidebarWidth).Shrink(0).FillHeight().Background(t.Surface).Children(func() {
 		ui.Text(c, "CLUSTERS").FontSize(10).Bold().TextColor(t.TextMuted).Padding(10, 14, 4, 14)
 		if s.contextErr != "" {
 			ui.Text(c, s.contextErr).FontSize(11).TextColor(t.Danger).Padding(2, 14)
@@ -552,6 +560,7 @@ func (s *State) noRowsHint() string {
 
 // table is the pod table.
 func (s *State) table(c *ui.Context) {
+	s.noteTableWidth(c)
 	columns := s.columns()
 	// A double click or Enter opens the panel, as a single click only chooses
 	// the row: opening on every click would flash the panel as one scans.

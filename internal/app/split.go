@@ -290,6 +290,35 @@ func (s *State) paneSide() string {
 	return paneName(s.paneActive)
 }
 
+// noteTableWidth measures the room the table of the pane being drawn has: the
+// window's own width when it is not split, else that pane's share of what the
+// split has, less the detail panel when one is open. A split pane chooses its
+// columns from this (columnBudget): half a window is not room for a table sized
+// for a whole one.
+func (s *State) noteTableWidth(c *ui.Context) {
+	if !s.split {
+		s.tableWidth = 0
+		return
+	}
+	w, _ := c.Size()
+	// The split is the rest of the body: the sidebar takes its width and the
+	// divider one DIP, and the split's own divider one more.
+	w -= sidebarWidth + 2
+	share := s.splitPct / 100
+	if share <= 0 || share >= 1 {
+		share = 0.5
+	}
+	if s.drawing == 0 {
+		w *= share
+	} else {
+		w *= 1 - share
+	}
+	if s.detailOpen {
+		w -= s.drawer + 1
+	}
+	s.tableWidth = max(w, 0)
+}
+
 // paneAccent is the line over the pane the window acts on, drawn while the
 // window is split so both panes are told apart without reading their tabs.
 func (s *State) paneAccent(c *ui.Context, i int) {
@@ -320,9 +349,14 @@ func (s *State) mirrorRows() {
 	}
 }
 
-// paneReadsElsewhere reports whether pane i shows a page that reads outside the
-// watch the window shows: helm releases come from helm and the cluster metrics
-// from Prometheus, and neither comes back until the page is asked again.
+// paneReadsElsewhere reports whether pane i shows a page whose rows the window
+// read for the pane it acts on rather than for this one.
+//
+// The cluster's own metrics page reads the whole cluster: its numbers are the
+// same on either side of the divider, so it shows in both. A Helm table is the
+// releases of one namespace, read for the pane the window acts on: the other
+// pane shows them only when it watches that same namespace, and says why
+// otherwise (paneHint).
 func (s *State) paneReadsElsewhere(i int) bool {
 	if i == s.paneActive || !s.split {
 		return false
@@ -331,11 +365,11 @@ func (s *State) paneReadsElsewhere(i int) bool {
 	if len(st.views) == 0 || st.tabIdx < 0 || st.tabIdx >= len(st.views) {
 		return true
 	}
-	switch st.views[st.tabIdx].kind {
-	case kindHelm, kindClusterMetrics:
-		return true
+	v := st.views[st.tabIdx]
+	if v.kind != kindHelm {
+		return false
 	}
-	return false
+	return !s.helmReady || s.helmListedFor != watchedNamespace(v.nsValue)
 }
 
 // warmPane keeps the pane the window does not act on reading the cluster: its
@@ -363,9 +397,11 @@ func (s *State) warmPane(i int) {
 	}
 }
 
-// paneHint draws the page of a pane whose tab reads another resource than the
-// window does: it reads that one when it takes the window, and a click says so
-// rather than an empty table claiming the cluster has nothing.
+// paneHint draws the page of a pane whose tab reads what the window read for
+// the other pane: a Helm table of another namespace, say. It says what the tab
+// is, why it reads nothing here and how to make it read: a click, or the key
+// that takes this pane, rather than an empty table claiming the cluster has
+// nothing.
 func (s *State) paneHint(c *ui.Context, i int) {
 	t := c.Theme()
 	st := s.panes[i]
@@ -374,12 +410,20 @@ func (s *State) paneHint(c *ui.Context, i int) {
 	}
 	v := st.views[st.tabIdx]
 	label := s.tabLabel(v)
-	ui.Column(c).Grow(1).Justify(ui.Center).AlignItems(ui.Center).Gap(8).Children(func() {
+	reason := "This pane reads the cluster once it takes the window."
+	if v.kind == kindHelm {
+		reason = "Helm releases are read for the pane the window acts on, and this one watches another namespace."
+	}
+	key := "Ctrl+Shift+" + strconv.Itoa(i+1)
+	ui.Column(c).Grow(1).Justify(ui.Center).AlignItems(ui.Center).Gap(6).
+		Padding(24, 24).Children(func() {
 		ui.Text(c, label).FontSize(13).Bold()
-		ui.Text(c, "This pane reads the cluster when it takes the window.").
-			FontSize(12).TextColor(t.TextMuted)
-		if ui.Button(c, "Take this pane").Clicked() {
-			s.notePane(i)
-		}
+		ui.Text(c, reason).FontSize(12).TextColor(t.TextMuted)
+		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, "Take this pane").FontSize(11).TextColor(t.TextMuted)
+			if ui.Button(c, key).Clicked() {
+				s.notePane(i)
+			}
+		})
 	})
 }

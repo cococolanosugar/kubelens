@@ -150,6 +150,10 @@ type State struct {
 	// paneRowSeen is the row each pane last had chosen, so a click on a row of
 	// the pane the window does not act on is noticed and that pane takes it.
 	paneRowSeen [2]int
+	// tableWidth is the room the table of the pane drawn last had, in DIPs, as
+	// the frame that drew it measured: a split pane chooses fewer columns than
+	// a whole window (columnBudget).
+	tableWidth float32
 
 	// The resource kinds the sidebar catalogs, from the shipped table and what
 	// the cluster defines.
@@ -1338,6 +1342,12 @@ func pinNamespaceLabel(ns string) string {
 // ── The columns ──────────────────────────────────────────────────────────
 
 // columnDef is a column a kind's table can show.
+//
+// Priority orders the columns a narrow pane drops: 0 is a column the table
+// never hides (the name), 1 is the state a person scans for (status, ready),
+// and the larger numbers are the detail that can wait. A pane too narrow for
+// every column keeps the low numbers and drops the high ones, rather than
+// squeezing all of them until the headers read "R…".
 type columnDef struct {
 	Key      string
 	Title    string
@@ -1345,6 +1355,7 @@ type columnDef struct {
 	MinWidth float32
 	Align    ui.Align
 	Required bool
+	Priority int
 }
 
 // nameColumn is the first column every kind has: the object's name, which takes
@@ -1352,101 +1363,102 @@ type columnDef struct {
 // takes part of the window.
 var nameColumn = columnDef{Key: model.KeyName, Title: "Name", MinWidth: 120, Required: true}
 
-// ageColumn is the age column most kinds end with.
-var ageColumn = columnDef{Key: model.KeyAge, Title: "Age", Width: 64, Align: ui.End}
+// ageColumn is the age column most kinds end with: what a person reads last
+// when a pane is narrow.
+var ageColumn = columnDef{Key: model.KeyAge, Title: "Age", Width: 64, Align: ui.End, Priority: 3}
 
-// columnsByKind lists every column each kind's table can show, in order. The
-// rows carry the values, keyed the same way (internal/model).
+// columnsByKind lists every column each kind's table can show, in order, with
+// the priority a narrow pane drops it by (see columnDef).
 var columnsByKind = map[string][]columnDef{
 	kube.KindPods: {
 		nameColumn,
-		{Key: model.KeyReady, Title: "Ready", Width: 64},
-		{Key: model.KeyStatus, Title: "Status", Width: 150},
-		{Key: model.KeyRestarts, Title: "Restarts", Width: 76, Align: ui.End},
+		{Key: model.KeyReady, Title: "Ready", Width: 64, Priority: 1},
+		{Key: model.KeyStatus, Title: "Status", Width: 150, Priority: 1},
+		{Key: model.KeyRestarts, Title: "Restarts", Width: 76, Align: ui.End, Priority: 2},
 		ageColumn,
-		{Key: model.KeyNode, Title: "Node", Width: 160},
+		{Key: model.KeyNode, Title: "Node", Width: 160, Priority: 4},
 	},
 	kube.KindDeployments: {
 		nameColumn,
-		{Key: model.KeyStatus, Title: "Status", Width: 140},
-		{Key: model.KeyReadyReplicas, Title: "Ready", Width: 70},
-		{Key: model.KeyUpToDate, Title: "Up-to-date", Width: 104, Align: ui.End},
-		{Key: model.KeyAvailable, Title: "Available", Width: 84, Align: ui.End},
+		{Key: model.KeyStatus, Title: "Status", Width: 140, Priority: 1},
+		{Key: model.KeyReadyReplicas, Title: "Ready", Width: 70, Priority: 1},
+		{Key: model.KeyUpToDate, Title: "Up-to-date", Width: 104, Align: ui.End, Priority: 2},
+		{Key: model.KeyAvailable, Title: "Available", Width: 84, Align: ui.End, Priority: 2},
 		ageColumn,
 	},
 	kube.KindStatefulSets: {
 		nameColumn,
-		{Key: model.KeyStatus, Title: "Status", Width: 120},
-		{Key: model.KeyReadyReplicas, Title: "Ready", Width: 70},
-		{Key: model.KeyCurrent, Title: "Current", Width: 80, Align: ui.End},
+		{Key: model.KeyStatus, Title: "Status", Width: 120, Priority: 1},
+		{Key: model.KeyReadyReplicas, Title: "Ready", Width: 70, Priority: 1},
+		{Key: model.KeyCurrent, Title: "Current", Width: 80, Align: ui.End, Priority: 2},
 		ageColumn,
 	},
 	kube.KindDaemonSets: {
 		nameColumn,
-		{Key: model.KeyStatus, Title: "Status", Width: 120},
-		{Key: model.KeyDesired, Title: "Desired", Width: 76, Align: ui.End},
-		{Key: model.KeyCurrent, Title: "Current", Width: 76, Align: ui.End},
-		{Key: model.KeyReadyReplicas, Title: "Ready", Width: 70},
-		{Key: model.KeyUpToDate, Title: "Up-to-date", Width: 104, Align: ui.End},
+		{Key: model.KeyStatus, Title: "Status", Width: 120, Priority: 1},
+		{Key: model.KeyDesired, Title: "Desired", Width: 76, Align: ui.End, Priority: 1},
+		{Key: model.KeyCurrent, Title: "Current", Width: 76, Align: ui.End, Priority: 2},
+		{Key: model.KeyReadyReplicas, Title: "Ready", Width: 70, Priority: 1},
+		{Key: model.KeyUpToDate, Title: "Up-to-date", Width: 104, Align: ui.End, Priority: 2},
 		ageColumn,
 	},
 	kube.KindJobs: {
 		nameColumn,
-		{Key: model.KeyStatus, Title: "Status", Width: 110},
-		{Key: model.KeyCompletions, Title: "Completions", Width: 100},
-		{Key: model.KeyDuration, Title: "Duration", Width: 90, Align: ui.End},
+		{Key: model.KeyStatus, Title: "Status", Width: 110, Priority: 1},
+		{Key: model.KeyCompletions, Title: "Completions", Width: 100, Priority: 2},
+		{Key: model.KeyDuration, Title: "Duration", Width: 90, Align: ui.End, Priority: 3},
 		ageColumn,
 	},
 	kube.KindCronJobs: {
 		nameColumn,
-		{Key: model.KeyStatus, Title: "Status", Width: 110},
-		{Key: model.KeySchedule, Title: "Schedule", Width: 120},
-		{Key: model.KeySuspend, Title: "Suspend", Width: 80},
-		{Key: model.KeyActive, Title: "Active", Width: 70, Align: ui.End},
-		{Key: model.KeyLastSchedule, Title: "Last schedule", Width: 100, Align: ui.End},
+		{Key: model.KeyStatus, Title: "Status", Width: 110, Priority: 1},
+		{Key: model.KeySchedule, Title: "Schedule", Width: 120, Priority: 2},
+		{Key: model.KeySuspend, Title: "Suspend", Width: 80, Priority: 3},
+		{Key: model.KeyActive, Title: "Active", Width: 70, Align: ui.End, Priority: 2},
+		{Key: model.KeyLastSchedule, Title: "Last schedule", Width: 100, Align: ui.End, Priority: 3},
 		ageColumn,
 	},
 	kube.KindServices: {
 		nameColumn,
-		{Key: model.KeyStatus, Title: "Type", Width: 110},
-		{Key: model.KeyClusterIP, Title: "Cluster-IP", Width: 130},
-		{Key: model.KeyExternalIP, Title: "External-IP", Width: 130},
-		{Key: model.KeyPorts, Title: "Ports", Width: 190},
+		{Key: model.KeyStatus, Title: "Type", Width: 110, Priority: 1},
+		{Key: model.KeyClusterIP, Title: "Cluster-IP", Width: 130, Priority: 2},
+		{Key: model.KeyExternalIP, Title: "External-IP", Width: 130, Priority: 3},
+		{Key: model.KeyPorts, Title: "Ports", Width: 190, Priority: 2},
 		ageColumn,
 	},
 	kube.KindIngresses: {
 		nameColumn,
-		{Key: model.KeyStatus, Title: "Class", Width: 100},
-		{Key: model.KeyHosts, Title: "Hosts", Width: 220},
-		{Key: model.KeyAddress, Title: "Address", Width: 140},
+		{Key: model.KeyStatus, Title: "Class", Width: 100, Priority: 1},
+		{Key: model.KeyHosts, Title: "Hosts", Width: 220, Priority: 2},
+		{Key: model.KeyAddress, Title: "Address", Width: 140, Priority: 3},
 		ageColumn,
 	},
 	kube.KindNodes: {
 		nameColumn,
-		{Key: model.KeyStatus, Title: "Status", Width: 180},
-		{Key: model.KeyRoles, Title: "Roles", Width: 110},
-		{Key: model.KeyVersion, Title: "Version", Width: 100},
-		{Key: model.KeyInternalIP, Title: "Internal-IP", Width: 120},
+		{Key: model.KeyStatus, Title: "Status", Width: 180, Priority: 1},
+		{Key: model.KeyRoles, Title: "Roles", Width: 110, Priority: 2},
+		{Key: model.KeyVersion, Title: "Version", Width: 100, Priority: 3},
+		{Key: model.KeyInternalIP, Title: "Internal-IP", Width: 120, Priority: 2},
 		ageColumn,
 	},
 	kube.KindEvents: {
 		nameColumn,
-		{Key: model.KeyStatus, Title: "Type", Width: 84},
-		{Key: model.KeyReason, Title: "Reason", Width: 120},
-		{Key: model.KeyObject, Title: "Object", Width: 170},
-		{Key: model.KeyCount, Title: "Count", Width: 64, Align: ui.End},
-		{Key: model.KeyMessage, Title: "Message", Width: 320},
+		{Key: model.KeyStatus, Title: "Type", Width: 84, Priority: 1},
+		{Key: model.KeyReason, Title: "Reason", Width: 120, Priority: 2},
+		{Key: model.KeyObject, Title: "Object", Width: 170, Priority: 1},
+		{Key: model.KeyCount, Title: "Count", Width: 64, Align: ui.End, Priority: 3},
+		{Key: model.KeyMessage, Title: "Message", Width: 320, Priority: 2},
 		ageColumn,
 	},
 	// The Helm releases read as `helm list` prints them, with the age column
 	// named for what it is there: when the release was last changed.
 	kindHelm: {
 		nameColumn,
-		{Key: model.KeyRevision, Title: "Revision", Width: 76, Align: ui.End},
-		{Key: model.KeyAge, Title: "Updated", Width: 90, Align: ui.End},
-		{Key: model.KeyStatus, Title: "Status", Width: 110},
-		{Key: model.KeyChart, Title: "Chart", Width: 200},
-		{Key: model.KeyAppVersion, Title: "App version", Width: 110},
+		{Key: model.KeyRevision, Title: "Revision", Width: 76, Align: ui.End, Priority: 1},
+		{Key: model.KeyAge, Title: "Updated", Width: 90, Align: ui.End, Priority: 3},
+		{Key: model.KeyStatus, Title: "Status", Width: 110, Priority: 1},
+		{Key: model.KeyChart, Title: "Chart", Width: 200, Priority: 2},
+		{Key: model.KeyAppVersion, Title: "App version", Width: 110, Priority: 2},
 	},
 }
 
@@ -1473,11 +1485,15 @@ func (s *State) dynamicColumns() []columnDef {
 		case model.KeyName, model.KeyAge:
 			continue
 		}
+		// A kind the cluster defines says nothing about which of its columns
+		// matter most: the ones it declares first are the ones it prints first,
+		// so a narrow pane drops them from the end.
 		defs = append(defs, columnDef{
-			Key:   column.Key(),
-			Title: column.Name,
-			Width: dynamicWidth(column),
-			Align: dynamicAlign(column),
+			Key:      column.Key(),
+			Title:    column.Name,
+			Width:    dynamicWidth(column),
+			Align:    dynamicAlign(column),
+			Priority: 1 + len(defs)/2,
 		})
 	}
 	return append(defs, ageColumn)
@@ -1523,51 +1539,129 @@ func (s *State) hiddenFor(kind string) map[string]bool {
 
 // columns are the columns the table shows now: the kind's own, less the ones
 // hidden, with the namespace while the watch covers every namespace of a kind
-// that has one.
+// that has one. A split pane shows only the columns that fit it (fitColumns).
 //
 // The view asks for them every frame, so the slice is built only when what it
 // depends on changes: rebuilding it per frame would make every frame allocate
 // a table's worth of columns.
 func (s *State) columns() []ui.TableColumn {
 	kind, ns, showNS := s.kind, s.ns, s.showNamespaceColumn()
+	budget := s.columnBudget()
 	if s.tableColumns != nil && s.colCacheKind == kind && s.colCacheNS == ns &&
 		s.colCacheShowNS == showNS && s.colCacheGen == s.hiddenGen &&
-		s.colCacheSplit == s.split {
+		s.colCacheBudget == budget {
 		return s.tableColumns
 	}
-	defs := s.columnDefs()
-	hidden := s.hiddenFor(s.kind)
-	columns := make([]ui.TableColumn, 0, len(defs)+1)
-	// A split pane is half the room the columns were sized for: they take
-	// three fifths of their width there, so the table fits the pane instead of
-	// pushing the split past the edge of the window.
-	fit := func(w float32) float32 {
-		if !s.split {
-			return w
-		}
-		return w * 0.7
+	columns := fitColumns(s.columnDefs(), s.hiddenFor(s.kind), showNS, budget)
+	s.tableColumns, s.colCacheKind, s.colCacheNS = columns, kind, ns
+	s.colCacheShowNS, s.colCacheGen = showNS, s.hiddenGen
+	s.colCacheBudget = budget
+	return columns
+}
+
+// columnBudget is the room the table has for its columns, in DIPs, or 0 when the
+// window is not split and every column shows at the width it asks for. A split
+// pane is its share of the window, less the detail panel when one is open, less
+// the small part the table keeps past its last column.
+func (s *State) columnBudget() int {
+	if !s.split || s.tableWidth <= 0 {
+		return 0
 	}
+	room := s.tableWidth - tableColumnChrome
+	if room <= 0 {
+		return columnBudgetStep
+	}
+	// Rounded, so that dragging the divider rebuilds the columns when it
+	// matters rather than on every pixel of the drag.
+	return int(room/columnBudgetStep) * columnBudgetStep
+}
+
+const (
+	// columnBudgetStep is how far the divider must move before the columns are
+	// chosen again: a few DIPs of drag are not worth rebuilding a table.
+	columnBudgetStep = 8
+	// tableColumnChrome is what the table takes past its columns: the box that
+	// clips the rows and the column of the scroll bar.
+	tableColumnChrome = 12
+)
+
+// fitColumns chooses the columns a table shows in the room it has. With no
+// budget every column of the kind shows, as it did before the window learned to
+// split. In a narrow pane the columns that matter most fit first and the rest
+// wait, rather than every column shrinking until its header reads "R…" and its
+// values run past the pane.
+//
+// The name is never dropped, whatever else gives way: a table without it says
+// nothing about what its rows are.
+func fitColumns(defs []columnDef, hidden map[string]bool, showNS bool, budget int) []ui.TableColumn {
+	// The namespace column is the table's own, not one of the kind's.
+	type candidate struct {
+		def      columnDef
+		priority int
+		order    int
+	}
+	cands := make([]candidate, 0, len(defs)+1)
 	if showNS {
-		columns = append(columns, ui.TableColumn{
-			Title: "Namespace", ID: model.KeyNamespace, Width: fit(130), Sortable: true,
+		cands = append(cands, candidate{
+			def:      columnDef{Key: model.KeyNamespace, Title: "Namespace", Width: 130},
+			priority: 1,
 		})
 	}
 	for _, def := range defs {
 		if hidden[def.Key] {
 			continue
 		}
+		cands = append(cands, candidate{def: def, priority: def.Priority, order: len(cands)})
+	}
+	keep := make([]bool, len(cands))
+	used := float32(0)
+	if budget <= 0 {
+		for i := range keep {
+			keep[i] = true
+		}
+	} else {
+		upcoming := make([]int, 0, len(cands))
+		for i, cand := range cands {
+			if cand.def.Required {
+				keep[i] = true
+				used += cand.def.MinWidth
+				continue
+			}
+			upcoming = append(upcoming, i)
+		}
+		sort.SliceStable(upcoming, func(a, b int) bool {
+			left, right := cands[upcoming[a]], cands[upcoming[b]]
+			if left.priority != right.priority {
+				return left.priority < right.priority
+			}
+			return left.order < right.order
+		})
+		for _, i := range upcoming {
+			width := cands[i].def.Width
+			if width <= 0 {
+				width = cands[i].def.MinWidth
+			}
+			if used+width > float32(budget) {
+				continue
+			}
+			keep[i] = true
+			used += width
+		}
+	}
+	columns := make([]ui.TableColumn, 0, len(cands))
+	for i, cand := range cands {
+		if !keep[i] {
+			continue
+		}
 		columns = append(columns, ui.TableColumn{
-			Title:    def.Title,
-			ID:       def.Key,
-			Width:    fit(def.Width),
-			MinWidth: def.MinWidth,
-			Align:    def.Align,
+			Title:    cand.def.Title,
+			ID:       cand.def.Key,
+			Width:    cand.def.Width,
+			MinWidth: cand.def.MinWidth,
+			Align:    cand.def.Align,
 			Sortable: true,
 		})
 	}
-	s.tableColumns, s.colCacheKind, s.colCacheNS = columns, kind, ns
-	s.colCacheShowNS, s.colCacheGen = showNS, s.hiddenGen
-	s.colCacheSplit = s.split
 	return columns
 }
 
