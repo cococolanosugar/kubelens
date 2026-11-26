@@ -23,6 +23,7 @@
 | mygo | **v0.10.0** | `go.mod`（`require` + `tool` 指令） |
 | mygo CLI | 随 go.mod 的 `tool github.com/egoist/mygo/cmd/mygo` | 同上，**不要全局安装 mygo-cli** |
 | just | 1.57.0 | `mise.toml` |
+| helm | **3.16.4** | `mise.toml`（Helm 页用它；窗口运行时按「设置 → 找 PATH → 找 mise 安装目录」的顺序找） |
 | make / sh | 系统提供（Windows 上 sh 来自 cygwin） | 操作系统 |
 | client-go | 按需引入（`k8s.io/client-go`） | `go.mod` |
 
@@ -167,14 +168,16 @@ KUBELENS_CLUSTER=1 KUBELENS_SHOT=build/real-events.png mise exec -- go test ./in
 # 详情面板 Metrics 页经 HTTP 取 range query → 画出 CPU/内存曲线（本机集群没有 kubelet 指标，这就是
 # 「指标图有数据」的验收方式；没有 Docker 会自动 skip）
 KUBELENS_CLUSTER=1 KUBELENS_SHOT=build/real-metrics.png mise exec -- go test ./internal/app -run TestRealClusterMetrics -v
+# 活体 + 截图：真 helm 在自建命名空间装本地 chart → 表格 revision 1 → 面板读到 values → 坏 values 的 dry run 被拒
+# （显示 helm 原话）→ 好 values 的 dry run 渲染出 ConfigMap → 写（集群里变绿、revision 2）→ history →
+# 回滚到 1（revision 3、变蓝）→ 打错名字不放行 → 打对卸载 → 表格与 helm list 都空。只碰自己装的 release
+KUBELENS_CLUSTER=1 KUBELENS_SHOT=build/real-helm.png mise exec -- go test ./internal/app -run TestRealClusterHelm -v
 ```
 
 - 指标页的 Prometheus 地址存 `%APPDATA%\Kubelens\config.json` 的 `prometheusUrl`；调试时也可以 `KUBELENS_PROMETHEUS=http://127.0.0.1:9090` 覆盖一次运行。
-
 - 终端测试要先有 libghostty-vt：`go tool mygo build` 会把它下载到 `build/windows-amd64/ghostty-vt.dll`，测试时 `MYGO_GHOSTTY_VT` 指过去即可（`go test` 的临时目录里没有它，不会自己去下载）。
 
-- 三个测试都只在 `KUBELENS_CLUSTER` 非空时跑，平时 `just ci` 不需要集群。
-- `TestRealClusterFollowsChanges` **会真的写集群**（建 `kubelens-e2e-<n>` 命名空间、2 副本 Deployment、扩缩容、删除，最后删命名空间）。`TestRealClusterLogs` 与两个终端测试共用 `startTalker`：建 `kubelens-talker-<n>` 命名空间和两容器 Pod（busybox，两个容器都能 exec 出 `sh`），测完删掉。运行前确认当前 context 是测试集群。
+- 三个测试都只在 `KUBELENS_CLUSTER` 非空时跑，平时 `just ci` 不需要集群。- `TestRealClusterFollowsChanges` **会真的写集群**（建 `kubelens-e2e-<n>` 命名空间、2 副本 Deployment、扩缩容、删除，最后删命名空间）。`TestRealClusterLogs` 与两个终端测试共用 `startTalker`：建 `kubelens-talker-<n>` 命名空间和两容器 Pod（busybox，两个容器都能 exec 出 `sh`），测完删掉。运行前确认当前 context 是测试集群。
 - 本机另有一个常驻的 `kubelens-test` 命名空间和 `talker` Pod（app + sidecar，每秒各写一行），给终端/多容器联调用，不是测试依赖，删了不影响 CI。
 - 导出的 TSV 拿来和 `kubectl get <res> -A` 逐格对照；发现口径差异（例如 NodePort 要写成 `80:30080/TCP`）先修代码再更新这里。
 - 桌面截屏在本机是全黑的，看界面只能靠 `KUBELENS_SHOT` + `ui.Render`。
@@ -248,8 +251,11 @@ KUBELENS_CLUSTER=1 KUBELENS_SHOT=build/real-metrics.png mise exec -- go test ./i
   - discovery 在**拨号 goroutine 里同步做完**，第一帧就有完整目录；启动后一次 `debug.FreeOSMemory()`。这两条是内存纪律，见 DESIGN §10，别改回去。
   - 侧栏目录现在整体在 `ui.Scroll` 里，装多少 CRD 都不会把 Hotbar 顶掉。
 - **M3b 已完成（informer 缓存池）**：`internal/kube/pool.go` —— 键 `(kind, namespace)`，默认同时保留 **6** 个 watch，超出淘汰最久未用的（真的 stop + 丢对象和行），窗口正在看的不淘汰；切回去靠缓存的行一帧出数据，`fresh` 标记保证不会白屏等 list。非当前 watch 的事件只更新自己的缓存，不发 `Invalidate`（`active` 原子标记）。
-- **M4c 已完成（崩溃日志 / 安装验证 / 视图测试）**：见 §4 的自检命令与下方实测。
-  - `internal/crashlog`：`kubelens.log` 记窗口显示过的错误（按 1 MB 轮转、留 3 份），`crash-<时间>.log` 记每次绘制失败（版本/时间/步骤/panic/全 goroutine 栈）。目录 = mygo 的 `PathLogs`，`KUBELENS_LOGS` 可覆盖。
+- **v1.1 Helm 已完成**（DESIGN §8.10）：`internal/helm` 跑 `helm` 命令行（`list` / `get values` / `history` / `upgrade --dry-run=server` / `rollback` / `uninstall`），透传 `--kube-context` 与 `-n`/`--all-namespaces`，`-o json` 解析；`internal/app/helm.go` 是 Helm 标签（不是 watch：切过来/Refresh/改完之后各读一次）、详情面板的 values、Upgrade 页（chart + values 编辑器 → 检查 → 写）、History/Rollback 页、Uninstall 确认（要打名字）。
+  - 找 helm：设置里的路径 → `KUBELENS_HELM` → PATH → mise 安装目录（从桌面起的窗口看不到 mise shims，这是实测的坑）；`.cmd/.bat` 走 `cmd.exe /c`。
+  - `helm upgrade` **必须给 chart**（release 不记录 chart 来源），所以 Upgrade 页有 chart 输入框；chart 仓库管理是 v1.2，别把它当 bug。
+  - 表格行来自 helm 的缓存而不是 watch：`flush` 在 Helm 标签里不取 `src.Take()`，否则会把上一个 kind 的行写进 Helm 表。
+- **M4c 已完成（崩溃日志 / 安装验证 / 视图测试）**：见 §4 的自检命令与下方实测。  - `internal/crashlog`：`kubelens.log` 记窗口显示过的错误（按 1 MB 轮转、留 3 份），`crash-<时间>.log` 记每次绘制失败（版本/时间/步骤/panic/全 goroutine 栈）。目录 = mygo 的 `PathLogs`，`KUBELENS_LOGS` 可覆盖。
   - `State.View` 包了 recover：失败不杀窗口，改画崩溃页（报告路径、复制、打开日志目录、`Draw again`，连续 5 次后不再提供）。窗口里说过的错误（连接、命名空间 403、apply 被拒、日志流断、exec 出错、转发失败、Prometheus 不可达）同时写日志——**只记错误事件，不要逐行日志**。
   - 安装包实测：`tools/verify-install.ps1` 15 项全过（装到临时目录、核对 exe/dll/Uninstall/注册表/快捷方式、装好的那份跑 `ghostty` 与 `exec` 两个自检、静默卸载后核对全部清除）。
   - 视图测试：app 覆盖率 81.7%，没有低于 60% 的函数；本轮补了崩溃页/日志/selftest 的测试。Dock、终端、转发、删除确认、菜单分发原本就有测试，不要重复造。

@@ -33,7 +33,7 @@
 ### 2.2 非目标（v1）
 
 - Lens 扩展生态（npm 扩展包 / `@k8slens/extensions` API）——见 §13 风险 5
-- Helm 图形化管理（v1 不做；v1.1 用 `helm` CLI 起步，不嵌 SDK）
+- Helm 图形化管理（v1 不做；**v1.1 已用 `helm` CLI 做完**，见 §8.10，不嵌 SDK）
 - 集群创建、节点运维
 - 多用户协作、审计后端
 - 移动端（mygo 支持，但不是本项目重点）
@@ -529,6 +529,32 @@ Events 标签 ─► 表格（按最后发生时间倒序）
 - 地址存 `internal/store`；`KUBELENS_PROMETHEUS` 环境变量优先，方便一次运行指向临时 Prometheus
 - 真集群验收：本机集群没有 kubelet 指标，测试用 Docker 起一个真 Prometheus（`prom/prometheus:v3.6.0`）扫自己，并用 recording rule 以 `label_replace` 造出该 Pod 名字的 `container_*` 序列——HTTP、PromQL、解析、画图全是真的，只有数据来源是 Prometheus 自己的计数器（`AGENTS.md` §7 有命令）
 
+### 8.10 Helm（v1.1）
+
+```
+侧栏 HELM ─► Helm 标签（Name / Revision / Updated / Status / Chart / App version）
+    │           └─ 不是 watch：标签切过来、点 Refresh、改完之后各读一次 `helm list`
+    ├─ 详情面板 ─► Overview：chart / revision / app version / updated；YAML：`helm get values`（用户提供值）
+    └─ 右键菜单 ─► Upgrade… / Rollback… / History / Get values / Copy / Uninstall…
+```
+
+**只跑 helm 命令行，不嵌 SDK**（这是既定决策，理由：helm SDK 会把整个 helm 与 chart 依赖树拖进二进制，而窗口已经 37 MB；命令行也是用户自己装的那份 helm，仓库与插件都跟着它）。
+
+- 每条命令都带 `--kube-context <窗口的 context>`：kubeconfig 的 current 不一定是窗口在看的那个。带命名空间的命令用 `-n`，跨命名空间的 `helm list` 用 `--all-namespaces`。
+- 能 `-o json` 的一律解析 JSON（`list` / `history` / `status` / `upgrade -o json` 的 `manifest`），不解析人类可读表格。`helm list` 的 `revision` 是字符串、`updated` 是 `2006-01-02 15:04:05.999999999 -0700 MST` 这种带时区名的格式；`helm history` 的 `revision` 是数字、时间是 RFC 3339——两种都实测过。
+- 失败时把 helm 的 stderr **原样**带回（`helm.Error`）：从 chart 找不到到 values 类型不对，答案都在 stderr 里；超时单独说（list 30s、upgrade/rollback/uninstall 2min）。
+- helm 的查找顺序：设置页填的路径 → `KUBELENS_HELM` → PATH → mise 的安装目录（从桌面启动的窗口看不到 mise 的 shims，这是实测过的坑）。`.cmd`/`.bat` 包装器经 `cmd.exe /c` 启动。
+- **没有 watch**：`helm list` 是命令行调用，所以这个标签在切过来时读、点 Refresh 读、每次 upgrade/rollback/uninstall 之后读。刷新用 `(kind, namespace)` 之外的状态：`helmListedFor` 记住上次读的命名空间，`helmFreshness`（10s）内不重复读。表格行来自缓存而不是 watch——`flush` 在 Helm 标签里**不取** `src.Take()`，否则会把上一个 kind 的行写进 Helm 表。
+- **Upgrade**：
+  - 打开时用 `helm get values` 的用户提供值填编辑器（没有就写明「这个 release 没有用户值，用 chart 默认」）。
+  - **chart 必须填写**：`helm upgrade` 需要 chart 参数，而 release 不记录 chart 来自哪个仓库。所以在页面上填路径（`./chart`）或 `repo/chart`。chart 仓库管理（repo add / search / 选新版本）留到 v1.2。
+  - 先 `Check (dry run)`：`--dry-run=server -o json`，让集群校验对象但不写；把 `info.description`、`manifest` 原样显示在页面上。**只有检查通过、且编辑器内容与检查时一致，才允许写**（内容变了按钮就灰，并提示再检查一次）。
+  - 写的时候用同一份 values（`-f`），不传 `--reuse-values`：编辑器里就是这次要用的全部用户值，删掉的键回落到 chart 默认——这是重新渲染的语义。helm 的 `--reuse-values` 会把上一版算出来的值一并保留，删键不生效，容易和编辑器打架。
+- **Rollback**：`helm history -o json` 列出所有 revision，选一个后要确认（说明会回到那一版、历史仍保留），确认才 `helm rollback`。
+- **Uninstall**：必须打 release 名字（沿用删除对象的规则），成功后刷新表格。
+- **权限与边界**：所有操作都作用在窗体上下文里；测试只碰自己在临时命名空间装的 release，集群里别人的 release（例如 zadig）一个都不动。
+- 真集群验收（`TestRealClusterHelm`）：自建命名空间 + 本地最小 chart（Chart.yaml + 一个 ConfigMap 模板）→ `helm install` → 表格 revision 1 → 面板读到 `color: blue` → 坏 values 的 dry run 被拒（显示 helm 原话）→ 好 values 的 dry run 渲染出 `color: "green"` → 写 → 集群里 ConfigMap 变绿、revision 2 → history 两条 → 回滚到 1 → revision 3、ConfigMap 变蓝 → 打错名字不放行 → 打对卸载 → 表格空、`helm list` 空。2.2 秒跑完。
+
 ---
 
 ## 9. 安全模型
@@ -668,7 +694,17 @@ Events 标签 ─► 表格（按最后发生时间倒序）
 
 **合计：约 9–12 周**产出可用 v1（比原 7–10 周多约 1.5–2 周：按 `docs/UI.md` §5 对齐 Lens 开源核心，新增 Hotbar、表格列设置、新建资源、状态栏与指标页；分屏不做）。
 
-**v1 之后（P1）**：Helm 管理——走 `helm` CLI（list / get values / history / upgrade / rollback），不嵌 helm SDK；对象级指标增强。
+**v1 之后（P1）**：对象级指标增强；chart 仓库管理（repo add / search / 按仓库选新版本升级，见 §8.10 的边界）。
+
+### v1.1 · 运维闭环（进行中）
+
+- [x] **Helm 管理**（§8.10）：releases 表、详情与 values、Upgrade（dry run → 确认 → 写）、Rollback、History、Uninstall；只跑 `helm` CLI，透传 `--kube-context` 与 `-n`/`--all-namespaces`；真集群装/升/滚/卸全验过
+- [ ] Service 的 port-forward（现在是 Pod 级）
+- [ ] Node cordon / uncordon
+- [ ] Attach 到运行中的容器（终端已有，附着到已有进程还没有）
+- [ ] 行内存减半（`Row.Values` 从 map 换成紧凑结构，1 万行 10.6 MB → ~5 MB）
+- [ ] 包体 30 MB（可选，§10.2）
+- 边界：chart 仓库管理不进 v1.1（v1.2）；Helm 表格没有 watch，靠切标签/Refresh/操作后刷新
 
 ---
 

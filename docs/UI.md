@@ -232,6 +232,30 @@ Clusters                          ← 集群列表（侧栏顶部）
 
 ---
 
+### 4.16 Helm（v1.1）
+
+侧栏 `HELM` 分区下的 **Helm** 标签列出一个集群的 release。
+
+- 表格列：Name / Namespace / Revision / Updated / Status / Chart / App version（列设置可隐藏，与别的 kind 一样）
+- 过滤条：命名空间选择、名称过滤、`Refresh`、`Columns`；计数写 `1 of 1 helm`
+- **不是 watch**：切到该标签、点 `Refresh`、或做完一次操作之后各读一次 `helm list`。状态栏仍显示连接状态
+- 双击 / Enter / 菜单 **Open** 打开右侧详情：
+  - Overview：Chart / Revision / App version / Status / Updated / Namespace
+  - YAML：`helm get values` 的用户提供值（只读；没有用户值时写明「这个 release 没有用户值，用 chart 默认」）
+  - 面板上方按钮：Upgrade / Rollback / Uninstall
+- 右键菜单：`Upgrade…` / `Rollback…` / `History` / `Get values` / `Copy`（Name、Namespace、Chart）/ `Uninstall…`
+- **Upgrade 页**（模态，占满主体）：
+  - 顶部写明 release、命名空间、现在的 chart 与 revision
+  - `Chart`：渲染用的 chart（目录路径或 `repo/chart`）——`helm upgrade` 必须给 chart，release 不记录它来自哪里
+  - `Values`：编辑器，初值是这个 release 的用户提供值
+  - `Check (dry run)`：`helm upgrade --dry-run=server`，把 description 与渲染出的 manifest 原样显示在页面下方；失败时显示 helm 的原文
+  - 只有检查通过、且编辑器内容与检查时一致，才启用 `Upgrade`；内容改了会提示「再检查一次」
+  - 写成功后关闭页面、刷新表格、状态栏说明做了什么
+- **History / Rollback 页**：revision 列表（revision / status / chart / updated / description）。从 Rollback 打开时每行有 `Roll back…`，点完在同一页显示确认（说明会回到那一版、历史仍保留），确认才执行
+- **Uninstall**：确认对话框，必须输入 release 名字（和删除对象同一条规则）
+- 没有 helm：显示 `Helm is not available`、安装指引、`Settings…` 与 `Try again`；设置页有 helm 路径（留空则按 PATH 与 mise 目录查找）
+
+
 ## 5. Lens 对齐矩阵
 
 | Lens 能力 | Kubelens MVP | 说明 |
@@ -249,14 +273,14 @@ Clusters                          ← 集群列表（侧栏顶部）
 | Prometheus 指标 | ✅ MVP 有 Pod/Node 的 CPU 与内存曲线（15m） | 集群级图表与时间窗选项留 P1 |
 | CRD 浏览 | ✅ | printer columns |
 | 本地终端 | ✅ | |
-| Helm 管理 | ⏳ P1（走 helm CLI） | `helm list -o json` / get values / history / upgrade / rollback；不嵌 helm SDK，避免拖入整套依赖 |
+| Helm 管理 | ✅ v1.1（走 helm CLI） | releases 表、values、history、Upgrade（dry run → 确认 → 写）、Rollback、Uninstall；不嵌 helm SDK。chart 仓库管理留 v1.2（DESIGN §8.10） |
 | 扩展市场 | ❌ | 架构性缺口（DESIGN §13 风险 5），不做 |
 | 云集群发现（EKS/AKS/GKE） | ❌ | Lens 付费功能 |
 | GitOps 面板（Flux/Argo） | ❌ | Lens 付费功能 |
 | AI 排障 / 安全扫描 / 成本 | ❌ | Lens 付费功能 |
 | Lens 自带托管集群 | ❌ | Lens 付费功能 |
 
-**结论**：Lens **开源核心**的能力 MVP 全覆盖；指标与 Helm 列为 P1（Helm 走 CLI），分屏 v1 不做；扩展市场与付费功能不做。
+**结论**：Lens **开源核心**的能力 MVP 全覆盖；指标与 Helm 已补上（Helm 走 CLI，v1.1），分屏 v1 不做；扩展市场与付费功能不做。
 
 **对工期的影响**：Hotbar、自定义列、新建资源、状态栏、指标页约增加 1.5–2 周；合计从 7–10 周上调到 **9–12 周**（见 DESIGN.md §12）。
 
@@ -288,12 +312,13 @@ Clusters                          ← 集群列表（侧栏顶部）
 - **表格行（Pod）**：Open、Edit YAML…、Logs、Terminal、Port forward…、Copy（Name / Namespace / YAML）、Delete…
 - **表格行（Deployment / StatefulSet / DaemonSet）**：Open、Edit YAML…、Scale…、Restart…、Copy（同上）、Delete…
 - **表格行（其他 kind，含 CRD 实例）**：Open、Edit YAML…、Copy（同上）、Delete…
+- **表格行（Helm release）**：Upgrade…、Rollback…、History、Get values、Copy（Name / Namespace / Chart）、Uninstall…
 - **事件行**：Go to <对象 kind>、Copy message、Copy（Name / Reason）、Open the event
 - **标签**：Close、Close the others（窗口始终保留一个标签）
 - **Catalog 里的 kind**：Open、Pin to the hotbar（按当前命名空间过滤固定）
-- **表格空白处**：Refresh（重跑过滤与排序）、Create…、Columns（子菜单，同 `Columns` 按钮）、Namespace（子菜单）、Settings…
+- **表格空白处**：Refresh（重跑过滤与排序；Helm 标签上是重新用 helm 读一遍）、Create…、Columns（子菜单，同 `Columns` 按钮）、Namespace（子菜单）、Settings…
 
-不做：Service 的 port-forward、Node 的 cordon、Deprecated Attach（都留 P1）；菜单项的禁用态表示当前不可用（例如没有连接时）。
+不做：Service 的 port-forward、Node 的 cordon、Deprecated Attach（都留 P1）；Helm 的 chart 仓库管理与新建 release 不在 v1.1；菜单项的禁用态表示当前不可用（例如没有连接时）。
 
 ### 6.3 选择与刷新
 - 单选不自动开详情，双击/回车才开（防误触）
