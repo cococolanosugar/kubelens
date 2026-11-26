@@ -274,6 +274,14 @@ func (s *State) paletteCommands() []paletteCommand {
 		paletteCommand{id: "action:dock", title: "Toggle the dock", hint: "Ctrl+J", run: func() { s.toggleDock() }},
 		paletteCommand{id: "action:closetab", title: "Close the tab", hint: "Ctrl+W", run: func() { s.closeView(s.tabIdx) }},
 	)
+	if s.split {
+		cmds = append(cmds, paletteCommand{
+			id:    "action:movetab",
+			title: "Move the tab to the other pane",
+			hint:  "Ctrl+Shift+←/→",
+			run:   func() { s.moveShownTab() },
+		})
+	}
 	return cmds
 }
 

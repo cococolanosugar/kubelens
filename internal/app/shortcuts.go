@@ -55,6 +55,12 @@ func (s *State) shortcuts(c *ui.Context) {
 		s.activatePane(1)
 		return
 	}
+	// Moving the tab shown to the other pane: the move a drag over that pane's
+	// strip makes, for a keyboard.
+	if c.Shortcut(ui.Ctrl|ui.Shift, ui.KeyRight) || c.Shortcut(ui.Ctrl|ui.Shift, ui.KeyLeft) {
+		s.moveShownTab()
+		return
+	}
 	// The hotbar's pins: Alt and an arrow moves the pin of the tab shown, the
 	// way dragging it over its neighbour does.
 	if c.Shortcut(ui.Alt, ui.KeyUp) {
