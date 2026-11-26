@@ -295,6 +295,9 @@ type State struct {
 	execs    chan termOpened
 	forwards chan forwardOpened
 	actions  chan actionResult
+	// batches carries the answers of a change over several chosen rows back to
+	// the main thread, one object at a time.
+	batches chan batchProgress
 
 	// The dialog about a change to the cluster, and what it will do.
 	confirm   confirm
@@ -302,6 +305,17 @@ type State struct {
 	target    actionTarget
 	typed     string
 	actionErr string
+
+	// The objects a dialog about several of them acts on, the one the run
+	// reached last, and what the cluster refused: a batch keeps its dialog shut
+	// only when every object went.
+	batchRows     []model.Row
+	batchDone     int
+	batchTotal    int
+	batchName     string
+	batchErrList  []string
+	batchRunning  bool
+	batchFinished bool
 
 	// The create dialog: what to make, what to call it, and the template the
 	// form writes until the user edits it.
@@ -411,6 +425,7 @@ func newState(load func() ([]kube.Context, string, error), dial Fetcher) *State 
 		execs:       make(chan termOpened, 4),
 		forwards:    make(chan forwardOpened, 4),
 		actions:     make(chan actionResult, 4),
+		batches:     make(chan batchProgress, 16),
 		applies:     make(chan applyOutcome, 4),
 		metricAsk:   make(chan metricAnswer, 2),
 		promTests:   make(chan promTest, 2),
@@ -805,6 +820,7 @@ func (s *State) flush() {
 		s.watchNamespace(false)
 	}
 	s.flushStreams()
+	s.flushBatch()
 	s.refresh()
 	s.resolvePending()
 	s.tickMetrics()
@@ -863,6 +879,9 @@ func (s *State) refresh() {
 	})
 	s.shown = shown
 	s.rowsDirty = false
+	// A chosen row that the filter or the cluster took away is no longer
+	// something a batch could act on.
+	s.pruneSelection()
 
 	if s.rowIdx >= len(s.shown) {
 		s.rowIdx = len(s.shown) - 1

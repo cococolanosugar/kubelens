@@ -40,6 +40,11 @@ type viewState struct {
 	rowIdx     int
 	lastRowIdx int
 	selectedID string
+	// sel holds the rows chosen past the one the table makes current: a
+	// Ctrl-click adds a row, a Shift-click takes the range from the row last
+	// chosen, Ctrl+A chooses the rows the filter shows, and the bar under the
+	// filter acts on all of them at once.
+	sel ui.Selection[string]
 
 	// The table's columns, built once for the kind, namespace and column
 	// choices they depend on rather than on every frame: colCacheGen is the
@@ -91,6 +96,12 @@ func newView(kind string) *viewState {
 	v.yaml.Buffer.SetLanguage(editor.LanguageFor("object.yaml"))
 	v.rowList.Selected = &v.rowIdx
 	v.rowList.Sort = &v.sortOrder
+	// The table lets the user choose several rows by key: a Ctrl-click adds
+	// one, a Shift-click takes a range, Ctrl+A chooses the rows in view. A
+	// right click on a row already chosen keeps the choice, so its menu can act
+	// on all of them.
+	v.rowList.Selection = &v.sel
+	v.rowList.MenuKeepsSelection = true
 	// Rows come and go as objects do: the list follows the row it chose by ID,
 	// within this tab's table alone.
 	v.rowList.Key = func(row int) any {
@@ -112,6 +123,7 @@ func newViews() []*viewState { return []*viewState{newView("")} }
 func (v *viewState) clearRows() {
 	v.rows, v.shown, v.rowsDirty = nil, nil, true
 	v.rowIdx, v.lastRowIdx, v.selectedID = -1, -1, ""
+	v.sel.Clear()
 	v.detail, v.detailOpen = nil, false
 }
 

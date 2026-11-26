@@ -41,6 +41,10 @@ const (
 	// the release's name, as a delete does, because helm keeps the history of
 	// what it removes and a mis-click costs a release.
 	confirmHelmUninstall
+	// confirmDeleteMany and confirmCordonMany act on every row chosen, one
+	// after another, and keep the answers of each.
+	confirmDeleteMany
+	confirmCordonMany
 )
 
 // actionTarget is the object a dialog will change, and what it will set it to.
@@ -150,6 +154,9 @@ func nodeIsCordoned(status string) bool {
 func (s *State) closeDialog() {
 	s.confirm, s.modalOpen = confirmNone, false
 	s.typed, s.actionErr = "", ""
+	s.batchRows, s.batchErrList = nil, nil
+	s.batchDone, s.batchTotal, s.batchName = 0, 0, ""
+	s.batchRunning, s.batchFinished = false, false
 }
 
 // dialogs draws the dialog of the change being asked about, over the window.
@@ -311,6 +318,10 @@ func (s *State) dialogBody(c *ui.Context) {
 				s.runUninstall()
 			}
 		})
+	case confirmDeleteMany:
+		s.deleteManyDialog(c)
+	case confirmCordonMany:
+		s.cordonManyDialog(c)
 	}
 	if s.actionErr != "" {
 		ui.Text(c, s.actionErr).FontSize(11).TextColor(t.Danger).MaxWidth(460)

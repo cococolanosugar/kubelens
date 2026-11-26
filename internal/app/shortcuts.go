@@ -65,6 +65,11 @@ func (s *State) shortcuts(c *ui.Context) {
 	if c.Shortcut(ui.Ctrl, ui.KeyQ) {
 		s.requestQuit()
 	}
+	// The rows chosen past the one current: Escape lets go of them, as the
+	// Clear button of the bar does.
+	if s.sel.Len() > 0 && c.Shortcut(0, ui.KeyEscape) {
+		s.clearChosen()
+	}
 }
 
 // requestQuit ends the app, when the shell gave the state a way to.

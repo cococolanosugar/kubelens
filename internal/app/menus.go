@@ -85,6 +85,11 @@ func (s *State) rowMenu(m *ui.Menu, row int) {
 		s.helmMenu(m, row)
 		return
 	}
+	if s.rowChosen(row) && s.sel.Len() > 1 {
+		// The row is one of several chosen: the menu acts on all of them.
+		s.chosenMenu(m, row)
+		return
+	}
 	live := s.phase == phaseLive
 	kind := s.kindShown().Name
 	s.menuItem(m, "Open", !live, 0, ui.KeyEnter, func(c *ui.Context) { s.openRow(row) })

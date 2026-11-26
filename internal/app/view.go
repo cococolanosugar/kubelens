@@ -336,7 +336,15 @@ func (s *State) filterBar(c *ui.Context) {
 			}
 		}
 		ui.Spacer(c)
-		if s.phase == phaseLive {
+		switch {
+		case s.phase != phaseLive:
+		case s.sel.Len() > 1:
+			// Several rows are chosen: the count of the table gives way to
+			// what can be done with all of them at once. The actions sit in
+			// the filter bar rather than in a bar of their own: a row inserted
+			// above the table would take the keyboard from it.
+			s.selectionActions(c)
+		default:
 			ui.Text(c, fmt.Sprintf("%d of %d %s", len(s.shown), len(s.rows), strings.ToLower(s.kind))).
 				FontSize(11).TextColor(t.TextMuted)
 		}
