@@ -59,17 +59,22 @@ func (s *State) keepRepoChoices() {
 	if s.upgradeRepo != "" && !known[s.upgradeRepo] {
 		s.upgradeRepo, s.upgradeVersions, s.upgradePickErr = "", nil, ""
 	}
-	// One repository is no choice to make: a page that needs one takes it, and
-	// its charts and versions follow.
-	if len(s.helmRepos) == 1 {
-		only := s.helmRepos[0].Name
-		switch {
-		case s.installOpen && s.installRepo == "":
-			s.chooseInstallRepo(only)
-		case s.upgradeOpen && s.upgradeRepo == "":
-			s.upgradeRepo = only
-			s.searchUpgradeVersions()
-		}
+	s.takeOnlyRepo()
+}
+
+// takeOnlyRepo takes the one repository helm knows when a page needs one: one
+// repository is no choice to make, and its charts and versions follow.
+func (s *State) takeOnlyRepo() {
+	if len(s.helmRepos) != 1 {
+		return
+	}
+	only := s.helmRepos[0].Name
+	switch {
+	case s.installOpen && s.installRepo == "":
+		s.chooseInstallRepo(only)
+	case s.upgradeOpen && s.upgradeRepo == "":
+		s.upgradeRepo = only
+		s.searchUpgradeVersions()
 	}
 }
 

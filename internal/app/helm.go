@@ -485,6 +485,8 @@ func (s *State) openUpgrade(release helm.Release) {
 	s.upgradePassed, s.upgradeChecking, s.upgradeBusy = false, false, false
 	s.upgradeOpen = true
 	s.loadRepos(false)
+	// A helm whose one repository is already known needs no read to take it.
+	s.takeOnlyRepo()
 }
 
 // closeUpgrade drops the page without upgrading.

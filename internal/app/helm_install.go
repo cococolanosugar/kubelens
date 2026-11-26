@@ -43,6 +43,8 @@ func (s *State) openInstall() {
 	s.installValues.Buffer.SetLanguage(editor.LanguageFor("values.yaml"))
 	s.installOpen = true
 	s.loadRepos(false)
+	// A helm whose one repository is already known needs no read to take it.
+	s.takeOnlyRepo()
 }
 
 // closeInstall drops the page without installing anything.
