@@ -82,6 +82,7 @@ $env:KUBELENS_SELFTEST='exec'   # 经 SPDY 在 kubelens-test/talker 的 app 容�
 - 本机链路：`just feed`（`go run ./tools/feedserver -dir build/feed -addr 127.0.0.1:18080`）→ 装旧版 → `KUBELENS_SELFTEST=update` + `KUBELENS_UPDATE_URL` → `KUBELENS_SELFTEST=version` 断言新版本。
 - 全自动：`tools/verify-update.ps1 -Baseline <setup.exe> -BaselineVersion 1.8.0 -Feed http://127.0.0.1:18080/kubelens -TargetVersion 1.9.0`；加 `-ExpectFailure` 验「用错私钥签的更新被拒且版本不变」。它同样拒绝在本机已安装 kubelens 时运行。
 - 新增自检模式：`KUBELENS_SELFTEST=version`（打印版本）与 `=update`（跑一遍检查→下载→安装）。答案文件里第一行是 `ok`/`failed: ...`，其后是检查自己打印的内容。
+- `build/signing-wrong/` 与 `build/feed-wrong/` 只用于 `-ExpectFailure` 的负向用例（用第二把私钥签的 1.9.1），**永远不要用它发版**；正常发版只认 `build/signing/` 那把。
 
 ---
 
