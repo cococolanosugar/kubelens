@@ -64,7 +64,8 @@ func dockFullTip(full bool) string {
 	return "The dock takes the window"
 }
 
-// dockTabRow is one tab: what it reads, and a way to close it. The row reports
+// dockTabRow is one tab: what it reads, a mark of the pane its object was
+// chosen in while the window is split, and a way to close it. The row reports
 // its own click, the ✕ takes its own.
 func (s *State) dockTabRow(c *ui.Context, i int, tab dockTab) {
 	t := c.Theme()
@@ -72,26 +73,59 @@ func (s *State) dockTabRow(c *ui.Context, i int, tab dockTab) {
 	if i == s.tab {
 		background, ink = t.SurfaceHover, t.Text
 	}
+	side := ""
+	if s.split {
+		if sd, ok := tab.(sided); ok {
+			side = sd.paneSide()
+		}
+	}
 	row := ui.Row(c).Gap(8).AlignItems(ui.Center).Padding(3, 9).Radius(6).
 		Background(background).Children(func() {
-		label := tab.tabLabel()
-		if s.split {
-			// Which pane the object was chosen in, while the window shows two:
-			// the dock reads what it was given, whichever pane the window acts
-			// on now.
-			if sd, ok := tab.(sided); ok && sd.paneSide() != "" {
-				label += " · " + sd.paneSide()
-			}
+		if side != "" {
+			// Which pane the object was chosen in: a dot in that pane's
+			// color says it at a glance, and the tooltip says it in words.
+			ui.Box(c).Width(6).Height(6).Radius(3).Background(paneColor(t, side)).
+				Tooltip("chosen in the " + side + " pane")
 		}
-		ui.Text(c, label).FontSize(11).TextColor(ink).SingleLine().MaxWidth(280)
+		ui.Text(c, tab.tabLabel()).FontSize(11).TextColor(ink).SingleLine().MaxWidth(280)
 		if ui.Text(c, "×").FontSize(11).TextColor(t.TextMuted.Alpha(0.7)).
 			Tooltip("Close this tab").Clicked() {
 			s.closeTab(i)
 		}
 	})
-	if row.RowClicked() {
+	// A row of the dock is nobody's list row: RowClicked speaks for those, and
+	// a plain row reports its own click, which the ✕ takes before the row.
+	if row.Clicked() {
 		s.tab, s.dockOpen = i, true
+		// The tab belongs to a pane: clicking it brings that pane forward, so
+		// the window shows the table the log or terminal was opened from.
+		if side != "" {
+			if pane := paneOfSide(side); pane >= 0 && pane != s.paneActive {
+				s.pendingPane = pane
+			}
+		}
 	}
+}
+
+// paneColor is the color a pane's mark takes: the accent for the left pane and
+// the theme's warning color for the right, so two marks are told apart at a
+// glance without reading them.
+func paneColor(t *ui.Theme, side string) ui.Color {
+	if paneOfSide(side) == 1 {
+		return t.Warning
+	}
+	return t.Accent
+}
+
+// paneOfSide is the pane a dock tab's side names, or -1 for one that names none.
+func paneOfSide(side string) int {
+	switch side {
+	case paneName(0):
+		return 0
+	case paneName(1):
+		return 1
+	}
+	return -1
 }
 
 // currentTab is the tab the dock shows.
