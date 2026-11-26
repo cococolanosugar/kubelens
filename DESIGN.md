@@ -363,6 +363,17 @@ type Row struct {
 - **怎么坏**：文件缺失 = 第一次运行，不算错误；不是 JSON = 改名成 `config.json.corrupt-<unix>` 留证并退回默认值；写不进去 = 只是这一次会话记不住，`Close` 会报出来但应用照常退出。
 - **为什么不是 SQLite**：见 §9 第 2 条——没有历史要查，而 SQLite 要么 cgo 要么几 MB 驱动。换实现只换这一个 package，上层不动。
 
+### 7.7 多集群与会话的生命周期
+
+已实现（`internal/kube/connection.go`、`internal/app/multicluster_test.go`、`real_multicluster_test.go`）：
+
+- **同一时刻只有一个连接**：切 context 就是关掉旧连接（停 watch、还 socket）、再拨新连接。切回来是重新拨号，没有跨集群的连接缓存——这是有意的：缓存十个集群的 informer 与行模型不是桌面客户端的预算。
+- **连接自己拥有传输层**：client-go 的 `transport.New` 按 TLS 配置缓存传输层（`tlsCache`），同一集群的连接共用一个，缓存没有上限；Kubelens 每个连接自建一个 `http.Transport`，typed / dynamic / discovery 三个 client 共用它，`Close` 时关掉它的 idle 连接。所以十个集群是十个可回收的池，而不是全局缓存里十个不会释放的条目。
+- **不开 HTTP/2（实测结论）**：打开 `ForceAttemptHTTP2` 后，取消 watch 结束的是 h2 的一条 stream 而不是连接，`CloseIdleConnections` 于是留下整条 h2 连接。真集群十个 context 走完多出 **8 个 socket、6 个 goroutine**，五秒内不回落（`http2.ClientConn.readLoop` 挂在读上）。改回 HTTP/1.1（client-go 的默认）后取消 watch 会关闭它的连接，十个 context 走完 goroutine **14→14**、堆 **2820→2893 KiB**，切换耗时不变（81–104 ms）——watch 本来就是长连接，list 很少。
+- **标签是窗口的，不是 context 的**：标签记 kind + 命名空间过滤；切 context 时全部清行、重新 list。命名空间按 context 分别记（`savedNS`），Hotbar 按 context 分别存，列设置按 kind 全局。
+- **命名空间不跨集群泄漏**：切到一个没有某标签所看命名空间的集群时，那个标签被拨回「所有命名空间」，状态栏说明原因——否则它会向这个集群要一个它没有的命名空间，得到一张空表和一个失败的 watch（`State.dropForeignNamespaces`，有回归测试证明旧行为会挂）。
+- **watch 池属于连接**：上限 6 仍是每个连接自己的，切 context 时随连接一起回收，不存在跨 context 的池。
+
 ---
 
 ## 8. 关键流程
@@ -660,6 +671,30 @@ Events 标签 ─► 表格（按最后发生时间倒序）
 因此：**在保留类型安全和现有架构的前提下，30 MB 不可达**。v1 的包体验收是「安装包 < 10 MB + 装出来的 exe 与 dll 能跑完整功能」，这条已经做到（见 §11 的安装验证）。
 
 - **术语更正**：产物不是「单文件」——`Kubelens.exe` + `ghostty-vt.dll`（终端用的原生库，运行期从 exe 旁边加载）。安装包会把两者都装到同一目录（mygo 打包 stage 目录下所有文件），裸 exe 单独拷走则需要 dll 在旁边。DESIGN 里旧的「单文件/单二进制」说法已按此修正。
+
+### 10.3 规模与多集群（v1.2 补测）
+
+口径：`KUBELENS_PERF=1 go test ./internal/app -run TestThousandPodsCosts`（1000 个 Pod、假 API server、真的 client-go HTTP + informer + 表格）、`KUBELENS_CLUSTER=1 go test ./internal/app -run TestRealClusterTenContexts`（真集群、10 个 context）。
+
+| 项目 | 实测 | 说明 |
+|---|---|---|
+| 1000 Pod：连接 + list + synced | **21.4 ms** | 走真 HTTP、真 informer |
+| 1000 Pod 首帧 | **17.2 ms** | 与 1 万行的 19 ms 同一量级 |
+| 管线内存（informer 解码对象 + 行模型） | **3512 B/Pod**（1000 个共 3.4 MiB） | 行本身 212 B，其余是 client-go 缓存里的对象 |
+| 画第一帧新增 | **4789 KiB** | 1440×900 的帧缓冲等，与行数无关 |
+| 排序（1000 行） | **≤0.5 ms** | 六列全试 |
+| 过滤（逐键） | 平均 **0.4 ms**、最差 **0.5 ms** | |
+| 突发 1000 个 ADDED | **10 帧**消化完，最坏单帧 **2.51 ms** | 每帧一次重建，与事件数无关 |
+| 10 个 context 依次切换 | **81–104 ms/次** | 含 discovery |
+| 10 个 context 走完 | goroutine **14→14**、堆 **2820→2893 KiB** | 不随切换增长 |
+| 单 context 看 8 种资源后 | watch 池 **6** | 上限生效 |
+| 切回第一个 context | 重新拨号（无跨 context 缓存） | 有意为之 |
+
+这段有三件事说清楚：
+
+1. **1k Pod 是假 API server 上的**（真的 client-go HTTP 与 informer，假的是对象来源）。本机单节点能真实调度的是 200 个 Pod（§10.1），再多就是在压调度器而不是压我们，所以这条不往真集群上加。
+2. **10 个 context 都指向同一个集群**：量的是窗口自己的连接churn、标签语义与 watch 池，不是十个真实集群同时在线的带宽与内存。
+3. **这次顺带查出一个真 bug**：HTTP/2 下每个被离开的 context 留下一条连接与一个 goroutine（上面写的 8 socket / 6 goroutine），五秒不回落；改成 HTTP/1.1 后归零。修法与理由见 §7.7。
 
 ---
 

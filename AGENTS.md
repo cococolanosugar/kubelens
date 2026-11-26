@@ -284,5 +284,10 @@ KUBELENS_CLUSTER=1 mise exec -- go test ./internal/app -run TestRealClusterAttac
   - 测试入口：`KUBELENS_PERF=1 go test ./internal/app -run TestTenThousandCosts -v`、`KUBELENS_PERF_OUT=build/perf` 可落盘；`KUBELENS_CLUSTER=1 go test ./internal/app -run TestRealClusterWatchLatency -v`（会在临时命名空间建 200 个 Pod，跑完删掉）。
 - **实测**（M4c 后，2026-11-26）：真窗口连 `docker-desktop`，8 秒后工作集 **95.6–96.1 MB**（三次），与 M4a 的 95.5 MB 一致；冷启动的第一次曾测得 99.7 MB，复测没有复现（记在这里，免得下次误判成回归）。`just ci` 全绿（含新包 `internal/crashlog`）；`KUBELENS_CLUSTER=1` 真集群套件 141 秒全过；安装验证 15/15。
 - **测试不碰你本机的设置**：`internal/app/main_test.go` 的 `TestMain` 把 `KUBELENS_CONFIG` 指到临时目录，`realClusterSkip` 给每个真集群测试一份自己的配置；`store.Path()` 认这个环境变量（也可用来跑一个独立 profile）。别在测试里直接写 `%APPDATA%`。
+- **实测**（v1.2 后，2026-11-26，DESIGN §7.7 / §10.3）：
+  - 1000 个 Pod（假 API server，真的 client-go HTTP + informer + 表格）：连接+list+synced **21.4 ms**、首帧 **17.2 ms**、管线内存 **3512 B/Pod**（其中行 212 B，其余是 informer 里的对象）、画第一帧新增 4789 KiB 帧缓冲；1000 行排序 ≤0.5 ms、逐键过滤平均 0.4 ms；突发 1000 个 ADDED 用 10 帧消化完，最坏单帧 **2.51 ms**。入口：`KUBELENS_PERF=1 go test ./internal/app -run TestThousandPodsCosts -v`。
+  - 10 个 context（真集群，同一个后端十个名字）：每次切换 **81–104 ms**，走完 goroutine **14→14**、堆 2820→2893 KiB，单 context 看 8 种资源后 watch 池仍是 6；切回来会重新拨号（没有跨 context 缓存）。入口：`KUBELENS_CLUSTER=1 go test ./internal/app -run TestRealClusterTenContexts -v`。
+  - **别在连接自己的 `http.Transport` 上开 `ForceAttemptHTTP2`**：h2 下取消 watch 只结束一条 stream，`CloseIdleConnections` 会留下整条连接——十个 context 走完多 8 个 socket、6 个 goroutine，五秒不回落。client-go 默认的 HTTP/1.1 取消 watch 就关连接，切 context 时 socket 真的还回去。这条用 `internal/kube/connection_idle_test.go` 的计数服务器盯着。
+  - 连接自建 transport 而不是用 client-go 的 `transport.New`（它按 TLS 配置缓存、没有上限）：每个连接一个池，`Close` 关 idle 连接，十个集群就是十个可回收的池。
 - 本机 `~/.kube/config` 里只有 `docker-desktop`（127.0.0.1:52327，Docker Desktop 没起时连不上），联调时注意；不要提交。
 
