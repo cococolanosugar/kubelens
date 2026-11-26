@@ -127,6 +127,16 @@ func (s *State) rowMenu(m *ui.Menu, row int) {
 			s.askRestart()
 		})
 	}
+	if kube.CanCordon(kind) {
+		label := "Cordon…"
+		if nodeIsCordoned(s.shown[row].Status) {
+			label = "Uncordon…"
+		}
+		s.menuItem(m, label, !live, 0, 0, func(c *ui.Context) {
+			s.openRow(row)
+			s.askCordon()
+		})
+	}
 	m.Submenu("Copy", func(m *ui.Menu) {
 		// The name and the namespace of the row are in hand without reading
 		// the object again; its YAML is not.

@@ -22,6 +22,8 @@ type ActionSource interface {
 	Scale(ctx context.Context, kind, namespace, name string, replicas int32) error
 	Restart(ctx context.Context, kind, namespace, name string) error
 	Replicas(ctx context.Context, kind, namespace, name string) (int32, error)
+	// Cordon keeps pods from being scheduled onto a node, or lets them again.
+	Cordon(ctx context.Context, node string, unschedulable bool) error
 }
 
 // confirm is what the dialog is asking about, if anything.
@@ -32,6 +34,9 @@ const (
 	confirmDelete
 	confirmScale
 	confirmRestart
+	// confirmCordon is a node: the change is reversible, so it asks once rather
+	// than for the name typed.
+	confirmCordon
 	// confirmHelmUninstall is a Helm release rather than an object: it asks for
 	// the release's name, as a delete does, because helm keeps the history of
 	// what it removes and a mis-click costs a release.
@@ -48,6 +53,8 @@ type actionTarget struct {
 	Name      string
 	// Replicas is what a scale asks for, as typed.
 	Replicas string
+	// Unschedulable is what a cordon sets: true to keep pods off the node.
+	Unschedulable bool
 }
 
 // where names the object as the dialog says it: with its namespace.
@@ -114,6 +121,29 @@ func (s *State) askRestart() {
 	s.target = actionTarget{Kind: detail.Kind, Plural: s.kind, Namespace: detail.Namespace, Name: detail.Name}
 	s.actionErr = ""
 	s.confirm, s.modalOpen = confirmRestart, true
+}
+
+// askCordon asks before keeping pods off a node, or letting them on again. The
+// node's status says which of the two it is now.
+func (s *State) askCordon() {
+	detail := s.detail
+	if detail == nil {
+		return
+	}
+	s.target = actionTarget{
+		Kind:          detail.Kind,
+		Plural:        s.kind,
+		Namespace:     detail.Namespace,
+		Name:          detail.Name,
+		Unschedulable: !nodeIsCordoned(detail.Status),
+	}
+	s.actionErr = ""
+	s.confirm, s.modalOpen = confirmCordon, true
+}
+
+// nodeIsCordoned reports whether a node's status says it takes no new pods.
+func nodeIsCordoned(status string) bool {
+	return strings.Contains(status, "SchedulingDisabled")
 }
 
 // closeDialog drops the dialog and what it asked.
@@ -226,6 +256,25 @@ func (s *State) dialogBody(c *ui.Context) {
 				s.runRestart()
 			}
 		})
+	case confirmCordon:
+		verb := "Cordon"
+		effect := "New pods will not be scheduled onto it."
+		if !s.target.Unschedulable {
+			verb = "Uncordon"
+			effect = "Pods may be scheduled onto it again."
+		}
+		ui.Text(c, verb+" node "+s.target.Name+"?").Bold().MaxWidth(460)
+		ui.Text(c, s.target.where()).FontSize(11).TextColor(t.TextMuted)
+		ui.Text(c, effect+" The pods already on the node stay where they are, and this is reversible.").
+			FontSize(12).TextColor(t.TextMuted).MaxWidth(460)
+		ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
+			if ui.Button(c, "Cancel").Clicked() {
+				s.closeDialog()
+			}
+			if ui.PrimaryButton(c, verb).Clicked() {
+				s.runCordon()
+			}
+		})
 	case confirmHelmUninstall:
 		ui.Text(c, "Uninstall "+s.target.Name+"?").Bold().MaxWidth(460)
 		ui.Text(c, "Helm release · namespace "+s.target.Namespace).FontSize(11).TextColor(t.TextMuted)
@@ -283,6 +332,18 @@ func (s *State) runRestart() {
 	target := s.target
 	s.runAction("restarted "+target.Kind+" "+target.Name, func(ctx context.Context, src ActionSource) error {
 		return src.Restart(ctx, target.Plural, target.Namespace, target.Name)
+	})
+}
+
+// runCordon keeps pods off a node, or lets them on again.
+func (s *State) runCordon() {
+	target := s.target
+	what := "cordoned node " + target.Name
+	if !target.Unschedulable {
+		what = "uncordoned node " + target.Name
+	}
+	s.runAction(what, func(ctx context.Context, src ActionSource) error {
+		return src.Cordon(ctx, target.Name, target.Unschedulable)
 	})
 }
 
@@ -372,6 +433,15 @@ func (s *State) actionButtons(c *ui.Context) {
 		if kube.CanScale(s.kind) {
 			if ui.Button(c, "Scale").Tooltip("Set how many pods it runs").Clicked() {
 				s.askScale()
+			}
+		}
+		if kube.CanCordon(s.kind) {
+			label, tip := "Cordon", "Keep new pods off this node"
+			if nodeIsCordoned(detail.Status) {
+				label, tip = "Uncordon", "Let pods be scheduled onto this node again"
+			}
+			if ui.Button(c, label).Tooltip(tip).Clicked() {
+				s.askCordon()
 			}
 		}
 		if ui.Button(c, "Delete").Tooltip("Remove the object from the cluster").Clicked() {

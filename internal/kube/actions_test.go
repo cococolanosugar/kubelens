@@ -85,11 +85,52 @@ func TestRestartStampsThePodTemplate(t *testing.T) {
 	}
 }
 
+func TestCordonFlipsTheSchedulableField(t *testing.T) {
+	client := fake.NewClientset(&corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "node-1"}})
+	conn := &Connection{client: client}
+	ctx := context.Background()
+
+	if err := conn.Cordon(ctx, "node-1", true); err != nil {
+		t.Fatalf("cordon: %v", err)
+	}
+	node, err := client.CoreV1().Nodes().Get(ctx, "node-1", metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("read the node: %v", err)
+	}
+	if !node.Spec.Unschedulable {
+		t.Error("the node is still schedulable after the cordon")
+	}
+
+	// The other direction is the same field, and the pods on the node are not
+	// touched by either.
+	if err := conn.Cordon(ctx, "node-1", false); err != nil {
+		t.Fatalf("uncordon: %v", err)
+	}
+	node, err = client.CoreV1().Nodes().Get(ctx, "node-1", metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("read the node again: %v", err)
+	}
+	if node.Spec.Unschedulable {
+		t.Error("the node takes no pods after the uncordon")
+	}
+
+	// A node that is not there is the cluster's answer, in the verb asked for.
+	if err := conn.Cordon(ctx, "missing", true); err == nil || !strings.Contains(err.Error(), "cordon missing") {
+		t.Errorf("cordoning a node that is not there said %v", err)
+	}
+	if err := conn.Cordon(ctx, "missing", false); err == nil || !strings.Contains(err.Error(), "uncordon missing") {
+		t.Errorf("uncordoning a node that is not there said %v", err)
+	}
+}
+
 func TestTheKindsSayWhatCanChange(t *testing.T) {
 	if !CanScale(KindDeployments) || !CanScale(KindStatefulSets) || CanScale(KindDaemonSets) || CanScale(KindPods) {
 		t.Error("the scale check is wrong")
 	}
 	if !CanRestart(KindDeployments) || !CanRestart(KindStatefulSets) || !CanRestart(KindDaemonSets) || CanRestart(KindPods) {
 		t.Error("the restart check is wrong")
+	}
+	if !CanCordon(KindNodes) || CanCordon(KindPods) {
+		t.Error("the cordon check is wrong")
 	}
 }

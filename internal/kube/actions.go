@@ -143,6 +143,25 @@ func (c *Connection) Restart(ctx context.Context, kind, namespace, name string) 
 	return nil
 }
 
+// Cordon keeps pods from being scheduled onto a node, or lets them again, as
+// kubectl cordon and uncordon write it: the pods already on the node stay, and
+// the change is one field that a patch flips.
+func (c *Connection) Cordon(ctx context.Context, node string, unschedulable bool) error {
+	patch := fmt.Sprintf(`{"spec":{"unschedulable":%t}}`, unschedulable)
+	if _, err := c.client.CoreV1().Nodes().Patch(ctx, node,
+		types.StrategicMergePatchType, []byte(patch), metav1.PatchOptions{}); err != nil {
+		verb := "cordon"
+		if !unschedulable {
+			verb = "uncordon"
+		}
+		return fmt.Errorf("%s %s: %w", verb, node, err)
+	}
+	return nil
+}
+
+// CanCordon reports whether a kind is a node, the only object that is cordoned.
+func CanCordon(kind string) bool { return kind == KindNodes }
+
 // CanScale reports whether a kind runs a number of replicas to set.
 func CanScale(kind string) bool {
 	return kind == KindDeployments || kind == KindStatefulSets

@@ -28,6 +28,13 @@ type fakeActions struct {
 	deleted   []string
 	scaled    []scaleCall
 	restarted []string
+	cordoned  []cordonCall
+}
+
+// cordonCall is one node and the state a cordon asked it to take.
+type cordonCall struct {
+	node          string
+	unschedulable bool
 }
 
 type scaleCall struct {
@@ -76,6 +83,23 @@ func (f *fakeActions) Restart(_ context.Context, kind, namespace, name string) e
 
 func (f *fakeActions) Replicas(_ context.Context, kind, namespace, name string) (int32, error) {
 	return 0, nil
+}
+
+func (f *fakeActions) Cordon(_ context.Context, node string, unschedulable bool) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.err != nil {
+		return f.err
+	}
+	f.cordoned = append(f.cordoned, cordonCall{node: node, unschedulable: unschedulable})
+	return nil
+}
+
+// callsCordoned is what the window asked of which nodes.
+func (f *fakeActions) callsCordoned() []cordonCall {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]cordonCall(nil), f.cordoned...)
 }
 
 func (f *fakeActions) callsDeleted() []string {
