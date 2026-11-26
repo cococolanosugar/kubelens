@@ -9,6 +9,7 @@ import (
 
 	"github.com/xushc/kubelens/internal/crashlog"
 	"github.com/xushc/kubelens/internal/kube"
+	"github.com/xushc/kubelens/internal/model"
 )
 
 // ContainerSource reads a pod's containers, for the tabs that choose one.
@@ -22,6 +23,22 @@ type ContainerSource interface {
 type ExecSource interface {
 	Exec(ctx context.Context, o kube.ExecOptions) (kube.Session, error)
 }
+
+// AttachSource is a Source that can follow the program a container already
+// runs. Attach is the other half of a terminal: exec starts something, attach
+// watches what is there, and leaving it ends nothing.
+type AttachSource interface {
+	Attach(ctx context.Context, o kube.AttachOptions) (kube.Session, error)
+}
+
+// termMode is what a terminal tab does in its container: run a program of its
+// own, or follow the one that runs.
+type termMode int
+
+const (
+	modeExec termMode = iota
+	modeAttach
+)
 
 // defaultShell is what a terminal runs in a container when the user does not
 // say. sh is in most images, and an image without it fails with the cluster's
@@ -60,6 +77,9 @@ func (w widgetScreen) close() error                  { return w.term.Close() }
 type termTab struct {
 	namespace string
 	pod       string
+	// mode is what the tab does in the container: a shell of its own, or the
+	// program the container already runs.
+	mode termMode
 
 	containers []kube.Container
 	container  string // the container the controls show
@@ -70,20 +90,27 @@ type termTab struct {
 	command        string
 	commandApplied string
 
-	term    terminalScreen
-	session kube.Session
-	cancel  context.CancelFunc
-	opening bool
-	err     string
-	ended   bool
+	term     terminalScreen
+	session  kube.Session
+	cancel   context.CancelFunc
+	opening  bool
+	detached bool // an attach the user left, which ends nothing
+	err      string
+	ended    bool
 }
 
 // tabLabel names the tab: the pod, the container when there is a choice of
 // more than one, and the command it runs.
 func (t *termTab) tabLabel() string {
 	label := "Terminal · " + t.pod
+	if t.mode == modeAttach {
+		label = "Attach · " + t.pod
+	}
 	if t.applied != "" && len(t.containers) > 1 {
 		label += "/" + t.applied
+	}
+	if t.mode == modeAttach {
+		return label
 	}
 	if t.commandApplied != "" && t.commandApplied != defaultShell {
 		label += " · " + t.commandApplied
@@ -128,9 +155,23 @@ func (t *termTab) controls(c *ui.Context, s *State) {
 		case len(names) == 1:
 			ui.Text(c, names[0]).FontSize(11).TextColor(theme.TextMuted)
 		}
-		ui.TextInput(c, &t.command).Width(170).Label("Command")
-		if ui.Button(c, "Reconnect").Tooltip("Run the command in the container now").Clicked() {
-			s.startTerminal(t, t.container, t.command)
+		if t.mode == modeAttach {
+			// Attaching follows the program that runs: there is no command to
+			// type, and leaving it detaches rather than ends anything.
+			if ui.Button(c, "Reconnect").Tooltip("Attach to the container's program again").Clicked() {
+				s.startTerminal(t, t.container, t.command)
+			}
+			if t.session != nil {
+				if ui.Button(c, "Detach").Tooltip("Stop watching the program; it keeps running").Clicked() {
+					t.detach()
+					s.status = "detached from " + t.pod
+				}
+			}
+		} else {
+			ui.TextInput(c, &t.command).Width(170).Label("Command")
+			if ui.Button(c, "Reconnect").Tooltip("Run the command in the container now").Clicked() {
+				s.startTerminal(t, t.container, t.command)
+			}
 		}
 		ui.Spacer(c)
 		ui.Text(c, t.summary()).FontSize(11).TextColor(theme.TextMuted).SingleLine()
@@ -158,12 +199,29 @@ func (t *termTab) summary() string {
 		return "opening"
 	case t.err != "":
 		return "failed"
+	case t.detached:
+		return "detached"
 	case t.ended:
 		return "ended"
 	case t.term != nil:
+		if t.mode == modeAttach {
+			return "attached"
+		}
 		return "running " + t.commandApplied
 	}
 	return ""
+}
+
+// detach leaves an attach without ending what it watched: the screen goes and
+// the session is dropped, and the container's program keeps running.
+func (t *termTab) detach() {
+	t.detached = true
+	t.stopSession()
+	if t.term != nil {
+		t.term.close()
+		t.term = nil
+	}
+	t.err, t.ended = "", false
 }
 
 // stop ends the terminal and the session behind it.
@@ -212,20 +270,38 @@ type termOpened struct {
 // openTerminal shows a terminal in the pod, in the tab it already has or a new
 // one: a pod keeps one terminal, as it keeps one log.
 func (s *State) openTerminal(namespace, pod string) {
+	s.openTermTab(namespace, pod, modeExec)
+}
+
+// openAttach follows the program the pod's container already runs, in the tab
+// it already has or a new one.
+func (s *State) openAttach(namespace, pod string) {
+	s.openTermTab(namespace, pod, modeAttach)
+}
+
+// openTermTab shows a terminal or an attach in a pod: one of each per pod, so a
+// pod keeps one shell and one view of its own program.
+func (s *State) openTermTab(namespace, pod string, mode termMode) {
 	if namespace == "" || pod == "" {
 		return
 	}
 	for i, tab := range s.tabs {
-		if other, ok := tab.(*termTab); ok && other.namespace == namespace && other.pod == pod {
+		other, ok := tab.(*termTab)
+		if ok && other.namespace == namespace && other.pod == pod && other.mode == mode {
 			s.tab, s.dockOpen = i, true
 			return
 		}
 	}
-	if _, _, ok := s.terminalSource(); !ok {
+	if mode == modeAttach {
+		if _, _, ok := s.attachSource(); !ok {
+			s.status = "attaching needs a live cluster"
+			return
+		}
+	} else if _, _, ok := s.terminalSource(); !ok {
 		s.status = "terminals need a live cluster"
 		return
 	}
-	tab := &termTab{namespace: namespace, pod: pod, command: defaultShell}
+	tab := &termTab{namespace: namespace, pod: pod, mode: mode, command: defaultShell}
 	s.tabs = append(s.tabs, tab)
 	s.tab, s.dockOpen = len(s.tabs)-1, true
 	s.startTerminal(tab, "", defaultShell)
@@ -233,16 +309,34 @@ func (s *State) openTerminal(namespace, pod string) {
 
 // openTerminalSelected runs a terminal in the chosen row, when it is a pod.
 func (s *State) openTerminalSelected() {
-	if s.kind != kube.KindPods {
-		s.status = "terminals run in pods: choose one in the catalog"
+	row, ok := s.podRowSelected()
+	if !ok {
 		return
+	}
+	s.openTerminal(row.Namespace, row.Name)
+}
+
+// openAttachSelected follows the chosen pod's program, when it is a pod.
+func (s *State) openAttachSelected() {
+	row, ok := s.podRowSelected()
+	if !ok {
+		return
+	}
+	s.openAttach(row.Namespace, row.Name)
+}
+
+// podRowSelected is the chosen row, when the table shows pods: the two dock tabs
+// that talk to a container both start from one.
+func (s *State) podRowSelected() (model.Row, bool) {
+	if s.kind != kube.KindPods {
+		s.status = "terminals and attaches reach pods: choose one in the catalog"
+		return model.Row{}, false
 	}
 	if s.rowIdx < 0 || s.rowIdx >= len(s.shown) {
 		s.status = "choose a pod first"
-		return
+		return model.Row{}, false
 	}
-	row := s.shown[s.rowIdx]
-	s.openTerminal(row.Namespace, row.Name)
+	return s.shown[s.rowIdx], true
 }
 
 // terminalSource reports the live connection as a container lister and a
@@ -259,12 +353,38 @@ func (s *State) terminalSource() (ContainerSource, ExecSource, bool) {
 	return containers, exec, true
 }
 
-// startTerminal opens a tab's session in the background: the pod's containers
-// first, then the command in the one chosen. A session already open is stopped:
-// its screen is not the new one's.
-func (s *State) startTerminal(tab *termTab, container, command string) {
-	csrc, xsrc, ok := s.terminalSource()
+// attachSource reports the live connection as a container lister and an
+// attacher, when it is both.
+func (s *State) attachSource() (ContainerSource, AttachSource, bool) {
+	containers, ok := s.src.(ContainerSource)
 	if !ok {
+		return nil, nil, false
+	}
+	attach, ok := s.src.(AttachSource)
+	if !ok {
+		return nil, nil, false
+	}
+	return containers, attach, true
+}
+
+// startTerminal opens a tab's session in the background: the pod's containers
+// first, then a shell in the one chosen, or the program it already runs when
+// the tab attaches. A session already open is stopped: its screen is not the
+// new one's.
+func (s *State) startTerminal(tab *termTab, container, command string) {
+	csrc, ok := s.src.(ContainerSource)
+	if !ok {
+		tab.err = "no cluster to run a terminal in"
+		return
+	}
+	var exec ExecSource
+	var attach AttachSource
+	if tab.mode == modeAttach {
+		if attach, ok = s.src.(AttachSource); !ok {
+			tab.err = "attaching needs a live cluster"
+			return
+		}
+	} else if exec, ok = s.src.(ExecSource); !ok {
 		tab.err = "no cluster to run a terminal in"
 		return
 	}
@@ -279,12 +399,23 @@ func (s *State) startTerminal(tab *termTab, container, command string) {
 	}
 	tab.command, tab.commandApplied = command, command
 	tab.applied = container
-	tab.opening, tab.err, tab.ended = true, "", false
+	tab.opening, tab.err, tab.ended, tab.detached = true, "", false, false
 	ctx, cancel := context.WithCancel(s.ctx)
 	tab.cancel = cancel
 	gen := s.gen
 	namespace, pod := tab.namespace, tab.pod
 	argv := strings.Fields(command)
+	open := func(ctx context.Context, chosen string) (kube.Session, error) {
+		if attach != nil {
+			return attach.Attach(ctx, kube.AttachOptions{Namespace: namespace, Pod: pod, Container: chosen})
+		}
+		return exec.Exec(ctx, kube.ExecOptions{
+			Namespace: namespace,
+			Pod:       pod,
+			Container: chosen,
+			Command:   argv,
+		})
+	}
 	go func() {
 		opened := termOpened{gen: gen, tab: tab}
 		containers, err := csrc.PodContainers(ctx, namespace, pod)
@@ -295,12 +426,7 @@ func (s *State) startTerminal(tab *termTab, container, command string) {
 				chosen = containers[0].Name
 			}
 			opened.container = chosen
-			opened.session, err = xsrc.Exec(ctx, kube.ExecOptions{
-				Namespace: namespace,
-				Pod:       pod,
-				Container: chosen,
-				Command:   argv,
-			})
+			opened.session, err = open(ctx, chosen)
 		}
 		opened.err = err
 		s.execs <- opened

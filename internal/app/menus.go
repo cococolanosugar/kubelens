@@ -102,6 +102,10 @@ func (s *State) rowMenu(m *ui.Menu, row int) {
 			s.chooseRow(row)
 			s.openTerminalSelected()
 		})
+		s.menuItem(m, "Attach", !live, 0, 0, func(c *ui.Context) {
+			s.chooseRow(row)
+			s.openAttachSelected()
+		})
 		s.menuItem(m, "Port forward…", !live, 0, 0, func(c *ui.Context) {
 			s.chooseRow(row)
 			s.openForwardSelected()

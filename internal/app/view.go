@@ -317,6 +317,9 @@ func (s *State) filterBar(c *ui.Context) {
 			if ui.Button(c, "Terminal").Tooltip("Run a command in the chosen pod").Clicked() {
 				s.openTerminalSelected()
 			}
+			if ui.Button(c, "Attach").Tooltip("Follow the program the chosen pod's container already runs").Clicked() {
+				s.openAttachSelected()
+			}
 			if ui.Button(c, "Forward").Tooltip("Forward a port of the chosen pod to this machine").Clicked() {
 				s.openForwardSelected()
 			}
