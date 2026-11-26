@@ -20,11 +20,11 @@
 |---|---|---|
 | 静态检查 | `mise exec -- just fmt-check vet` | **exit 0**（gofmt / `go vet ./...` / `go tool mygo vet`） |
 | 离线测试 | `mise exec -- go test ./... -count=1 -v` | **306 通过 / 34 跳过 / 0 失败**，8 个包全 green |
-| 真集群整套 | `KUBELENS_CLUSTER=1 mise exec -- go test ./internal/app -run TestRealCluster -count=1 -v` | **26 通过 / 3 跳过 / 0 失败**，测试耗时 156.4 s（墙钟 158.3 s） |
+| 真集群整套 | `KUBELENS_CLUSTER=1 mise exec -- go test ./internal/app -run TestRealCluster -count=1 -v` | **26 通过 / 3 跳过 / 0 失败**，测试耗时 157.3 s（墙钟 159.0 s） |
 | 性能夹具 | `KUBELENS_PERF=1 mise exec -- go test ./internal/app -run 'TestTenThousand\|TestThousandPods' -count=1 -v` | 全通过（数字见 §3） |
 | 构建 | `mise exec -- go tool mygo build` | **19.6 s**，产物见 §1.1 |
 | 安装包验收 | `pwsh -File tools\verify-install.ps1 -SkipBuild` | **15 项检查 0 失败**（装到临时目录 → 核对 → 自检 → 卸载 → 核对清空） |
-| 真窗口内存 | 1.1.0 版 exe，临时 `KUBELENS_CONFIG`，连 `docker-desktop` | 6 / 10 / 15 秒都是 **95.3 MB**，不崩 |
+| 真窗口内存 | 1.1.0 版 exe，临时 `KUBELENS_CONFIG`，连 `docker-desktop` | 6 / 10 / 15 秒都是 **95.3 MB**、最后一次复测 15 秒 **95.1 MB**，不崩 |
 | 版本 | `mygo.json` | **1.1.0**（1.0.0 交付后加了指标加深，功能有增，故升次版本号） |
 
 跳过的 34 个离线用例分三类，都不是失败：31 个 `TestRealCluster*`（要 `KUBELENS_CLUSTER=1`，含新增的 `TestRealClusterMetricsWindows`）、3 个性能夹具（要 `KUBELENS_PERF=1`）、3 个截图用例（要 `KUBELENS_SHOT`；真集群那套里跳过的 3 个正是截图门控的 `TestRealClusterNewWindows` / `TestRealClusterTerminalShot` / `TestRealClusterAttachShot`）。
@@ -146,4 +146,4 @@
 | Prometheus warnings | 离线 `TestWhatThePrometheusWarmedAboutIsShown` | 页面底部原样列出 warning | ✅ |
 | 刷新节奏随窗口 | 离线：15m→30 s、1h→1m、6h→2m、24h→5m；`TestTheMetricsPageAsksOnlyWhileItShows` | 页面底部显示 `refreshed every 1m` 等 | ✅ |
 
-数字：`just ci` 离线 **306 通过 / 34 跳过 / 0 失败**；真集群整套 **26 通过 / 3 跳过 / 0 失败（156.4 s）**；构建 **19.6 s**、`Kubelens.exe` **37.0 MiB**、安装包 **9.7 MiB**、真窗口工作集 **95.3 MB**（6/10/15 s，基线 96.0，无回归）；安装包真装真卸 **15/15**。
+数字：`just ci` 离线 **306 通过 / 34 跳过 / 0 失败**；真集群整套 **26 通过 / 3 跳过 / 0 失败（157.3 s）**；构建 **19.6 s**、`Kubelens.exe` **37.0 MiB**、安装包 **9.7 MiB**、真窗口工作集 **95.1–95.3 MB**（6/10/15 s，基线 96.0，无回归）；安装包真装真卸 **15/15**。
