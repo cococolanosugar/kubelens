@@ -86,8 +86,17 @@ func (c *Client) Address() string {
 // returns the series it answers with. An answer without series is not an error:
 // a cluster that keeps no such metric answers exactly that.
 func (c *Client) Query(ctx context.Context, query string, from, to time.Time, step time.Duration) ([]Series, error) {
+	series, _, err := c.QueryWithWarnings(ctx, query, from, to, step)
+	return series, err
+}
+
+// QueryWithWarnings is Query, and also what the Prometheus warned about while it
+// answered: a query that named an unknown metric still succeeds, and its
+// warnings are the only thing that says a chart is missing a line because the
+// metric is not kept rather than because the value is zero.
+func (c *Client) QueryWithWarnings(ctx context.Context, query string, from, to time.Time, step time.Duration) ([]Series, []string, error) {
 	if c == nil {
-		return nil, ErrNoPrometheus
+		return nil, nil, ErrNoPrometheus
 	}
 	if step < time.Second {
 		step = time.Second
@@ -101,21 +110,21 @@ func (c *Client) Query(ctx context.Context, query string, from, to time.Time, st
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
-		return nil, fmt.Errorf("prometheus at %s: %w", c.base, err)
+		return nil, nil, fmt.Errorf("prometheus at %s: %w", c.base, err)
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("prometheus at %s: %w", c.base, err)
+		return nil, nil, fmt.Errorf("prometheus at %s: %w", c.base, err)
 	}
 	defer resp.Body.Close()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
 	if err != nil {
-		return nil, fmt.Errorf("prometheus at %s: %w", c.base, err)
+		return nil, nil, fmt.Errorf("prometheus at %s: %w", c.base, err)
 	}
 
 	var answer apiAnswer
 	if err := json.Unmarshal(body, &answer); err != nil {
-		return nil, fmt.Errorf("prometheus at %s answered %s, which is not JSON: %w",
+		return nil, nil, fmt.Errorf("prometheus at %s answered %s, which is not JSON: %w",
 			c.base, resp.Status, err)
 	}
 	if answer.Status != "success" {
@@ -126,10 +135,10 @@ func (c *Client) Query(ctx context.Context, query string, from, to time.Time, st
 		if answer.ErrorType != "" {
 			message = answer.ErrorType + ": " + message
 		}
-		return nil, fmt.Errorf("prometheus at %s: %s", c.base, message)
+		return nil, nil, fmt.Errorf("prometheus at %s: %s", c.base, message)
 	}
 	if answer.Data.ResultType != "matrix" {
-		return nil, fmt.Errorf("prometheus at %s answered a %q, want a matrix of samples",
+		return nil, nil, fmt.Errorf("prometheus at %s answered a %q, want a matrix of samples",
 			c.base, answer.Data.ResultType)
 	}
 	series := make([]Series, 0, len(answer.Data.Result))
@@ -149,7 +158,7 @@ func (c *Client) Query(ctx context.Context, query string, from, to time.Time, st
 		}
 		series = append(series, Series{Labels: result.Metric, Points: points})
 	}
-	return series, nil
+	return series, answer.Warnings, nil
 }
 
 // parseSample reads one [unix seconds, "value"] pair of an answer.
@@ -174,7 +183,11 @@ type apiAnswer struct {
 	Status    string `json:"status"`
 	ErrorType string `json:"errorType"`
 	Error     string `json:"error"`
-	Data      struct {
+	// Warnings are what the Prometheus says while it answers successfully: a
+	// query that names a metric this cluster keeps none of still succeeds, and
+	// the warning is the only thing that tells a missing line from a zero one.
+	Warnings []string `json:"warnings"`
+	Data     struct {
 		ResultType string `json:"resultType"`
 		Result     []struct {
 			Metric map[string]string    `json:"metric"`

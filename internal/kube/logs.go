@@ -6,6 +6,7 @@ import (
 	"io"
 
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
@@ -33,6 +34,11 @@ type Container struct {
 	Restarts int32
 	// Init reports an init container rather than one of the pod's own.
 	Init bool
+	// CPURequest and CPULimit are in cores, 0 when the container names none:
+	// they are where a metric chart draws the lines the usage is judged by.
+	CPURequest, CPULimit float64
+	// MemoryRequest and MemoryLimit are in bytes, 0 when none is named.
+	MemoryRequest, MemoryLimit float64
 }
 
 // PodContainers reads a pod's containers from the API server rather than from
@@ -54,18 +60,36 @@ func (c *Connection) PodContainers(ctx context.Context, namespace, name string) 
 	read := func(specs []corev1.Container, init bool) {
 		for _, spec := range specs {
 			s := status[spec.Name]
-			containers = append(containers, Container{
+			container := Container{
 				Name:     spec.Name,
 				Image:    spec.Image,
 				Ready:    s.Ready,
 				Restarts: s.RestartCount,
 				Init:     init,
-			})
+			}
+			// A quantity that is not there is a nil pointer, which is not the
+			// same as zero: zero asks for nothing, absent asks for nothing but
+			// is also not a line to draw.
+			if request := spec.Resources.Requests; request != nil {
+				container.CPURequest = coresOf(request[corev1.ResourceCPU])
+				container.MemoryRequest = float64(request.Memory().Value())
+			}
+			if limit := spec.Resources.Limits; limit != nil {
+				container.CPULimit = coresOf(limit[corev1.ResourceCPU])
+				container.MemoryLimit = float64(limit.Memory().Value())
+			}
+			containers = append(containers, container)
 		}
 	}
 	read(pod.Spec.InitContainers, true)
 	read(pod.Spec.Containers, false)
 	return containers, nil
+}
+
+// coresOf reads a CPU quantity in cores, as the metrics count it: 250m is a
+// quarter of a core.
+func coresOf(q resource.Quantity) float64 {
+	return float64(q.MilliValue()) / 1000
 }
 
 // OpenLogs opens a following stream of one container's logs, stamped with the

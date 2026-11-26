@@ -270,6 +270,12 @@ type State struct {
 	metrics   metricCharts
 	metricAsk chan metricAnswer
 	metricGen int
+	// metricsWindowIdx is the window the charts cover, an index into
+	// metricsWindows; the settings file keeps its label.
+	metricsWindowIdx int
+	// The cluster page: what it answered, and the channel it comes back on.
+	cluster    clusterMetrics
+	clusterAsk chan clusterAnswer
 
 	status string
 
@@ -446,6 +452,7 @@ func newState(load func() ([]kube.Context, string, error), dial Fetcher) *State 
 		batches:     make(chan batchProgress, 16),
 		applies:     make(chan applyOutcome, 4),
 		metricAsk:   make(chan metricAnswer, 2),
+		clusterAsk:  make(chan clusterAnswer, 2),
 		promTests:   make(chan promTest, 2),
 		helmAnswers: make(chan helmAnswer, 16),
 		helmValues:  map[string]string{},
@@ -477,7 +484,7 @@ func (s *State) initKinds() {
 
 // shippedKinds is the catalog Kubelens itself knows, before the kinds the cluster
 // defines: the ten resources it ships, and the Helm releases helm reads.
-func shippedKinds() []kube.Kind { return append(kube.Kinds(), helmKind()) }
+func shippedKinds() []kube.Kind { return append(kube.Kinds(), helmKind(), clusterMetricsKind()) }
 
 // kindGroups lists the catalog: the kinds under their heading, in sidebar
 // order. Each group's list chooses from its own kinds.
@@ -513,9 +520,9 @@ func (s *State) setKind(name string) {
 	s.rowIdx, s.lastRowIdx, s.selectedID = -1, -1, ""
 	s.sortOrder = s.defaultSort()
 	s.status = "showing " + name
-	// The Helm releases are read, not watched: there is no kind to point the
-	// connection at.
-	if s.src != nil && name != kindHelm {
+	// The Helm releases are read and the cluster page is asked: neither is
+	// watched, so there is no kind to point the connection at.
+	if s.src != nil && name != kindHelm && name != kindClusterMetrics {
 		s.src.SetKind(kind.Name)
 	}
 }
@@ -645,8 +652,10 @@ func (s *State) connect(name string) {
 	}
 	s.phase, s.connErr = phaseConnecting, ""
 	s.connectingAt = time.Now()
-	// The metrics of the cluster left behind are not the new one's.
+	// The metrics of the cluster left behind are not the new one's, and neither
+	// is what its own page answered.
 	s.forgetMetrics()
+	s.cluster = clusterMetrics{}
 	// The namespace this context was left on, in the tab the window shows; a
 	// namespace the cluster no longer has is dropped when it lists.
 	if ns := s.savedNS[name]; ns != "" {
@@ -839,11 +848,19 @@ func (s *State) flush() {
 			drained = true
 		}
 	}
+	for drained := false; !drained; {
+		select {
+		case answer := <-s.clusterAsk:
+			s.applyClusterMetrics(answer)
+		default:
+			drained = true
+		}
+	}
 	s.flushPromTests()
 	s.flushHelm()
 	// The Helm releases come from helm rather than from the watch: taking the
 	// watch's rows here would write another kind's objects into their table.
-	if s.src != nil && s.kind != kindHelm {
+	if s.src != nil && s.kind != kindHelm && s.kind != kindClusterMetrics {
 		if rows, changed := s.src.Take(); changed {
 			s.rows, s.rowsDirty = rows, true
 			// A panel left open follows its pod as the cluster changes it.
@@ -858,6 +875,7 @@ func (s *State) flush() {
 	s.refresh()
 	s.resolvePending()
 	s.tickMetrics()
+	s.tickClusterMetrics()
 }
 
 // refresh applies the filter and the sort, when either or the rows changed.

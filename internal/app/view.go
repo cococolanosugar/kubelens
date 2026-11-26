@@ -268,6 +268,16 @@ func (s *State) main(c *ui.Context) {
 // filterBar is the namespace choice, the name filter and the count.
 func (s *State) filterBar(c *ui.Context) {
 	t := c.Theme()
+	if s.kind == kindClusterMetrics {
+		// The cluster page has no rows to filter, no columns to choose and
+		// nothing to create: its bar says what it is and leaves the rest alone.
+		ui.Row(c).Padding(8, 12).Gap(10).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, "cluster-wide").FontSize(12).TextColor(t.TextMuted)
+			ui.Spacer(c)
+			ui.Text(c, "the cluster's own numbers, from Prometheus").FontSize(11).TextColor(t.TextMuted)
+		})
+		return
+	}
 	ui.Row(c).Padding(8, 12).Gap(10).AlignItems(ui.Center).Children(func() {
 		switch {
 		case s.clusterScoped():
@@ -406,6 +416,10 @@ func (s *State) body(c *ui.Context) {
 		// The Helm tab's rows come from helm rather than from a watch, so it
 		// says what helm answered instead of what the watch synced.
 		s.helmBody(c)
+	case s.kind == kindClusterMetrics:
+		// The cluster page is asked rather than watched: it draws its own
+		// charts instead of a table.
+		s.clusterMetricsBody(c)
 	case !s.synced():
 		s.waiting(c)
 	case len(s.rows) == 0:
@@ -605,7 +619,7 @@ func (s *State) detailPanel(c *ui.Context) {
 		// The metrics page is the third: the first two keep their places, so a
 		// test and a habit that point at YAML point at the same page.
 		tabs := []string{"Overview", "YAML"}
-		if _, _, ok := s.metricsFor(); ok {
+		if _, _, _, ok := s.metricsFor(); ok {
 			tabs = append(tabs, "Metrics")
 		}
 		ui.Tabs(c, &s.detailTab, tabs...)

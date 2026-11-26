@@ -25,6 +25,14 @@ type fakeSource struct {
 	kind       string
 	closed     bool
 	kinds      []kube.Kind // the kinds the cluster defines, for discovery
+	// containers is what PodContainers answers, for the requests and limits a
+	// metrics page draws its reference lines at.
+	containers []kube.Container
+}
+
+// PodContainers answers the containers the test gave the source.
+func (f *fakeSource) PodContainers(_ context.Context, namespace, pod string) ([]kube.Container, error) {
+	return f.containers, nil
 }
 
 // Kinds answers with the kinds the test's cluster defines.

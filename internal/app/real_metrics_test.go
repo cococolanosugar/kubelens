@@ -132,10 +132,22 @@ func TestRealClusterMetrics(t *testing.T) {
 	s.prom = metrics.New(address)
 
 	// The recording rule needs a few evaluations before it has a sample.
+	cpuSeries := func() []metrics.Series {
+		if len(s.metrics.panels) < 1 {
+			return nil
+		}
+		return s.metrics.panels[0].series
+	}
+	memorySeries := func() []metrics.Series {
+		if len(s.metrics.panels) < 2 {
+			return nil
+		}
+		return s.metrics.panels[1].series
+	}
 	deadline := time.Now().Add(120 * time.Second)
 	for time.Now().Before(deadline) {
 		s.flush()
-		if len(s.metrics.cpu) > 0 && len(s.metrics.memory) > 0 {
+		if len(cpuSeries()) > 0 && len(memorySeries()) > 0 {
 			break
 		}
 		if s.metrics.err != "" {
@@ -143,19 +155,19 @@ func TestRealClusterMetrics(t *testing.T) {
 		}
 		time.Sleep(200 * time.Millisecond)
 	}
-	if len(s.metrics.cpu) == 0 || len(s.metrics.memory) == 0 {
+	if len(cpuSeries()) == 0 || len(memorySeries()) == 0 {
 		t.Fatalf("no metrics after two minutes: %d CPU series, %d memory series",
-			len(s.metrics.cpu), len(s.metrics.memory))
+			len(cpuSeries()), len(memorySeries()))
 	}
 	// The chart is worth looking at once the rule has written a line rather
 	// than a pair of points.
 	longer := time.Now().Add(time.Minute)
-	for time.Now().Before(longer) && len(s.metrics.cpu[0].Points) < 10 {
+	for time.Now().Before(longer) && len(cpuSeries()[0].Points) < 10 {
 		s.flush()
 		time.Sleep(500 * time.Millisecond)
 	}
 	t.Logf("%d CPU samples and %d memory samples of %s/%s, from %s",
-		len(s.metrics.cpu[0].Points), len(s.metrics.memory[0].Points), namespace, pod, address)
+		len(cpuSeries()[0].Points), len(memorySeries()[0].Points), namespace, pod, address)
 
 	if path := repoPath(os.Getenv("KUBELENS_SHOT")); path != "" {
 		shot(t, path+"-metrics.png", s)

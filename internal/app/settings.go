@@ -72,6 +72,9 @@ func (s *State) useSettings(cfg store.Config) {
 		s.prometheus = fromEnv
 	}
 	s.prom = metrics.New(s.prometheus)
+	// The window the metric charts cover: a file written by a version that
+	// offered another set of windows falls back to the quarter hour.
+	s.metricsWindowIdx = windowIndexOf(cfg.MetricsWindow)
 	// The helm the window runs: the one in Settings, or the one it finds.
 	s.helmPath = cfg.HelmBin
 	// A file the window wrote before was a window someone already answered the
@@ -108,6 +111,7 @@ func (s *State) settings() store.Config {
 		Version:       store.Version,
 		LastContext:   s.active,
 		PrometheusURL: s.prometheus,
+		MetricsWindow: windowAt(s.metricsWindowIdx).label,
 		HelmBin:       s.helmPath,
 		Onboarded:     s.onboarded,
 		Kubeconfigs:   append([]string(nil), s.kubeconfigs...),

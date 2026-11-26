@@ -44,6 +44,9 @@ type Config struct {
 	HiddenColumns map[string][]string `json:"hiddenColumns,omitempty"`
 	// PrometheusURL is where the metrics read from, empty for none.
 	PrometheusURL string `json:"prometheusUrl,omitempty"`
+	// MetricsWindow is how far back the metric charts reach, as "15m", "1h",
+	// "6h" or "24h"; empty is the default quarter hour.
+	MetricsWindow string `json:"metricsWindow,omitempty"`
 	// HelmBin is where helm is, when it is not the one on PATH: the window is
 	// started from the desktop, where a toolchain manager's shims may be
 	// missing.
