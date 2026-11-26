@@ -62,6 +62,10 @@ type Config struct {
 	// palette names them. A palette that opens on where a person goes all day
 	// asks for less typing. It is bounded by the window, not by this file.
 	RecentCommands []string `json:"recentCommands,omitempty"`
+	// Split says the window shows two panes side by side, and SplitPct the
+	// share of the room the first one takes, in percent.
+	Split    bool    `json:"split,omitempty"`
+	SplitPct float32 `json:"splitPct,omitempty"`
 }
 
 // Path is where the window keeps its settings: %APPDATA%\Kubelens\config.json on

@@ -1,10 +1,11 @@
 {
   "name": "Kubelens",
   "identifier": "com.example.kubelens",
-  "version": "1.5.0",
+  "version": "1.6.0",
   "out": "build",
   "ios": { "minimumSystemVersion": "17.0" },
   "android": { "minSdk": 26 }
 }
+
 
 

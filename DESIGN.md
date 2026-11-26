@@ -649,6 +649,27 @@ Hotbar ─► Column 铺行，每行自己 .Drag(pinDrag(i))；目标行 ui.Drop
 - **复制日志行**：选择按环形缓冲里的行号记（不是行下标），新行追加或旧行丢弃都不会让选择指到别的行；复制按表格顺序、行首时间戳跟 `Timestamps` 开关走、自己插的分隔线不复制。`Ctrl+Shift+C` 只在 Dock 当前标签是日志时生效——终端标签下这个键归终端自己（选中即复制）。
 - 测试：`hotbar_drag_test.go`（拖拽重排 + 持久化 + Alt 键盘 + 未固定的提示）、`tabs_drag_test.go`（拖拽重排 + Ctrl+数字跟新顺序 + 中键关闭 + 最后一个不关）、`logs_copy_test.go`（顺序/时间戳开关/无选择/行被丢弃/跳过自带标记）。拖拽过程拍不到截图，`build/v15-arranged.png` 是重排后的结果。
 
+### 8.13 分屏（v1.6）
+
+**两个 pane，一份实时状态。** 窗口可以并排显示两组标签（`Ctrl+\` 开关，分隔条拖动改比例，双击回 50%）。真正贵的地方不是那个控件——`ui.Split` v0.10.0 一直有，当初卡住 M1 的是另一个 API `ui.SplitSecond`——而是**根状态**：视图代码在 100 多处读 `s.kind`/`s.rows`/`s.shown`。所以 pane 之间不复制这套状态，而是**换着用**：
+
+```
+State          views/tabIdx/viewState  ← 窗口正在作用的那个 pane（视图代码照旧读这几个）
+panes[2]       {views, tabIdx}         ← 另一个 pane 的标签停在这里
+drawPane(i)    i 是当前 pane → 直接画
+               i 不是 → 把当前 pane 的标签存进 panes[active]，载入 pane i，画，再换回来
+```
+
+- **换 pane 不在帧中间做**：一帧里一半画 A 一半画 B 会让 `s.rows` 指向错的行。点击只记 `pendingPane`，下一帧开头（`runPending` 之前）或对话框绘制之前换。打开对话框的那次点击也在 `applyPendingPane` 里先换 pane，所以对话框画的是点到它的那个 pane 的状态。
+- **焦点跟着控件走**：mygo 的焦点是元素级的，pane 不拦截键盘。哪个 pane 的表格拿到焦点、或哪一行被点了（`rowIdx` 变了），那个 pane 就成为 active；`Ctrl+Shift+1/2` 是显式版本。窗口级 action（`Ctrl+W`、日志、删除确认）都作用于 active pane。
+- **两个 pane 各自读集群**：`Connection` 的 watch 池本来就是按 `(kind, namespace)` 存的，v1.6 加了 `Warm(kind, ns)`（确保池里有这条 watch，但不把它变成窗口读的那条）和 `TakeOf(kind, ns)`（取不是当前 watch 的行）。同一资源同一命名空间的两个 pane 共用一条 watch，行是同一份切片；不同资源就各读各的，池上限 6 条照旧。inactive pane 每帧 `Warm` + `TakeOf`，有变化就标脏，切过去不白屏。
+- **关分屏不丢标签**：右侧标签并到左侧，同 kind + 同 namespace 的重复标签只留一个。分屏开关与比例写进 `settings.split` / `splitPct`，重启还在。
+- **窄了要收**：pane 只有半窗宽，表格列的固定宽度会把 `Split` 撑出窗口（实测：两个 pane 各要 738 DIP，分隔条跑到 979，右 pane 被裁）。两条解法都用上：分屏时列宽按 0.7 缩；过滤条换成紧凑版（命名空间、过滤框、`More` 菜单——Columns/Create/Logs/Terminal/Attach/Forward/Helm 都在菜单里）。
+- **Dock 是窗口级的**：日志/终端/转发的标签不跟 pane 走，但分屏时标题带 `· left` / `· right`，说清那个对象是在哪个 pane 里点的。
+- 实测：`TestRealClusterSplitPanes`（Pods 与 Deployments 各一 pane，行数与 client-go 直接列出来的相同、池里 2–4 条 watch、过滤互不影响）；分屏启动工作集 **95.5 MB**（与不分屏时同级）；截图 `build/v16-split.png`。
+
+
+
 ## 9. 安全模型
 
 没有 webview，也就**没有页面与进程之间的信任边界问题**——UI 与数据在同一个进程里。剩下的约束：

@@ -205,3 +205,18 @@
 | mygo 拖拽的两个坑 | 实测对照：同一张表放窗口顶部能重排、放底部静默不触发；`ui.List` 的行挂 `Drag` 不生效 | 记进 `AGENTS.md` §6 与 `DESIGN.md` §8.12；Hotbar 因此改成 `ui.Column` 铺行 | ✅（已绕过，不是我们的缺陷） |
 
 截图：`build/v15-arranged.png`（重排后的窗口：Hotbar 顺序与标签顺序都是拖过的）。拖拽过程本身拍不到，只有结果页与断言。
+
+---
+
+## 11. 追加：分屏（1.6.0）
+
+| 项目 | 怎么验的 | 证据 | 结论 |
+|---|---|---|---|
+| 分屏能开、能拖、能合 | 离线 `TestSplitProbe`（`ui.SplitPercent` 在工具栏下方：比例、拖动、最小宽度、分隔条键盘、两侧各自拿焦点）、`TestSplitOpensASecondPaneAndKeepsThemSeparate`、`TestClosingTheSplitKeepsEveryTab` | 两个 pane 各自一份过滤；关闭分屏后标签并到左边、重复的 kind 只留一个；比例与开关写进配置 | ✅ |
+| 两个 pane 各读各的集群 | 真集群 `TestRealClusterSplitPanes`（左 Pods 右 Deployments） | 两边行数与 client-go 直接列出的相同（27 Pods / 17 Deployments 量级）；watch 池 2–4 条；右边过滤不影响左边 | ✅ |
+| 同一资源两个 pane 只用一条 watch | 离线 `TestSplitPanesReadTheirOwnKind` + `TestThePaneTakesTheKeyboardWhenItsTableIsPressed` | inactive pane 走 `Warm`+`TakeOf`；点它的行/标签会让它成为 active | ✅（池里不会为同一 `(kind, namespace)` 开第二条） |
+| 快捷键作用于 active pane | 离线 `TestShortcutsActOnTheActivePane` | `Ctrl+W` 只关当前 pane 的标签，另一个 pane 的标签数不变 | ✅ |
+| 内存 | 真窗口、配置里 `split: true` | 6/10/15 秒工作集都是 **95.5 MB**（与不分屏同级） | ✅ |
+| 窄 pane 的排版 | 截图 `build/v16-split.png` + 实测分隔条位置 | 分屏时列宽按 0.7 缩、过滤条换紧凑版（`More` 菜单）；分隔条在 50% 的 840 DIP 处，不越窗 | ✅ |
+| 拖拽/中键/`Ctrl+数字` | 既有 `tabs_drag_test.go` 在分屏结构下照旧全绿 | 标签动作作用于当前 pane 的标签条 | ✅ |
+| 对话框跟着 pane | 离线 `TestThePaneTakesTheKeyboardWhenItsTableIsPressed` 与 `runPending` 顺序 | 点到 inactive pane 的按钮打开对话框时，先换 pane 再画对话框 | ✅（逻辑） |

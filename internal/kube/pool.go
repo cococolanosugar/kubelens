@@ -67,7 +67,7 @@ func (c *Connection) activate() {
 		c.show(w)
 		return
 	}
-	c.startWatch(key, namespace)
+	c.startWatch(key, c.kind, namespace, true)
 }
 
 // show makes w the watch the window reads, and touches it for the eviction
@@ -82,17 +82,19 @@ func (c *Connection) show(w *watchEntry) {
 	c.current = w
 }
 
-// startWatch opens a watch for a kind in a namespace.
-func (c *Connection) startWatch(key watchKey, namespace string) {
+// startWatch opens a watch for a kind in a namespace. A watch the window shows
+// becomes the one it reads; a watch started only to keep a split pane live
+// stays out of the way, but still asks for frames: the pane is on screen.
+func (c *Connection) startWatch(key watchKey, kind Kind, namespace string, show bool) {
 	if c.watches == nil {
 		c.watches = map[watchKey]*watchEntry{}
 	}
 	src := newResourceSource()
 	watchCtx, stop := context.WithCancel(c.ctx)
-	w := &watchEntry{key: key, kind: c.kind, src: src, stop: stop, fresh: true}
+	w := &watchEntry{key: key, kind: kind, src: src, stop: stop, fresh: true}
 	informer := cache.NewSharedIndexInformer(
-		c.kind.listerWatcher(watchCtx, c.client, c.dyn, namespace),
-		c.kind.Object,
+		kind.listerWatcher(watchCtx, c.client, c.dyn, namespace),
+		kind.Object,
 		0, // no resync: the watch keeps the cache current
 		cache.Indexers{cache.NamespaceIndex: cache.MetaNamespaceIndexFunc},
 	)
@@ -103,9 +105,59 @@ func (c *Connection) startWatch(key watchKey, namespace string) {
 		DeleteFunc: func(obj any) { src.onDelete(obj); c.signal(w) },
 	})
 	c.watches[key] = w
-	c.show(w)
+	if show {
+		c.show(w)
+	} else {
+		c.clock++
+		w.used = c.clock
+		w.active.Store(true)
+	}
 	go informer.Run(watchCtx.Done())
 	c.evict()
+}
+
+// Warm keeps a watch open for a kind in a namespace the window does not show,
+// as the pane on the other side of a split needs: it reads the cluster while
+// the window acts on the other pane. It reports whether the pool holds a watch
+// for that kind, which a kind the cluster does not serve does not get.
+func (c *Connection) Warm(kindName, namespace string) bool {
+	kind, ok := c.kindNamed(kindName)
+	if !ok {
+		return false
+	}
+	if kind.ClusterScoped {
+		namespace = ""
+	}
+	key := watchKey{kind: kindName, namespace: namespace}
+	if w, ok := c.watches[key]; ok {
+		c.clock++
+		w.used = c.clock
+		w.active.Store(true)
+		return true
+	}
+	c.startWatch(key, kind, namespace, false)
+	return true
+}
+
+// TakeOf returns what a watch the window does not show holds, and whether it
+// changed since the last call: the rows of a split pane's kind, which the pool
+// keeps current without making it the watch the window reads.
+func (c *Connection) TakeOf(kindName, namespace string) ([]model.Row, bool) {
+	w, ok := c.watches[watchKey{kind: kindName, namespace: namespace}]
+	if !ok {
+		return nil, false
+	}
+	c.clock++
+	w.used = c.clock
+	rows, changed := w.src.take(w.kind.Row)
+	if changed {
+		w.rows = rows
+	}
+	if !changed && !w.fresh {
+		return w.rows, false
+	}
+	w.fresh = false
+	return w.rows, true
 }
 
 // evict stops the least recently used watches while the pool is over its limit.

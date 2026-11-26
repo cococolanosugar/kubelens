@@ -32,7 +32,9 @@ type ServiceForwardSource interface {
 // starts another. There is one such tab, as there is one list of forwards.
 type forwardTab struct {
 	sessions []*forwardSession
-	list     ui.ListState
+	// side is the pane of a split window that opened the tab.
+	side string
+	list ui.ListState
 
 	// The form: what to forward, and where to listen. Empty means "the row
 	// chosen in the table", and a local port of zero "any free one". pod holds
@@ -76,6 +78,9 @@ type forwardOpened struct {
 }
 
 // tabLabel names the tab and counts what it holds, as the dock does.
+// paneSide is the pane of a split window that opened the tab.
+func (t *forwardTab) paneSide() string { return t.side }
+
 func (t *forwardTab) tabLabel() string {
 	live := 0
 	for _, session := range t.sessions {
@@ -259,7 +264,7 @@ func (s *State) openForward() *forwardTab {
 			return forward
 		}
 	}
-	tab := &forwardTab{}
+	tab := &forwardTab{side: s.paneSide()}
 	s.tabs = append(s.tabs, tab)
 	s.tab, s.dockOpen = len(s.tabs)-1, true
 	return tab

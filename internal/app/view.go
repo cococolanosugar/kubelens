@@ -52,16 +52,15 @@ func (s *State) View(c *ui.Context) {
 			ui.Row(c).Fill().Children(func() {
 				s.sidebar(c)
 				ui.Box(c).Width(1).FillHeight().Background(t.Border)
-				if s.detailOpen {
-					// The panel keeps its width while the table takes the rest.
-					// mygo v0.10.0 cannot make a Split's size its second pane's,
-					// so the panel is fixed until the framework is upgraded.
-					s.main(c)
-					ui.Box(c).Width(1).FillHeight().Background(t.Border)
-					s.detailPanel(c)
-				} else {
-					s.main(c)
+				if s.split {
+					// The divider between the panes moves with the pointer, and a
+					// double click puts the panes back at half the window.
+					ui.SplitPercent(c, &s.splitPct, func() { s.drawPane(c, 0) },
+						func() { s.drawPane(c, 1) }).Grow(1).FillHeight().SplitReset(50)
+					s.noteShare()
+					return
 				}
+				s.drawPane(c, s.paneActive)
 			})
 		}
 		switch {
@@ -80,6 +79,9 @@ func (s *State) View(c *ui.Context) {
 		ui.Divider(c)
 		s.statusBar(c)
 	})
+	// A press in the pane the window did not act on opened a dialog: the pane
+	// takes the window before the dialog draws, so the dialog is that pane's.
+	s.applyPendingPane()
 	s.dialogs(c)
 }
 
@@ -308,6 +310,13 @@ func (s *State) filterBar(c *ui.Context) {
 		})
 		return
 	}
+	if s.split {
+		// Half a window holds the choices a person scans with, and the rest in
+		// one menu: the bar of a pane is half the width it was made for, and a
+		// row of buttons wider than the pane would push it off the window.
+		s.compactFilterBar(c)
+		return
+	}
 	ui.Row(c).Padding(8, 12).Gap(10).AlignItems(ui.Center).Children(func() {
 		switch {
 		case s.clusterScoped():
@@ -395,6 +404,58 @@ func (s *State) filterBar(c *ui.Context) {
 				FontSize(11).TextColor(t.TextMuted)
 		}
 	})
+}
+
+// compactFilterBar is the bar of a pane in a split window: the namespace, the
+// filter and the count, and everything else in one menu, so the bar fits half a
+// window and the actions stay reachable.
+func (s *State) compactFilterBar(c *ui.Context) {
+	t := c.Theme()
+	ui.Row(c).Padding(6, 10).Gap(8).AlignItems(ui.Center).Children(func() {
+		switch {
+		case s.clusterScoped():
+			ui.Text(c, "cluster-wide").FontSize(12).TextColor(t.TextMuted)
+		case s.phase == phaseLive && len(s.nsOptions) > 1:
+			if ui.Select(c, &s.nsValue, s.nsOptions).Width(150).Label("Namespace").Changed() {
+				s.status = "namespace: " + s.namespaceLabel()
+			}
+		default:
+			ui.Text(c, s.namespaceLabel()).FontSize(12).TextColor(t.TextMuted)
+		}
+		filter := ui.SearchField(c, &s.query).Width(160).Label("Filter " + strings.ToLower(s.kind))
+		if s.focusFilter {
+			filter.Focus()
+			s.focusFilter = false
+		}
+		ui.MenuButton(c, "More", func(m *ui.Menu) { s.paneMoreMenu(m) })
+		ui.Spacer(c)
+		if s.phase == phaseLive && s.sel.Len() <= 1 {
+			ui.Text(c, fmt.Sprintf("%d/%d", len(s.shown), len(s.rows))).
+				FontSize(11).TextColor(t.TextMuted)
+		}
+	})
+}
+
+// paneMoreMenu is what a pane's bar keeps off its narrow width: the columns, the
+// actions of the kind shown, and the pages helm reads.
+func (s *State) paneMoreMenu(m *ui.Menu) {
+	live := s.phase == phaseLive
+	s.menuItem(m, "Create…", !live || s.kind == kindHelm, 0, 0, func(c *ui.Context) { s.openCreate() })
+	m.Submenu("Columns", func(sub *ui.Menu) { s.columnItems(sub) })
+	if s.kind == kindHelm {
+		s.menuItem(m, "Refresh", !live, 0, 0, func(c *ui.Context) { s.loadHelm(true) })
+		s.menuItem(m, "Install…", !live, 0, 0, func(c *ui.Context) { s.openInstall() })
+		s.menuItem(m, "Repositories…", !live, 0, 0, func(c *ui.Context) { s.openRepos() })
+	}
+	if s.kind == kube.KindPods {
+		s.menuItem(m, "Logs", !live, ui.Ctrl|ui.Shift, ui.KeyL, func(c *ui.Context) { s.openLogsSelected() })
+		s.menuItem(m, "Terminal", !live, 0, 0, func(c *ui.Context) { s.openTerminalSelected() })
+		s.menuItem(m, "Attach", !live, 0, 0, func(c *ui.Context) { s.openAttachSelected() })
+		s.menuItem(m, "Port forward…", !live, 0, 0, func(c *ui.Context) { s.openForwardSelected() })
+	}
+	if s.kind == kube.KindServices {
+		s.menuItem(m, "Port forward…", !live, 0, 0, func(c *ui.Context) { s.openForwardSelected() })
+	}
 }
 
 // columnsMenu lists the kind's columns with a check mark, which hides or shows

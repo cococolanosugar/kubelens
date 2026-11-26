@@ -37,6 +37,7 @@ Helm 的查找顺序：设置页里填的路径 → `KUBELENS_HELM` → `PATH` �
 
 - **侧栏 Catalog**：内置 10 种资源（Pods / Deployments / StatefulSets / DaemonSets / Jobs / CronJobs / Services / Ingresses / Nodes / Events），另外自动列出**集群自己定义的任何 CRD**（列名来自 `additionalPrinterColumns`，`priority>0` 的列默认隐藏，和 `kubectl -o wide` 一个口径）。
 - **标签页**：一个标签 = 一种资源 + 一个命名空间，各自记着自己的过滤、排序和详情；`Ctrl+T` 把键盘送进 Catalog 选新标签。
+- **分屏**：`Ctrl+\` 把窗口分成并排两个 pane，各看各的资源（也可以同一种资源两个过滤）；拖动中间的分隔条改比例，`Ctrl+Shift+1` / `Ctrl+Shift+2` 决定键盘和动作作用于哪边。
 - **过滤条**：名称/命名空间过滤、列设置、排序点表头；多选时这里换成批量操作条。
 - **Hotbar**：把常用资源+命名空间钉在底部，一键切过去。拖一条到另一条上就重排（拖到列表下方空白处放最后），顺序会记住；键盘用 `Alt+↑/↓`。
 - **详情面板**：Overview / YAML（只读）；Pod 与 Node 还有 **Metrics** 页（CPU / 内存 / 网络，可切 15m / 1h / 6h / 24h，Pod 图上画 requests 与 limits 参考线）。
@@ -55,6 +56,8 @@ Helm 的查找顺序：设置页里填的路径 → `KUBELENS_HELM` → `PATH` �
 |---|---|
 | `Ctrl+K` | 命令面板 |
 | `Ctrl+Tab` / `Ctrl+Shift+Tab`（或 `Ctrl+PageDown/PageUp`） | 下一个 / 上一个标签 |
+| `Ctrl+\` | 开分屏 / 合回一个 pane |
+| `Ctrl+Shift+1` / `Ctrl+Shift+2` | 左边 / 右边的 pane 接收键盘与动作 |
 | `Ctrl+1` … `Ctrl+9` | 跳到第 N 个标签 |
 | `Ctrl+T` | 键盘进 Catalog，选中哪种就开哪个标签 |
 | `Ctrl+W` | 关当前标签（窗口至少留一个） |
@@ -126,3 +129,5 @@ Helm 的查找顺序：设置页里填的路径 → `KUBELENS_HELM` → `PATH` �
 - 工具链用 mise：`mise install`；开发 `just dev`；校验 `just ci`（gofmt / go vet / mygo vet / 测试）；构建 `just build`。
 - 真集群测试要显式开关：`KUBELENS_CLUSTER=1 mise exec -- go test ./internal/app -run TestRealCluster -v`。
 - 安装包验收：`pwsh -File tools\verify-install.ps1`（装到临时目录、核对 exe/dll/注册表/快捷方式、跑自检、再卸载）。
+
+

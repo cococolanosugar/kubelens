@@ -15,6 +15,12 @@ type dockTab interface {
 	stop()
 }
 
+// sided is a dock tab that remembers which pane of a split window opened it, so
+// the dock says whose object a tab reads while the window shows two panes.
+type sided interface {
+	paneSide() string
+}
+
 // dockView is the bottom dock: a row of tabs over the tab shown. It spans the
 // window under the sidebar and the table, so a log is read without leaving the
 // pod it belongs to (docs/UI.md §3).
@@ -68,7 +74,16 @@ func (s *State) dockTabRow(c *ui.Context, i int, tab dockTab) {
 	}
 	row := ui.Row(c).Gap(8).AlignItems(ui.Center).Padding(3, 9).Radius(6).
 		Background(background).Children(func() {
-		ui.Text(c, tab.tabLabel()).FontSize(11).TextColor(ink).SingleLine().MaxWidth(280)
+		label := tab.tabLabel()
+		if s.split {
+			// Which pane the object was chosen in, while the window shows two:
+			// the dock reads what it was given, whichever pane the window acts
+			// on now.
+			if sd, ok := tab.(sided); ok && sd.paneSide() != "" {
+				label += " · " + sd.paneSide()
+			}
+		}
+		ui.Text(c, label).FontSize(11).TextColor(ink).SingleLine().MaxWidth(280)
 		if ui.Text(c, "×").FontSize(11).TextColor(t.TextMuted.Alpha(0.7)).
 			Tooltip("Close this tab").Clicked() {
 			s.closeTab(i)

@@ -34,6 +34,11 @@ type fakeSource struct {
 	rolloutErr error
 	rolledBack []int
 	pausedTo   []bool
+	// byKind is what a watch for another kind holds, for the pane on the other
+	// side of a split: the fake cluster serves the kinds a test gives it.
+	byKind map[string][]model.Row
+	// warmed are the (kind, namespace) watches the window asked to keep open.
+	warmed []string
 }
 
 // PodContainers answers the containers the test gave the source.
@@ -87,7 +92,25 @@ func (f *fakeSource) Take() ([]model.Row, bool) {
 		return nil, false
 	}
 	f.sent = true
+	if rows, ok := f.byKind[f.kind]; ok {
+		return rows, true
+	}
 	return f.rows, true
+}
+
+// TakeOf answers a split pane's kind from byKind.
+func (f *fakeSource) TakeOf(kind, namespace string) ([]model.Row, bool) {
+	rows, ok := f.byKind[kind]
+	if !ok {
+		return nil, false
+	}
+	return rows, true
+}
+
+// Warm records that the window asked this watch to stay open.
+func (f *fakeSource) Warm(kind, namespace string) bool {
+	f.warmed = append(f.warmed, kind+"/"+namespace)
+	return true
 }
 
 func (f *fakeSource) SetKind(kind string)    { f.kind = kind }

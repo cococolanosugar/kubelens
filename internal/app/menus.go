@@ -27,7 +27,12 @@ func (s *State) later(f func(c *ui.Context)) {
 
 // runPending runs what the menus chose, in the order they chose it. An action
 // may queue another, as a menu that opens a dialog whose button asks again.
+//
+// The pane a click landed in takes the window first: a menu opened on the right
+// pane queues what it chose, and it runs with that pane's tabs where the view
+// code reads them.
 func (s *State) runPending(c *ui.Context) {
+	s.applyPendingPane()
 	for len(s.queued) > 0 {
 		f := s.queued[0]
 		s.queued = s.queued[1:]

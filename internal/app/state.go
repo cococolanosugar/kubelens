@@ -56,6 +56,14 @@ type Source interface {
 	// Detail reads one object the watch holds, with its YAML, for the panel:
 	// called when the panel opens, not per frame.
 	Detail(namespace, name string) (model.Detail, bool)
+	// TakeOf returns what a watch the window does not show holds, for the pane
+	// on the other side of a split: it reads the cluster while the window acts
+	// on the other pane.
+	TakeOf(kind, namespace string) ([]model.Row, bool)
+	// Warm keeps a watch open for a kind and namespace the window does not
+	// show, so that pane reads the cluster too. It reports whether the kind is
+	// one the cluster serves.
+	Warm(kind, namespace string) bool
 	// Close stops the watch.
 	Close() error
 }
@@ -123,6 +131,25 @@ type State struct {
 	*viewState
 	views  []*viewState
 	tabIdx int
+
+	// The split: whether the window shows two panes, the share of the room
+	// the first one takes, the pane the window acts on, and the tabs of the
+	// pane it does not act on. The pane it acts on keeps its tabs in views
+	// above, so the view code reads them the way it always did.
+	split        bool
+	splitPct     float32
+	lastSplitPct float32
+	paneActive   int
+	panes        [2]paneState
+	// pendingPane is the pane a click landed in, made the active one between
+	// frames: a pane cannot change under a frame that is drawing it.
+	pendingPane int
+	// drawing is the pane this frame is drawing, which the tab strip and the
+	// table read to know which pane a click landed in.
+	drawing int
+	// paneRowSeen is the row each pane last had chosen, so a click on a row of
+	// the pane the window does not act on is noticed and that pane takes it.
+	paneRowSeen [2]int
 
 	// The resource kinds the sidebar catalogs, from the shipped table and what
 	// the cluster defines.
@@ -502,6 +529,9 @@ func newState(load func() ([]kube.Context, string, error), dial Fetcher) *State 
 	s.nsOptions = []string{allNamespaces}
 	s.views, s.tabIdx = newViews(), 0
 	s.viewState = s.views[0]
+	s.splitPct, s.lastSplitPct = 50, 50
+	s.pendingPane = -1
+	s.paneRowSeen = [2]int{-1, -1}
 	s.wireMenus(s.views[0])
 	s.contextList.Selected = &s.contextIdx
 	s.initKinds()
@@ -902,6 +932,9 @@ func (s *State) flush() {
 	if s.src != nil && s.kind != kindHelm && s.kind != kindClusterMetrics {
 		if rows, changed := s.src.Take(); changed {
 			s.rows, s.rowsDirty = rows, true
+			// A split pane showing the same kind and namespace reads what the
+			// window read: both panes then live, one watch behind them.
+			s.mirrorRows()
 			// A panel left open follows its pod as the cluster changes it.
 			s.refreshDetail()
 		}
@@ -1498,15 +1531,25 @@ func (s *State) hiddenFor(kind string) map[string]bool {
 func (s *State) columns() []ui.TableColumn {
 	kind, ns, showNS := s.kind, s.ns, s.showNamespaceColumn()
 	if s.tableColumns != nil && s.colCacheKind == kind && s.colCacheNS == ns &&
-		s.colCacheShowNS == showNS && s.colCacheGen == s.hiddenGen {
+		s.colCacheShowNS == showNS && s.colCacheGen == s.hiddenGen &&
+		s.colCacheSplit == s.split {
 		return s.tableColumns
 	}
 	defs := s.columnDefs()
 	hidden := s.hiddenFor(s.kind)
 	columns := make([]ui.TableColumn, 0, len(defs)+1)
+	// A split pane is half the room the columns were sized for: they take
+	// three fifths of their width there, so the table fits the pane instead of
+	// pushing the split past the edge of the window.
+	fit := func(w float32) float32 {
+		if !s.split {
+			return w
+		}
+		return w * 0.7
+	}
 	if showNS {
 		columns = append(columns, ui.TableColumn{
-			Title: "Namespace", ID: model.KeyNamespace, Width: 130, Sortable: true,
+			Title: "Namespace", ID: model.KeyNamespace, Width: fit(130), Sortable: true,
 		})
 	}
 	for _, def := range defs {
@@ -1516,7 +1559,7 @@ func (s *State) columns() []ui.TableColumn {
 		columns = append(columns, ui.TableColumn{
 			Title:    def.Title,
 			ID:       def.Key,
-			Width:    def.Width,
+			Width:    fit(def.Width),
 			MinWidth: def.MinWidth,
 			Align:    def.Align,
 			Sortable: true,
@@ -1524,6 +1567,7 @@ func (s *State) columns() []ui.TableColumn {
 	}
 	s.tableColumns, s.colCacheKind, s.colCacheNS = columns, kind, ns
 	s.colCacheShowNS, s.colCacheGen = showNS, s.hiddenGen
+	s.colCacheSplit = s.split
 	return columns
 }
 

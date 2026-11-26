@@ -88,6 +88,8 @@ func (w widgetScreen) close() error                  { return w.term.Close() }
 type termTab struct {
 	namespace string
 	pod       string
+	// side is the pane of a split window that opened the tab.
+	side string
 	// mode is what the tab does in the container: a shell of its own, or the
 	// program the container already runs.
 	mode termMode
@@ -112,6 +114,9 @@ type termTab struct {
 
 // tabLabel names the tab: the pod, the container when there is a choice of
 // more than one, and the command it runs.
+// paneSide is the pane of a split window that opened the tab.
+func (t *termTab) paneSide() string { return t.side }
+
 func (t *termTab) tabLabel() string {
 	label := "Terminal · " + t.pod
 	if t.mode == modeAttach {
@@ -312,7 +317,7 @@ func (s *State) openTermTab(namespace, pod string, mode termMode) {
 		s.status = "terminals need a live cluster"
 		return
 	}
-	tab := &termTab{namespace: namespace, pod: pod, mode: mode, command: defaultShell}
+	tab := &termTab{namespace: namespace, pod: pod, mode: mode, command: defaultShell, side: s.paneSide()}
 	s.tabs = append(s.tabs, tab)
 	s.tab, s.dockOpen = len(s.tabs)-1, true
 	s.startTerminal(tab, "", defaultShell)

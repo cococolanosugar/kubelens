@@ -41,6 +41,20 @@ func (s *State) shortcuts(c *ui.Context) {
 		s.reconnect()
 		return
 	}
+	// The split: Ctrl+\ opens the second pane or puts both panes back into one,
+	// and Ctrl+Shift+1/2 choose the pane the window acts on.
+	if c.Shortcut(ui.Ctrl, ui.KeyBackslash) {
+		s.toggleSplit()
+		return
+	}
+	if c.Shortcut(ui.Ctrl|ui.Shift, ui.Key1) {
+		s.activatePane(0)
+		return
+	}
+	if c.Shortcut(ui.Ctrl|ui.Shift, ui.Key2) {
+		s.activatePane(1)
+		return
+	}
 	// The hotbar's pins: Alt and an arrow moves the pin of the tab shown, the
 	// way dragging it over its neighbour does.
 	if c.Shortcut(ui.Alt, ui.KeyUp) {

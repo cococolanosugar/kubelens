@@ -54,6 +54,9 @@ type viewState struct {
 	colCacheNS     string
 	colCacheShowNS bool
 	colCacheGen    uint64
+	// colCacheSplit says whether the columns were fitted to a split pane: the
+	// widths are narrower in one.
+	colCacheSplit bool
 
 	// The detail panel on the right, open on one object of this tab.
 	detail     *model.Detail

@@ -229,6 +229,7 @@ func (s *State) viewTabBar(c *ui.Context) {
 			}
 			if ui.Button(c, "+").Width(24).Shrink(0).
 				Tooltip("Open a tab for the kind shown").Clicked() {
+				s.notePane(s.drawing)
 				s.openView(s.kind, allNamespaces)
 			}
 			ui.Spacer(c)
@@ -240,12 +241,16 @@ func (s *State) viewTabBar(c *ui.Context) {
 	}
 	switch {
 	case d.middle >= 0:
+		s.notePane(s.drawing)
 		s.closeView(d.middle)
 	case d.closing >= 0:
+		s.notePane(s.drawing)
 		s.closeView(d.closing)
 	case d.from >= 0 && d.to >= 0:
+		s.notePane(s.drawing)
 		s.moveTab(d.from, d.to)
 	case d.chosen >= 0:
+		s.notePane(s.drawing)
 		s.selectView(d.chosen)
 	}
 }

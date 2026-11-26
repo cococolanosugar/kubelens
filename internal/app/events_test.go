@@ -43,6 +43,18 @@ func (f *kindSource) Namespaces() []string { return []string{"default", "kube-sy
 func (f *kindSource) Synced() bool         { return true }
 func (f *kindSource) Close() error         { return nil }
 
+// TakeOf answers a split pane's kind, as the pool would.
+func (f *kindSource) TakeOf(kind, namespace string) ([]model.Row, bool) {
+	rows, ok := f.byKind[kind]
+	return rows, ok
+}
+
+// Warm reports that every kind this source serves can stay watched.
+func (f *kindSource) Warm(kind, namespace string) bool {
+	_, ok := f.byKind[kind]
+	return ok
+}
+
 func (f *kindSource) Detail(namespace, name string) (model.Detail, bool) {
 	for _, row := range f.byKind[f.kind] {
 		if row.Namespace != namespace || row.Name != name {

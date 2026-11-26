@@ -58,6 +58,8 @@ type LogSource interface {
 type logTab struct {
 	namespace string
 	pod       string
+	// side is the pane of a split window that opened the tab.
+	side string
 
 	containers []kube.Container
 	container  string // the container the controls show
@@ -164,6 +166,7 @@ func (s *State) openLogs(namespace, pod string) {
 	tab := &logTab{
 		namespace:  namespace,
 		pod:        pod,
+		side:       s.paneSide(),
 		follow:     true,
 		wrap:       true,
 		timestamps: true,
@@ -657,6 +660,9 @@ func (t *logTab) clear() {
 	t.lines, t.shown = nil, nil
 	t.first, t.scanned = 0, 0
 }
+
+// paneSide is the pane of a split window that opened the tab.
+func (t *logTab) paneSide() string { return t.side }
 
 // tabLabel names a tab in the dock: the pod it reads, the container when the pod
 // has more than one, and whether it reads the last run of it rather than the run

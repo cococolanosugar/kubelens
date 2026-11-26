@@ -112,6 +112,15 @@ func (s *State) useSettings(cfg store.Config) {
 	if ns := s.savedNS[s.active]; ns != "" {
 		s.nsValue, s.nsApplied = ns, ns
 	}
+	// The split the window was left with: the second pane opens with a tab of
+	// its own, the kind the window shows.
+	if cfg.SplitPct > 0 {
+		s.splitPct, s.lastSplitPct = cfg.SplitPct, cfg.SplitPct
+	}
+	if cfg.Split {
+		s.split = true
+		s.restoreSplit()
+	}
 }
 
 // settings is what the window hands the store after a change worth keeping.
@@ -125,6 +134,8 @@ func (s *State) settings() store.Config {
 		Onboarded:      s.onboarded,
 		Kubeconfigs:    append([]string(nil), s.kubeconfigs...),
 		RecentCommands: append([]string(nil), s.recentCommands...),
+		Split:          s.split,
+		SplitPct:       s.splitPct,
 	}
 	if len(s.pins) > 0 {
 		pins := make(map[string][]store.Pin, len(s.pins))
