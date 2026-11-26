@@ -28,6 +28,12 @@ type Detail struct {
 
 	// YAML is the object as the cluster holds it, for the read-only tab.
 	YAML string
+
+	// Paused and Revision describe a rollout, and are zero for every other
+	// kind: a Deployment's controller can be paused, and its pods are on a
+	// revision the controller counts.
+	Paused   bool
+	Revision int
 }
 
 // Label is one named value: a field of a kind, or one of an object's labels.

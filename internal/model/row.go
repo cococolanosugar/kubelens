@@ -113,6 +113,10 @@ type Row struct {
 	// Created is when the object was created, or for an event when it last
 	// happened: the Age column and its sort read it.
 	Created time.Time
+	// Paused says a workload's controller is paused, which the menu words as
+	// "resume" rather than "pause". It is not a column: the status column keeps
+	// saying what the workload does, and the detail panel says the rest.
+	Paused bool
 
 	// schema is the kind's cell layout, shared with every row of the kind.
 	schema *Schema

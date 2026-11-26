@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -190,10 +191,20 @@ func deploymentDetail(obj any) model.Detail {
 		{Name: "Strategy", Value: string(deployment.Spec.Strategy.Type)},
 		{Name: "Images", Value: orNone(images(deployment.Spec.Template.Spec.Containers))},
 	}
-	if revision := deployment.Annotations["deployment.kubernetes.io/revision"]; revision != "" {
-		fields = append(fields, model.Label{Name: "Revision", Value: revision})
+	revision := 0
+	if value := deployment.Annotations[revisionAnnotation]; value != "" {
+		fields = append(fields, model.Label{Name: "Revision", Value: value})
+		revision, _ = strconv.Atoi(value)
 	}
-	return detailOf(deployment, "Deployment", "apps/v1", deploymentStatus(deployment), fields)
+	if deployment.Spec.Paused {
+		// A paused rollout is not a status: the deployment is still available
+		// and progressing, it just stops making new pods until it resumes. It
+		// is said here, and the menu says what to do about it.
+		fields = append(fields, model.Label{Name: "Rollout", Value: "paused"})
+	}
+	detail := detailOf(deployment, "Deployment", "apps/v1", deploymentStatus(deployment), fields)
+	detail.Paused, detail.Revision = deployment.Spec.Paused, revision
+	return detail
 }
 
 func statefulSetDetail(obj any) model.Detail {

@@ -265,12 +265,14 @@ func deploymentRow(obj any) model.Row {
 	if !ok {
 		return model.Row{}
 	}
-	return rowOf(DeploymentsSchema, deployment, deploymentStatus(deployment), deployment.CreationTimestamp.Time,
+	row := rowOf(DeploymentsSchema, deployment, deploymentStatus(deployment), deployment.CreationTimestamp.Time,
 		fmt.Sprintf("%d/%d", deployment.Status.ReadyReplicas, replicas(deployment.Spec.Replicas)),
 		fmt.Sprint(deployment.Status.UpdatedReplicas),
 		fmt.Sprint(deployment.Status.AvailableReplicas),
 		images(deployment.Spec.Template.Spec.Containers),
 	)
+	row.Paused = deployment.Spec.Paused
+	return row
 }
 
 // deploymentStatus names how a deployment stands, from the conditions the
