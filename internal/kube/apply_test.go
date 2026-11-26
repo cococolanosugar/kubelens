@@ -116,3 +116,33 @@ func TestClusterScopedKindsApplyWithoutANamespace(t *testing.T) {
 		t.Fatalf("apply a node: %v", err)
 	}
 }
+
+// TestAnApplyLeavesTheVersionOut: an apply writes fields, not a version. A
+// resourceVersion carried from an older read would make the cluster refuse the
+// write as stale, and the freshness check is what notices that, not the write.
+func TestAnApplyLeavesTheVersionOut(t *testing.T) {
+	conn, fake := applyTestConnection(t)
+	object := applyTestObject("api")
+	object["metadata"].(map[string]any)["resourceVersion"] = "12345"
+	pods, _ := KindResource(KindPods)
+
+	applied, err := conn.Apply(context.Background(), ApplyOptions{
+		Resource: pods, Namespace: "default", Object: object,
+	})
+	if err != nil {
+		t.Fatalf("apply: %v", err)
+	}
+	if version, _, _ := unstructured.NestedString(applied, "metadata", "resourceVersion"); version != "" {
+		t.Errorf("the write carried resourceVersion %q, want none", version)
+	}
+	actions := fake.Actions()
+	patch := actions[len(actions)-1].(k8stesting.PatchActionImpl)
+	sent := map[string]any{}
+	if err := json.Unmarshal(patch.GetPatch(), &sent); err != nil {
+		t.Fatalf("the patch is not JSON: %v", err)
+	}
+	metadata, _ := sent["metadata"].(map[string]any)
+	if _, ok := metadata["resourceVersion"]; ok {
+		t.Errorf("the sent object carries a resourceVersion: %v", metadata)
+	}
+}

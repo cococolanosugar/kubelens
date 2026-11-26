@@ -61,6 +61,13 @@ func (c *Connection) Apply(ctx context.Context, o ApplyOptions) (map[string]any,
 	if o.Resource.Resource == "" {
 		return nil, fmt.Errorf("apply %s: nothing says where the object goes", name)
 	}
+	// An apply writes fields, not a version. A resourceVersion the object
+	// carried from an older read would make the cluster refuse the write as
+	// stale (status alone moves it), while what changed since that read is the
+	// freshness check's to notice, and the merge's to reconcile.
+	if metadata, ok := object.Object["metadata"].(map[string]any); ok {
+		delete(metadata, "resourceVersion")
+	}
 	options := metav1.ApplyOptions{FieldManager: applyFieldManager}
 	if o.Force {
 		options.Force = true
