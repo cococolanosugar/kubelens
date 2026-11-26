@@ -5,6 +5,7 @@ import (
 	"os"
 	"sort"
 
+	"github.com/xushc/kubelens/internal/kube"
 	"github.com/xushc/kubelens/internal/metrics"
 	"github.com/xushc/kubelens/internal/store"
 )
@@ -16,6 +17,17 @@ import (
 // Nothing here may fail: a settings file that is old, partial or gone is a
 // window that starts with less memory than it had, not one that cannot open.
 func (s *State) useSettings(cfg store.Config) {
+	// The kubeconfig files come first: every context below is read from them.
+	// A list the window kept makes it read what it read last run, rather than
+	// whatever the environment named.
+	if len(cfg.Kubeconfigs) > 0 {
+		s.kubeconfigs = append([]string(nil), cfg.Kubeconfigs...)
+		kube.UseKubeconfigs(s.kubeconfigs)
+		s.kubeProblems = kube.KubeconfigProblems(s.kubeconfigs)
+		if s.loader != nil {
+			s.reload(s.loader)
+		}
+	}
 	if len(cfg.Pins) > 0 {
 		pins := make(map[string][]Pin, len(cfg.Pins))
 		for ctx, list := range cfg.Pins {
@@ -98,6 +110,7 @@ func (s *State) settings() store.Config {
 		PrometheusURL: s.prometheus,
 		HelmBin:       s.helmPath,
 		Onboarded:     s.onboarded,
+		Kubeconfigs:   append([]string(nil), s.kubeconfigs...),
 	}
 	if len(s.pins) > 0 {
 		pins := make(map[string][]store.Pin, len(s.pins))

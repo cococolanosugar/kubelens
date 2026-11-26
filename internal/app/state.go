@@ -148,6 +148,14 @@ type State struct {
 	// configPath is where those settings are kept, which the settings page
 	// names so a person can find the file behind it.
 	configPath string
+	// The kubeconfig files the window reads, in the order it reads them, as the
+	// settings page lists them; loader reads the context list again after a
+	// change, so a path added takes effect without a restart.
+	kubeconfigs  []string
+	kubeNew      string
+	kubeProblems []string
+	kubeErr      string
+	loader       func() ([]kube.Context, string, error)
 
 	// The Helm releases of the cluster: helm runs on demand rather than watching
 	// the cluster, so a tab reads them when it comes forward and after a change,
@@ -452,6 +460,7 @@ func newState(load func() ([]kube.Context, string, error), dial Fetcher) *State 
 	s.wireMenus(s.views[0])
 	s.contextList.Selected = &s.contextIdx
 	s.initKinds()
+	s.loader = load
 	s.reload(load)
 	return s
 }

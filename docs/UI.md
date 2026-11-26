@@ -207,7 +207,9 @@ Clusters                          ← 集群列表（侧栏顶部）
 标题栏右侧 `Settings` 与快捷键都打开这一页，页面是盖在窗口上的模态，内容可滚动：
 
 - **METRICS**：Prometheus 地址（可编辑）+ `Test connection`（后台发一次 `vector(1)` 范围查询，成功/失败的原话都显示在页面上）+ `Save`（保存后立即生效，并写进配置文件）。`Test connection` 不会保存。
+- **HELM**：helm 可执行文件路径（留空则按「设置 → `KUBELENS_HELM` → PATH → mise 安装目录」查找）+ `Save` + `Find it again`。
 - **CLUSTER**：当前 context、命名空间、连接状态（只读展示）。
+- **KUBECONFIG**：窗口读取的 kubeconfig 文件清单，按顺序读，**先出现的文件里同名 context 胜出**（与 kubectl 读 `KUBECONFIG` 的合并语义一致）；每行可 `↑`/`↓` 调整顺序、`×` 移除，底部输入框 + `Add` 追加；留空表示用本机默认（`~/.kube/config`，或启动时的 `KUBECONFIG`）。改动立即生效：重新读 context 列表，并重新连接原来那个 context（清单里还有它时）。读不到的文件会逐条列出原因（不存在 / 是目录），其余照常加载——client-go 会跳过读不了的文件，窗口不隐瞒这一点。
 - **FILES**：配置文件绝对路径、`Copy the path`、`Reset what it keeps`（把 Hotbar、隐藏列、地址恢复默认，文件保留）；并说明 `KUBELENS_CONFIG` / `KUBELENS_PROMETHEUS` 可对单次运行覆盖。
 - **LOGS**：日志目录绝对路径、`Open the log folder`（交给系统文件管理器）、`Copy the path`；说明 `kubelens.log` 存窗口显示过的错误，`crash-<时间>.log` 是每次绘制失败的报告（见 §4.15）。
 - **KEYS**：窗口认识的快捷键一览（见 §6.1）。
@@ -215,7 +217,7 @@ Clusters                          ← 集群列表（侧栏顶部）
 
 关闭页面（`Close` / `Esc` / 点外部）不保存草稿：下次打开从已保存的值开始。
 
-尚未做（M4 之后打磨）：kubeconfig 多路径、默认 context/命名空间、外观（跟随系统/深/浅、密度、半透明）、watch 重连策略、更新检查。
+尚未做（M4 之后打磨）：默认 context/命名空间、外观（跟随系统/深/浅、密度、半透明）、watch 重连策略、更新检查。
 
 ### 4.14 首次启动引导
 配置里没有 `onboarded` 标记时，第一帧就在窗口上盖一张欢迎页：

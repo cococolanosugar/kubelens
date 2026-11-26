@@ -233,6 +233,9 @@ func (s *State) settingsBody(c *ui.Context) {
 		FontSize(11).TextColor(t.TextMuted).MaxWidth(480)
 
 	ui.Divider(c)
+	s.kubeconfigSection(c)
+
+	ui.Divider(c)
 	s.pageSection(c, "FILES")
 	path := s.configPath
 	if path == "" {
