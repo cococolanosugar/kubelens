@@ -290,24 +290,18 @@ func helmRowsOf(releases []helm.Release, nsValue string) []model.Row {
 	return rows
 }
 
+// helmSchema is the cells of a release's row: its age, then what the release
+// says of itself.
+var helmSchema = model.NewSchema(model.KeyAge, model.KeyRevision, model.KeyChart, model.KeyAppVersion)
+
 // helmRowOf is one release as its table shows it.
 func helmRowOf(release helm.Release) model.Row {
-	values := map[string]string{
-		model.KeyName:       release.Name,
-		model.KeyNamespace:  release.Namespace,
-		model.KeyStatus:     release.Status,
-		model.KeyRevision:   strconv.Itoa(release.Revision),
-		model.KeyChart:      release.Chart,
-		model.KeyAppVersion: release.AppVersion,
-		model.KeyAge:        helmAge(release.Updated),
-	}
-	return model.Row{
-		Namespace: release.Namespace,
-		Name:      release.Name,
-		Status:    release.Status,
-		Created:   release.Updated,
-		Values:    values,
-	}
+	return model.NewRow(helmSchema, release.Namespace, release.Name, release.Status, release.Updated,
+		helmAge(release.Updated),
+		strconv.Itoa(release.Revision),
+		release.Chart,
+		release.AppVersion,
+	)
 }
 
 // helmRowsChanged reports whether the rows of a Helm tab differ from the ones it

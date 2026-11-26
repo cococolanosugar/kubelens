@@ -595,11 +595,13 @@ Events 标签 ─► 表格（按最后发生时间倒序）
 
 | 项目 | 实测 | 说明 |
 |---|---|---|
-| 1 万行首帧 | **19 ms** | 含布局与绘制；只有可见行进绘制 |
-| 排序（点表头） | 名字 1.7 / 命名空间 3.2 / 状态 4.2 / Ready 5.8 / 重启 2.1 / 年龄 4.3 ms | 一次性，不在帧路径上 |
-| 过滤（逐键输入） | 平均 **1.2 ms**，最差 4.2 ms | 每次键击一次全表过滤 + 排序 |
-| 滚动 1000 帧 | p50 **4.01** / p95 7.38 / p99 10.31 / 最差 **12.80** ms，超过 16 ms 的帧 **0** | 1000 帧全部重绘（用帧指纹确认不是空转） |
-| 行内存 | **1087 B/行**（1 万行 ≈ 10.6 MiB） | `Row` 带一个 7 项 `map[string]string` |
+| 1 万行首帧 | **19–20 ms** | 含布局与绘制；只有可见行进绘制 |
+| 排序（点表头） | 名字 1.1 / 命名空间 3.6 / 状态 3.2 / Ready 5.9 / 重启 2.7 / 年龄 5.2 ms | 一次性，不在帧路径上 |
+| 过滤（逐键输入） | 平均 **1.2 ms**，最差 3.6 ms | 每次键击一次全表过滤 + 排序 |
+| 滚动 1000 帧 | p50 **4.00** / p95 7.50 / p99 9.71 / 最差 **11.41** ms，超过 16 ms 的帧 **0** | 1000 帧全部重绘（用帧指纹确认不是空转） |
+| 行内存（v1.1 前） | **465 B/行**（1 万行 ≈ 4.5 MiB） | `Row` 带一个 7 项 `map[string]string`，name/namespace/status 还各存两遍 |
+| 行内存（v1.1 后） | **212 B/行**（1 万行 ≈ 2.1 MiB） | 单元格按 kind 的 `Schema` 排成 `[]string`，共享部分只存字段 |
+| 表格 + 一帧的堆 | 1102 → **867 B/行** | 其中 518 B/行是 1440×900 的帧缓冲，不是行 |
 | watch → 表格 | **5–6 ms**（建一个 Pod 到行出现，三次） | 200 个 Pod 同时出现：表格 8.9 s 内到齐（瓶颈在调度），单帧 flush 最慢 **2.2 ms** |
 | 工作集 | 连上集群 **95.5 MB**；无集群（空 kubeconfig）**90.9 MB** | 差 4.6 MB 是 client-go + discovery + 缓存行 |
 | GOGC 20 / 50 | 95.8 / 95.9 MB | 调 GC 没用：内存是常驻结构，不是垃圾 |
@@ -609,7 +611,8 @@ Events 标签 ─► 表格（按最后发生时间倒序）
 - **十万行以内不需要为性能改架构**。排序与过滤都在「变脏才做」的路径上（`State.refresh` 按 `rowsDirty`/query/sort 记账），视图每帧只画可见行。
 - 视图里唯一的每帧分配是表格列切片，已改为按 `(kind, namespace, 隐藏列代数)` 缓存（`State.columns`），并有测试盯着「同一张表不许建两次」。
 - 剩余 4.5 MB 余量不建议再挤：后备缓冲 19.8 MB 是 GPU 表面的固有开销，调 GOGC 无效。要再降只能动 mygo 的渲染层，不属于本项目范围。
-- 要省行内存得把 `Row.Values` 从 map 换成紧凑结构（估 1087 B → 500 B 上下），但那是把行模型拆开重写，收益（1 万行 10.6 MB → 5 MB）在 100 MB 预算内不急，列为 v1.1 选项。
+- **行内存已按 v1.1 的重写落地**：`Row` 不再带 map，单元格按 `model.Schema` 的顺序存在 `[]string` 里；`name`/`namespace`/`status` 只存字段，`Value` 先答这三个再查 schema。一行 465 → **212 B**（−54%），排序与滚动帧时间持平或更好。
+- **量法本身要小心**：把「只建行」的内存测量塞进 `TestTenThousandCosts` 开头时，滚动最差帧从 11.4 ms 变成 17.0 ms（可复现）——那是这段测量自己的分配历史改了后面帧的堆布局，不是行结构变慢。所以它现在是独立的 `TestTenThousandRowBytes`，两个测试互不影响。
 
 ### 10.2 M4 实测：包体的构成（37.0 MB 到不了 30 MB 的原因）
 
@@ -702,7 +705,7 @@ Events 标签 ─► 表格（按最后发生时间倒序）
 - [x] Service 的 port-forward：client-go 只能连 Pod，所以先读 service 的 selector、挑一个 Running 且 Ready 的 Pod，再把 service port（按号或按名）解析到该 Pod 的容器端口（`targetPort` 是名字时在容器端口定义里查）。Pod 没匹配、没就绪、端口是 UDP 都给明确原话；Dock 里显示 `svc ns/name:port` 并注明 `via pod …`
 - [x] Node cordon / uncordon：patch `spec.unschedulable`，对话框按当前状态只说一个方向，状态栏与表格状态（`Ready,SchedulingDisabled`）跟着 watch 变；真集群上对 `desktop-control-plane` cordon 再 uncordon，测试用 cleanup 保证一定恢复
 - [x] Attach 到运行中的容器：`remotecommand` 的 attach 子资源（无 TTY，stdout/stderr 合流），Dock 标签 `Attach · pod/container`；没有命令输入框，Detach 只丢流不结束容器（真集群验：Detach 后容器仍 Running、日志继续增长）
-- [ ] 行内存减半（`Row.Values` 从 map 换成紧凑结构，1 万行 10.6 MB → ~5 MB）
+- [x] 行内存减半：`Row` 的 `map[string]string` 换成按 kind `Schema` 排列的 `[]string` + 共享字段，465 → **212 B/行**（1 万行 4.5 → 2.1 MiB），排序/过滤/滚动帧时间持平或更好（§10.1）
 - [ ] 包体 30 MB（可选，§10.2）
 - 边界：chart 仓库管理不进 v1.1（v1.2）；Helm 表格没有 watch，靠切标签/Refresh/操作后刷新；Service 转发只走 TCP（kubectl 同样只支持 TCP）
 

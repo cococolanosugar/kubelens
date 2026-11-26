@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/xushc/kubelens/internal/kube"
 	"github.com/xushc/kubelens/internal/model"
@@ -117,11 +118,8 @@ func TestAServiceForwardThatFailedSaysWhy(t *testing.T) {
 func TestTheServiceRowOpensTheForwardForm(t *testing.T) {
 	s, _ := testServiceForwardState(t)
 	s.kind = kube.KindServices
-	s.rows = []model.Row{{
-		Namespace: "default",
-		Name:      "web",
-		Values:    map[string]string{model.KeyPorts: "80/TCP,443/TCP"},
-	}}
+	s.rows = []model.Row{model.NewRowOf("default", "web", "", time.Now(),
+		map[string]string{model.KeyPorts: "80/TCP,443/TCP"})}
 	s.shown = s.rows
 	s.rowIdx = 0
 	s.openForwardSelected()

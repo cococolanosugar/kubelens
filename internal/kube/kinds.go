@@ -215,20 +215,30 @@ func (podListWatch) IsWatchListSemanticsUnSupported() bool { return true }
 
 // ── Rows ─────────────────────────────────────────────────────────────────
 
-// rowOf fills the parts every kind's row shares. created is when the object
-// came to be, or for an event when it last happened.
-func rowOf(object metav1.Object, status string, created time.Time, values map[string]string) model.Row {
-	values[model.KeyName] = object.GetName()
-	values[model.KeyNamespace] = object.GetNamespace()
-	values[model.KeyStatus] = status
-	values[model.KeyAge] = ageOf(created)
-	return model.Row{
-		Namespace: object.GetNamespace(),
-		Name:      object.GetName(),
-		Status:    status,
-		Values:    values,
-		Created:   created,
-	}
+// Each kind's rows carry the same cells in the same order, so one schema holds
+// that order for every row of the kind and a row keeps only its values.
+var (
+	PodsSchema         = model.NewSchema(model.KeyAge, model.KeyReady, model.KeyRestarts, model.KeyNode)
+	DeploymentsSchema  = model.NewSchema(model.KeyAge, model.KeyReadyReplicas, model.KeyUpToDate, model.KeyAvailable, model.KeyImages)
+	StatefulSetsSchema = model.NewSchema(model.KeyAge, model.KeyReadyReplicas, model.KeyCurrent, model.KeyImages)
+	DaemonSetsSchema   = model.NewSchema(model.KeyAge, model.KeyDesired, model.KeyCurrent, model.KeyReadyReplicas, model.KeyUpToDate, model.KeyAvailable, model.KeyImages)
+	JobsSchema         = model.NewSchema(model.KeyAge, model.KeyCompletions, model.KeyDuration, model.KeyImages)
+	CronJobsSchema     = model.NewSchema(model.KeyAge, model.KeySchedule, model.KeySuspend, model.KeyActive, model.KeyLastSchedule)
+	ServicesSchema     = model.NewSchema(model.KeyAge, model.KeyType, model.KeyClusterIP, model.KeyExternalIP, model.KeyPorts)
+	IngressesSchema    = model.NewSchema(model.KeyAge, model.KeyClass, model.KeyHosts, model.KeyAddress)
+	NodesSchema        = model.NewSchema(model.KeyAge, model.KeyRoles, model.KeyVersion, model.KeyInternalIP)
+	EventsSchema       = model.NewSchema(model.KeyAge, model.KeyReason, model.KeyObject, model.KeyCount, model.KeyMessage,
+		model.KeyLastSeen, model.KeyObjectKind, model.KeyObjectAPI, model.KeyObjectName, model.KeyObjectNamespace)
+)
+
+// rowOf fills the parts every kind's row shares, and the age cell each schema
+// opens with. created is when the object came to be, or for an event when it
+// last happened.
+func rowOf(schema *model.Schema, object metav1.Object, status string, created time.Time, cells ...string) model.Row {
+	all := make([]string, 0, len(cells)+1)
+	all = append(all, ageOf(created))
+	all = append(all, cells...)
+	return model.NewRow(schema, object.GetNamespace(), object.GetName(), status, created, all...)
 }
 
 // replicas reads a workload's wanted replicas, one when it says nothing, as
@@ -255,12 +265,12 @@ func deploymentRow(obj any) model.Row {
 	if !ok {
 		return model.Row{}
 	}
-	return rowOf(deployment, deploymentStatus(deployment), deployment.CreationTimestamp.Time, map[string]string{
-		model.KeyReadyReplicas: fmt.Sprintf("%d/%d", deployment.Status.ReadyReplicas, replicas(deployment.Spec.Replicas)),
-		model.KeyUpToDate:      fmt.Sprint(deployment.Status.UpdatedReplicas),
-		model.KeyAvailable:     fmt.Sprint(deployment.Status.AvailableReplicas),
-		model.KeyImages:        images(deployment.Spec.Template.Spec.Containers),
-	})
+	return rowOf(DeploymentsSchema, deployment, deploymentStatus(deployment), deployment.CreationTimestamp.Time,
+		fmt.Sprintf("%d/%d", deployment.Status.ReadyReplicas, replicas(deployment.Spec.Replicas)),
+		fmt.Sprint(deployment.Status.UpdatedReplicas),
+		fmt.Sprint(deployment.Status.AvailableReplicas),
+		images(deployment.Spec.Template.Spec.Containers),
+	)
 }
 
 // deploymentStatus names how a deployment stands, from the conditions the
@@ -297,11 +307,11 @@ func statefulSetRow(obj any) model.Row {
 	case set.Status.ReadyReplicas < want:
 		status = "NotReady"
 	}
-	return rowOf(set, status, set.CreationTimestamp.Time, map[string]string{
-		model.KeyReadyReplicas: fmt.Sprintf("%d/%d", set.Status.ReadyReplicas, want),
-		model.KeyCurrent:       fmt.Sprint(set.Status.CurrentReplicas),
-		model.KeyImages:        images(set.Spec.Template.Spec.Containers),
-	})
+	return rowOf(StatefulSetsSchema, set, status, set.CreationTimestamp.Time,
+		fmt.Sprintf("%d/%d", set.Status.ReadyReplicas, want),
+		fmt.Sprint(set.Status.CurrentReplicas),
+		images(set.Spec.Template.Spec.Containers),
+	)
 }
 
 func daemonSetRow(obj any) model.Row {
@@ -317,14 +327,14 @@ func daemonSetRow(obj any) model.Row {
 	case set.Status.NumberReady < desired:
 		status = "NotReady"
 	}
-	return rowOf(set, status, set.CreationTimestamp.Time, map[string]string{
-		model.KeyDesired:       fmt.Sprint(desired),
-		model.KeyCurrent:       fmt.Sprint(set.Status.CurrentNumberScheduled),
-		model.KeyReadyReplicas: fmt.Sprintf("%d/%d", set.Status.NumberReady, desired),
-		model.KeyUpToDate:      fmt.Sprint(set.Status.UpdatedNumberScheduled),
-		model.KeyAvailable:     fmt.Sprint(set.Status.NumberAvailable),
-		model.KeyImages:        images(set.Spec.Template.Spec.Containers),
-	})
+	return rowOf(DaemonSetsSchema, set, status, set.CreationTimestamp.Time,
+		fmt.Sprint(desired),
+		fmt.Sprint(set.Status.CurrentNumberScheduled),
+		fmt.Sprintf("%d/%d", set.Status.NumberReady, desired),
+		fmt.Sprint(set.Status.UpdatedNumberScheduled),
+		fmt.Sprint(set.Status.NumberAvailable),
+		images(set.Spec.Template.Spec.Containers),
+	)
 }
 
 func jobRow(obj any) model.Row {
@@ -336,11 +346,11 @@ func jobRow(obj any) model.Row {
 	if job.Spec.Completions != nil {
 		want = *job.Spec.Completions
 	}
-	return rowOf(job, jobStatus(job), job.CreationTimestamp.Time, map[string]string{
-		model.KeyCompletions: fmt.Sprintf("%d/%d", job.Status.Succeeded, want),
-		model.KeyDuration:    jobDuration(job),
-		model.KeyImages:      images(job.Spec.Template.Spec.Containers),
-	})
+	return rowOf(JobsSchema, job, jobStatus(job), job.CreationTimestamp.Time,
+		fmt.Sprintf("%d/%d", job.Status.Succeeded, want),
+		jobDuration(job),
+		images(job.Spec.Template.Spec.Containers),
+	)
 }
 
 // jobStatus names how a job stands: its conditions first, as they are the
@@ -391,12 +401,12 @@ func cronJobRow(obj any) model.Row {
 	case len(job.Status.Active) == 0:
 		status = "Idle"
 	}
-	return rowOf(job, status, job.CreationTimestamp.Time, map[string]string{
-		model.KeySchedule:     job.Spec.Schedule,
-		model.KeySuspend:      fmt.Sprint(suspended),
-		model.KeyActive:       fmt.Sprint(len(job.Status.Active)),
-		model.KeyLastSchedule: last,
-	})
+	return rowOf(CronJobsSchema, job, status, job.CreationTimestamp.Time,
+		job.Spec.Schedule,
+		fmt.Sprint(suspended),
+		fmt.Sprint(len(job.Status.Active)),
+		last,
+	)
 }
 
 func serviceRow(obj any) model.Row {
@@ -408,12 +418,12 @@ func serviceRow(obj any) model.Row {
 	if clusterIP == "" {
 		clusterIP = "<none>"
 	}
-	return rowOf(service, string(service.Spec.Type), service.CreationTimestamp.Time, map[string]string{
-		model.KeyType:       string(service.Spec.Type),
-		model.KeyClusterIP:  clusterIP,
-		model.KeyExternalIP: externalAddresses(service),
-		model.KeyPorts:      servicePorts(service.Spec.Ports),
-	})
+	return rowOf(ServicesSchema, service, string(service.Spec.Type), service.CreationTimestamp.Time,
+		string(service.Spec.Type),
+		clusterIP,
+		externalAddresses(service),
+		servicePorts(service.Spec.Ports),
+	)
 }
 
 // externalAddresses lists what a service is reachable at from outside.
@@ -459,11 +469,11 @@ func ingressRow(obj any) model.Row {
 	if class == "" {
 		class = "<none>"
 	}
-	return rowOf(ingress, ingressClass(ingress), ingress.CreationTimestamp.Time, map[string]string{
-		model.KeyClass:   class,
-		model.KeyHosts:   ingressHosts(ingress),
-		model.KeyAddress: ingressAddress(ingress),
-	})
+	return rowOf(IngressesSchema, ingress, ingressClass(ingress), ingress.CreationTimestamp.Time,
+		class,
+		ingressHosts(ingress),
+		ingressAddress(ingress),
+	)
 }
 
 // ingressClass reads the class an ingress names, in the new field or the old
@@ -514,11 +524,11 @@ func nodeRow(obj any) model.Row {
 	if !ok {
 		return model.Row{}
 	}
-	return rowOf(node, nodeStatus(node), node.CreationTimestamp.Time, map[string]string{
-		model.KeyRoles:      nodeRoles(node),
-		model.KeyVersion:    node.Status.NodeInfo.KubeletVersion,
-		model.KeyInternalIP: nodeAddress(node, corev1.NodeInternalIP),
-	})
+	return rowOf(NodesSchema, node, nodeStatus(node), node.CreationTimestamp.Time,
+		nodeRoles(node),
+		node.Status.NodeInfo.KubeletVersion,
+		nodeAddress(node, corev1.NodeInternalIP),
+	)
 }
 
 // nodeStatus names a node's readiness, and says when it is cordoned, as
@@ -573,17 +583,17 @@ func eventRow(obj any) model.Row {
 		return model.Row{}
 	}
 	last := eventTime(event)
-	return rowOf(event, event.Type, last, map[string]string{
-		model.KeyReason:          event.Reason,
-		model.KeyObject:          event.InvolvedObject.Kind + "/" + event.InvolvedObject.Name,
-		model.KeyCount:           fmt.Sprint(event.Count),
-		model.KeyMessage:         event.Message,
-		model.KeyLastSeen:        ageOf(last),
-		model.KeyObjectKind:      event.InvolvedObject.Kind,
-		model.KeyObjectAPI:       event.InvolvedObject.APIVersion,
-		model.KeyObjectName:      event.InvolvedObject.Name,
-		model.KeyObjectNamespace: event.InvolvedObject.Namespace,
-	})
+	return rowOf(EventsSchema, event, event.Type, last,
+		event.Reason,
+		event.InvolvedObject.Kind+"/"+event.InvolvedObject.Name,
+		fmt.Sprint(event.Count),
+		event.Message,
+		ageOf(last),
+		event.InvolvedObject.Kind,
+		event.InvolvedObject.APIVersion,
+		event.InvolvedObject.Name,
+		event.InvolvedObject.Namespace,
+	)
 }
 
 // eventTime is when an event last happened: the fields differ between events

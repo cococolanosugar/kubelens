@@ -327,31 +327,49 @@ func uniqueKindName(name, group string, taken map[string]bool) string {
 // dynamicRow reads a table row of a cluster-defined kind: the values its
 // printer columns point at, and the parts every row shares.
 func dynamicRow(columns []Column) func(any) model.Row {
+	keys := dynamicCellKeys(columns)
+	schema := model.NewSchema(keys...)
 	return func(obj any) model.Row {
 		object, ok := obj.(*unstructured.Unstructured)
 		if !ok {
 			return model.Row{}
 		}
 		created := object.GetCreationTimestamp().Time
-		row := model.Row{
-			Namespace: object.GetNamespace(),
-			Name:      object.GetName(),
-			Created:   created,
-			Values:    make(map[string]string, len(columns)+2),
-		}
-		row.Values[model.KeyName] = row.Name
-		row.Values[model.KeyNamespace] = row.Namespace
-		row.Values[model.KeyAge] = ageOf(created)
+		status := ""
+		cells := make([]string, 0, len(keys))
+		cells = append(cells, ageOf(created))
 		for _, column := range columns {
 			key := column.Key()
 			value := cellOf(object, column)
-			row.Values[key] = value
-			if key == model.KeyStatus && row.Status == "" {
-				row.Status = value
+			switch key {
+			case model.KeyName, model.KeyNamespace, model.KeyAge:
+				// The row's own fields answer these.
+			case model.KeyStatus:
+				if status == "" {
+					status = value
+				}
+			default:
+				cells = append(cells, value)
 			}
 		}
-		return row
+		return model.NewRow(schema, object.GetNamespace(), object.GetName(), status, created, cells...)
 	}
+}
+
+// dynamicCellKeys is the cell layout of a cluster-defined kind: its age, then
+// the columns of its definition, minus the ones every row answers itself.
+func dynamicCellKeys(columns []Column) []string {
+	keys := make([]string, 0, len(columns)+1)
+	keys = append(keys, model.KeyAge)
+	for _, column := range columns {
+		switch key := column.Key(); key {
+		case model.KeyName, model.KeyNamespace, model.KeyAge, model.KeyStatus:
+			continue
+		default:
+			keys = append(keys, key)
+		}
+	}
+	return keys
 }
 
 // dynamicDetail reads the panel of a cluster-defined kind: what its columns say

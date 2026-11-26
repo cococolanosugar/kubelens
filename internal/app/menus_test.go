@@ -100,15 +100,8 @@ func TestWorkloadRowMenuOffersScaleAndRestart(t *testing.T) {
 	// The fake cluster answers a deployment's rows, which the kind's columns
 	// read: a workload has no logs and no terminal, and does scale and roll.
 	src := d.last()
-	src.rows = []model.Row{{
-		Namespace: "default", Name: "web",
-		Status:  "Available",
-		Created: time.Now().Add(-48 * time.Hour),
-		Values: map[string]string{
-			model.KeyName: "web", model.KeyNamespace: "default", model.KeyStatus: "Available",
-			model.KeyReadyReplicas: "1/1", model.KeyAge: "2d",
-		},
-	}}
+	src.rows = []model.Row{model.NewRowOf("default", "web", "Available", time.Now().Add(-48*time.Hour),
+		map[string]string{model.KeyReadyReplicas: "1/1", model.KeyAge: "2d"})}
 	src.sent = false
 	tt := ui.NewTester(s.View, 1440, 900)
 

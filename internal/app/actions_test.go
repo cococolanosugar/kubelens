@@ -199,10 +199,8 @@ func TestAScaleDialogSetsTheReplicas(t *testing.T) {
 	s, src := testActionState(t)
 	s.kind = kube.KindDeployments
 	src.fakeSource.kind = kube.KindDeployments
-	src.fakeSource.rows = []model.Row{{
-		Namespace: "default", Name: "api", Status: "Available", Created: time.Now(),
-		Values: map[string]string{model.KeyName: "api", model.KeyReadyReplicas: "2"},
-	}}
+	src.fakeSource.rows = []model.Row{model.NewRowOf("default", "api", "Available", time.Now(),
+		map[string]string{model.KeyReadyReplicas: "2"})}
 	s.rows = src.fakeSource.rows
 	s.shown, s.rowsDirty = s.rows, false
 	s.rowIdx = 0

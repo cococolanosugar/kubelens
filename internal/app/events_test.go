@@ -74,38 +74,25 @@ func eventState(t *testing.T, src *kindSource) *State {
 
 // eventOf is one row of the events page, about the object it names.
 func eventOf(ns, name, eventType, reason, objectKind, apiVersion, objectName, objectNS string) model.Row {
-	return model.Row{
-		Namespace: ns,
-		Name:      name,
-		Status:    eventType,
-		Created:   time.Now().Add(-time.Minute),
-		Values: map[string]string{
-			model.KeyName:            name,
-			model.KeyNamespace:       ns,
-			model.KeyAge:             "1m",
-			model.KeyReason:          reason,
-			model.KeyObject:          objectKind + "/" + objectName,
-			model.KeyObjectKind:      objectKind,
-			model.KeyObjectAPI:       apiVersion,
-			model.KeyObjectName:      objectName,
-			model.KeyObjectNamespace: objectNS,
-			model.KeyCount:           "1",
-		},
-	}
+	return model.NewRow(kube.EventsSchema, ns, name, eventType, time.Now().Add(-time.Minute),
+		"1m",
+		reason,
+		objectKind+"/"+objectName,
+		"1",
+		"",
+		"1m",
+		objectKind,
+		apiVersion,
+		objectName,
+		objectNS,
+	)
 }
 
 // podOf is one row of the pods table.
 func podOf(ns, name string) model.Row {
-	return model.Row{
-		Namespace: ns,
-		Name:      name,
-		Status:    "Running",
-		Created:   time.Now().Add(-time.Hour),
-		Values: map[string]string{
-			model.KeyName: name, model.KeyNamespace: ns, model.KeyAge: "1h",
-			model.KeyReady: "1/1", model.KeyStatus: "Running", model.KeyRestarts: "0",
-		},
-	}
+	return model.NewRow(kube.PodsSchema, ns, name, "Running", time.Now().Add(-time.Hour),
+		"1h", "1/1", "0", "<none>",
+	)
 }
 
 // theEvents has the rows every events test starts from.

@@ -26,11 +26,11 @@ func podRowOf(pod *corev1.Pod, now time.Time) model.Row {
 	if node == "" {
 		node = "<none>"
 	}
-	return rowOf(pod, status, pod.CreationTimestamp.Time, map[string]string{
-		model.KeyReady:    fmt.Sprintf("%d/%d", ready, total),
-		model.KeyRestarts: fmt.Sprint(restarts),
-		model.KeyNode:     node,
-	})
+	return rowOf(PodsSchema, pod, status, pod.CreationTimestamp.Time,
+		fmt.Sprintf("%d/%d", ready, total),
+		fmt.Sprint(restarts),
+		node,
+	)
 }
 
 // podCounts reports how many of the pod's containers are ready, how many it

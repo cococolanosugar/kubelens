@@ -116,21 +116,9 @@ func (d *dialer) last() *fakeSource {
 
 func testPods() []model.Row {
 	pod := func(namespace, name, status, ready, restarts, node string) model.Row {
-		return model.Row{
-			Namespace: namespace,
-			Name:      name,
-			Status:    status,
-			Created:   time.Now().Add(-time.Hour),
-			Values: map[string]string{
-				model.KeyName:      name,
-				model.KeyNamespace: namespace,
-				model.KeyReady:     ready,
-				model.KeyStatus:    status,
-				model.KeyRestarts:  restarts,
-				model.KeyAge:       "1h",
-				model.KeyNode:      node,
-			},
-		}
+		return model.NewRow(kube.PodsSchema, namespace, name, status, time.Now().Add(-time.Hour),
+			"1h", ready, restarts, node,
+		)
 	}
 	return []model.Row{
 		pod("default", "api-7d9f2c-2kx", "Running", "2/2", "0", "worker-1"),

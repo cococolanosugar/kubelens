@@ -42,6 +42,7 @@ const perfRows = 10000
 func perfPodRows(n int) []model.Row {
 	rows := make([]model.Row, n)
 	now := time.Now()
+	const node = "desktop-control-plane"
 	for i := range rows {
 		name := fmt.Sprintf("api-%d%02d%02d-%s", i, i%97, i%89, suffixOf(i))
 		namespace := fmt.Sprintf("team-%02d", i%24)
@@ -56,21 +57,13 @@ func perfPodRows(n int) []model.Row {
 		case 9:
 			ready, restarts = "2/2", fmt.Sprint(i%5)
 		}
-		rows[i] = model.Row{
-			Namespace: namespace,
-			Name:      name,
-			Status:    status,
-			Created:   now.Add(-time.Duration(i%240) * time.Hour),
-			Values: map[string]string{
-				model.KeyName:      name,
-				model.KeyNamespace: namespace,
-				model.KeyReady:     ready,
-				model.KeyStatus:    status,
-				model.KeyRestarts:  restarts,
-				model.KeyAge:       fmt.Sprintf("%dm", i%600),
-				model.KeyNode:      "desktop-control-plane",
-			},
-		}
+		// The cells of the Pods table, in its schema's order, as the data
+		// layer lays them out: a fixture that built rows another way would
+		// measure a representation the application never uses.
+		rows[i] = model.NewRow(kube.PodsSchema, namespace, name, status,
+			now.Add(-time.Duration(i%240)*time.Hour),
+			fmt.Sprintf("%dm", i%600), ready, restarts, node,
+		)
 	}
 	return rows
 }
@@ -228,6 +221,27 @@ func BenchmarkScrollTenThousand(b *testing.B) {
 		tt.Scroll(720, 500, 0, 48)
 		tt.Frame()
 	}
+}
+
+// TestTenThousandRowBytes measures what the rows alone hold, before a table or
+// a frame adds anything: the part a per-row representation change can move. It
+// is its own test so the allocation history it leaves cannot shift the frame
+// times TestTenThousandCosts measures:
+//
+//	KUBELENS_PERF=1 mise exec -- go test ./internal/app -run TestTenThousandRowBytes -v
+func TestTenThousandRowBytes(t *testing.T) {
+	if os.Getenv("KUBELENS_PERF") == "" {
+		t.Skip("set KUBELENS_PERF=1 to measure the rows of a ten-thousand-row table")
+	}
+	var before, after runtime.MemStats
+	runtime.GC()
+	runtime.ReadMemStats(&before)
+	rows := perfPodRows(perfRows)
+	runtime.GC()
+	runtime.ReadMemStats(&after)
+	t.Logf("rows alone: %.0f B/row (%d KiB for %d rows)",
+		float64(after.HeapAlloc-before.HeapAlloc)/perfRows, (after.HeapAlloc-before.HeapAlloc)/1024, perfRows)
+	runtime.KeepAlive(rows)
 }
 
 // TestTenThousandCosts prints the numbers in the form a person reads, and is
