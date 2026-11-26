@@ -78,6 +78,11 @@ func TestRealClusterServiceForward(t *testing.T) {
 	if err := session.forward.Stop(); err != nil {
 		t.Fatalf("stop: %v", err)
 	}
+	select {
+	case <-session.forward.Done():
+	case <-time.After(10 * time.Second):
+		t.Fatal("the service forward outlived its stop")
+	}
 	if _, err := net.DialTimeout("tcp", net.JoinHostPort("127.0.0.1", fmt.Sprint(session.local)), time.Second); err == nil {
 		t.Error("the local port still answers after the service forward stopped")
 	}
