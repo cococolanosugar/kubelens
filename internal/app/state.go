@@ -376,6 +376,22 @@ type State struct {
 	conflict  bool
 	applyBusy bool
 	applies   chan applyOutcome
+	// editBase is the object the edit began from, and checkLive the cluster's
+	// version the check passed against: an object newer than either is a change
+	// that arrived meanwhile, which is merged rather than written over
+	// (merge.go).
+	editBase  map[string]any
+	checkLive map[string]any
+	// changed is the object that arrived while the edit was open, with the
+	// fields it changed; merge is the three-way merge of it with the edit, and
+	// the fields both sides changed differently.
+	changedOpen    bool
+	changedLive    map[string]any
+	changedFields  []string
+	mergeOpen      bool
+	mergeConflicts []kube.MergeConflict
+	mergeChoice    map[string]string
+	mergeErr       string
 }
 
 // kindGroup is one heading of the sidebar's catalog, with the kinds under it.

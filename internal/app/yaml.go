@@ -26,6 +26,14 @@ type applyOutcome struct {
 	dry   bool
 	what  string
 	error string
+	// changed is set when the cluster's object is not the one the edit began
+	// from, or not the one the check passed against: the page then offers a
+	// merge, and nothing is written.
+	changed bool
+	// live is the object the background read, when it read one.
+	live map[string]any
+	// checked says the dry run ran, so live is the version it ran against.
+	checked bool
 }
 
 // startEdit makes the YAML tab editable, on the object as the cluster holds it
@@ -38,11 +46,21 @@ func (s *State) startEdit() {
 	s.yamlEdit.Buffer = editor.NewBuffer(s.detail.YAML)
 	s.yamlEdit.Buffer.SetLanguage(editor.LanguageFor("object.yaml"))
 	s.editing, s.yamlErr = true, ""
+	// What the edit began from: a newer object in the cluster is a change that
+	// arrived meanwhile, which the check asks about before anything is written.
+	s.editBase, s.checkLive = objectOfYAML(s.detail.YAML), nil
+	s.changedOpen, s.mergeOpen, s.mergeErr = false, false, ""
+	s.changedLive, s.changedFields = nil, nil
+	s.mergeConflicts, s.mergeChoice = nil, nil
 }
 
 // cancelEdit drops the edit and shows the object as the cluster holds it.
 func (s *State) cancelEdit() {
 	s.editing, s.yamlErr = false, ""
+	s.editBase, s.checkLive = nil, nil
+	s.changedOpen, s.mergeOpen = false, false
+	s.changedLive, s.changedFields = nil, nil
+	s.mergeConflicts, s.mergeChoice = nil, nil
 }
 
 // previewEdit validates the edited object with a dry run: the cluster checks it
@@ -59,8 +77,15 @@ func (s *State) previewEdit() {
 		s.yamlErr = err.Error()
 		return
 	}
+	// The left side of the diff is the version this edit is measured against:
+	// the one it began from, or — after a merge — the cluster's newer one.
 	before := ""
-	if s.detail != nil {
+	if s.editBase != nil {
+		if text, err := yamlOfObject(s.editBase); err == nil {
+			before = text
+		}
+	}
+	if before == "" && s.detail != nil {
 		before = s.detail.YAML
 	}
 	after := ""
@@ -120,7 +145,10 @@ func (s *State) check(o kube.ApplyOptions, verb, who, before, after string) {
 	s.applyInBackground(o, verb)
 }
 
-// applyInBackground checks or writes an object off the main thread.
+// applyInBackground checks or writes an object off the main thread. A check
+// and the write it leads to both ask the cluster for the object first: an edit
+// is a change to the version the person saw, so a newer one is merged rather
+// than written over.
 func (s *State) applyInBackground(o kube.ApplyOptions, verb string) {
 	src, ok := s.src.(ApplySource)
 	if !ok {
@@ -128,10 +156,43 @@ func (s *State) applyInBackground(o kube.ApplyOptions, verb string) {
 		s.previewing = false
 		return
 	}
+	fresh := freshSource(s.src)
 	gen := s.gen
+	who := s.pendingWho
+	editBase, checkLive := s.editBase, s.checkLive
+	namespace, name := o.Namespace, objectName(o.Object)
+	wake := s.wake
+	ctx := context.WithoutCancel(s.ctx)
 	go func() {
-		_, err := src.Apply(context.WithoutCancel(s.ctx), o)
-		outcome := applyOutcome{gen: gen, dry: o.DryRun, what: pastTense(verb) + " " + s.pendingWho}
+		// What the cluster holds now says two things: whether the object moved
+		// under the edit (or under the check), and what a merge would work with.
+		var live map[string]any
+		if fresh != nil && name != "" {
+			if object, err := fresh.Object(ctx, o.Resource, namespace, name); err == nil {
+				live = object
+			}
+		}
+		if live != nil {
+			moved := o.DryRun && editBase != nil && !kube.SameObject(editBase, live)
+			if !o.DryRun && checkLive != nil && !kube.SameObject(checkLive, live) {
+				moved = true
+			}
+			if moved {
+				s.applies <- applyOutcome{
+					gen: gen, dry: o.DryRun, what: pastTense(verb) + " " + who,
+					changed: true, live: live,
+				}
+				if wake != nil {
+					wake()
+				}
+				return
+			}
+		}
+		_, err := src.Apply(ctx, o)
+		outcome := applyOutcome{
+			gen: gen, dry: o.DryRun, what: pastTense(verb) + " " + who,
+			live: live, checked: o.DryRun && live != nil,
+		}
 		if err != nil {
 			outcome.error = err.Error()
 			// A write the cluster refused is worth reading later, whether or
@@ -140,7 +201,7 @@ func (s *State) applyInBackground(o kube.ApplyOptions, verb string) {
 			crashlog.Errorf("%s: %v", outcome.what, err)
 		}
 		s.applies <- outcome
-		if wake := s.wake; wake != nil {
+		if wake != nil {
 			wake()
 		}
 	}()
@@ -189,6 +250,16 @@ func (s *State) applyOutcomeOf(o applyOutcome) {
 	if o.gen != s.gen {
 		return
 	}
+	if o.changed {
+		// The object moved under the edit (or under the check): the page asks
+		// for a merge, and nothing is written.
+		s.openChanged(o.live)
+		return
+	}
+	if o.checked {
+		// The version the check ran against is what the write must still find.
+		s.checkLive = o.live
+	}
 	switch {
 	case o.dry:
 		// The check passed or was refused: either way the user sees the change
@@ -208,10 +279,12 @@ func (s *State) applyOutcomeOf(o applyOutcome) {
 		s.diffOpen, s.diffErr, s.commit, s.applyBusy = false, "", false, false
 		s.conflict = false
 		// The write is done: nothing keeps the force it may have been given,
-		// so the next change starts from the user's decision again.
+		// so the next change starts from the user's decision again. The base
+		// the edit was measured against is done with it.
 		s.pending.Force = false
 		s.editing, s.creating = false, false
 		s.yamlErr, s.createErr = "", ""
+		s.editBase, s.checkLive = nil, nil
 		s.status = o.what
 	}
 }

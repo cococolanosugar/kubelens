@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 
 	"github.com/xushc/kubelens/internal/kube"
 )
@@ -25,6 +26,29 @@ type fakeApply struct {
 	asked  []kube.ApplyOptions
 	err    error
 	failed bool
+	// live is the object the cluster holds now, which the edit flow reads
+	// before it checks or writes; nil answers that it cannot say, so a test
+	// that does not care about the freshness check keeps its old flow.
+	live    map[string]any
+	liveErr error
+}
+
+// Object answers the object the cluster holds now, as the connection does.
+func (f *fakeApply) Object(context.Context, schema.GroupVersionResource, string, string) (map[string]any, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.liveErr != nil {
+		return nil, f.liveErr
+	}
+	return f.live, nil
+}
+
+// held says what the cluster holds now: a newer version of the object under an
+// open edit is what asks for the merge.
+func (f *fakeApply) held(object map[string]any) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.live = object
 }
 
 func (f *fakeApply) Apply(_ context.Context, o kube.ApplyOptions) (map[string]any, error) {
@@ -71,7 +95,8 @@ func waitApplies(t *testing.T, s *State, done func() bool) {
 		}
 		time.Sleep(time.Millisecond)
 	}
-	t.Fatalf("the write did not come back: busy %v, diff %v, error %q, yaml %q, create %q", s.applyBusy, s.diffOpen, s.diffErr, s.yamlErr, s.createErr)
+	t.Fatalf("the write did not come back: busy %v, diff %v, error %q, yaml %q, create %q, changed %v, merge %v %q",
+		s.applyBusy, s.diffOpen, s.diffErr, s.yamlErr, s.createErr, s.changedOpen, s.mergeOpen, s.mergeErr)
 }
 
 // editedYAML is the object's YAML with a label added, as a user would type it.

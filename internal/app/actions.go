@@ -213,6 +213,23 @@ func (s *State) dialogs(c *ui.Context) {
 		}
 		return
 	}
+	// The change that arrived while an edit was open is asked about before the
+	// merge, and the merge's conflicts before the diff: the object the edit
+	// writes must be built from the person's answers.
+	if s.mergeOpen {
+		ui.Modal(c, &s.mergeOpen, func() { s.mergeDialog(c) })
+		if !s.mergeOpen {
+			s.cancelMerge()
+		}
+		return
+	}
+	if s.changedOpen {
+		ui.Modal(c, &s.changedOpen, func() { s.changedDialog(c) })
+		if !s.changedOpen {
+			s.cancelChanged()
+		}
+		return
+	}
 	// The diff sits over the dialog that asked for it: what the cluster says
 	// about the object is read before the form is back.
 	if s.diffOpen {

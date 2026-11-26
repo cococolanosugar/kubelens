@@ -212,6 +212,9 @@ func (s *State) openCreate() {
 		s.createNS = "default"
 	}
 	s.createDirty, s.createErr, s.creating = false, "", true
+	// A new object has no version in the cluster to be measured against: the
+	// freshness check and the merge are for edits of an object that is there.
+	s.editBase, s.checkLive = nil, nil
 	s.resetCreateYAML()
 }
 
