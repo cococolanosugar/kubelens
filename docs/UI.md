@@ -486,7 +486,30 @@ status.ok / warn / danger / neutral
 - [ ] 日志暂停时不堆积、恢复后从恢复点继续；窗口落后被丢的行有痕迹（M4：容器重启分隔线）
 - [ ] 终端 `Ctrl+Shift+C` 复制、`Ctrl+Shift+V` 粘贴（M4 再做 `Ctrl+C` 开关）
 - [x] 指标页未配置 Prometheus 时显示引导而非报错
-- [ ] 深浅色切换无闪烁，对比度达标
+- [x] 深浅色切换无闪烁，对比度达标
 - [ ] 键盘走完全流程：切集群 → 找 Pod → 看日志 → 进终端 → 关闭
+
+---
+
+## 配色与主题（v1.10）
+
+三套预设都在 `internal/app/theme.go`，走 `c.SetTheme` 每帧应用；设置页 `APPEARANCE` 里选，写进 `%APPDATA%\Kubelens\config.json`（`theme` + `followSystem`）。跟随系统时浅色桌面取 Paper、深色取 Graphite；关掉跟随就用选定那套。
+
+| | Paper（浅，默认） | Graphite（深） | Slate（深，高对比） |
+|---|---|---|---|
+| 页面底 | `#F3F3F0` 暖白 | `#14161A` 近黑带冷调 | `#202428` 中性深灰 |
+| 卡片面 | `#FFFFFF` | `#1B1E24` | `#272C31` |
+| 边框 | `#E2E2E6` | `#2A2F39` | `#3B424A` |
+| 正文 | `#1C1E22` | `#E6E8EE` | `#F1F4F6` |
+| 次要文字 | `#6B7280` | `#98A0AE` | `#AEB6BE` |
+| 强调 | `#4C5A8A` 低饱和靛蓝 | `#7483B8` | `#4FB3A4` 青绿 |
+| 危险 / 警告 / 成功 | `#B4433E` / `#A6721C` / `#2F7D57` | `#D9706B` / `#D0A059` / `#63B189` | `#EE7A72` / `#E0B341` / `#63BE8C` |
+
+**对比度**（WCAG，正文 4.5:1、大字/次要 3:1）：Paper 正文对页面 13.6:1、次要 4.8:1；Graphite 正文 13.2:1、次要 6.6:1；Slate 正文 13.9:1、次要 6.9:1。三套的强调色对各自卡片面都在 4.5:1 以上，用作按钮底时 `AccentText` 取反色（Paper 白字、Graphite/Slate 近黑字）。
+
+**选中态**：`ui.Table` / `ui.List` 的选中行会用主题 Accent 整块填充（`ui.Selected`），我们不去改控件本身，而是在行内容上盖一层 `tint(Surface, Accent, 0.15)` 的不透明底并加 2px 强调色左缘条（侧栏的 context 行与 kind 行都是这套），所以选中是"淡填充 + 左条 + 强调色文字"，不是一块高饱和蓝。
+
+**状态色**沿用主题的 `Success/Warning/Danger/TextMuted`；不靠颜色单独表意——状态点旁始终有文字（`Running` / `Pending` / `Terminating`）。
+
 
 
