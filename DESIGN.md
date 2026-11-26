@@ -670,7 +670,12 @@ drawPane(i)    i 是当前 pane → 直接画
 - **每个 pane 记住自己显示什么（v1.7）**：`settings.panes` 存左右两个 pane 各自的 kind 与命名空间，重启后左右回到各自资源；老配置没有这一段时右侧仍按窗口当前 kind 打开；文件里是一个本版本已经没有的 kind 时同样退回。别的集群留下的命名空间对两个 pane 的标签都做清理（`dropForeignNamespaces` 现在遍历两条标签条）。
 - **按需读的页（v1.7）**：集群指标页读的是整个集群，两个 pane 的数字一样，所以 inactive pane 直接画它。Helm 表是一个命名空间的 release、由窗口为 active pane 读的，只有 namespace 相同时才在另一侧显示，否则给一页说明「为什么现在是空的、怎么让它读」（`Ctrl+Shift+N` 或按钮），而不是一张空表或一句像错误的提示。
 - **Dock 是窗口级的**：日志/终端/转发的标签不跟 pane 走。分屏时标签前有一个圆点，左 pane 是强调色、右 pane 是警示色，鼠标悬停说明它来自哪个 pane；点该标签会把那个 pane 变成 active，于是窗口回到开这个日志的表格。
-- 实测：`TestRealClusterSplitPanes`（Pods 与 Deployments 各一 pane，行数与 client-go 直接列出来的相同、池里 2–4 条 watch、过滤互不影响）；分屏启动工作集 **95.5 MB**（与不分屏时同级）；截图 `build/v16-split.png`、`build/v17-narrow.png`。
+- **窄窗一条规则（v1.8）**：列优先级不再只用于分屏。`columnBudget` 在单 pane 时也算（窗口宽减侧栏与一条分隔线、开着详情面板再减抽屉），宽回来的结果与以前完全一致；`noteTableWidth` 两种形态都量，所以「窗口被拖窄」和「分屏半宽」是同一件事。
+  - 光有预算还不够：`ui.Table` 里有一条没有宽度的列时，整张表按 **flex** 布局，名字列会抢走余量、把最后几列顶出窗口（实测窄窗 900 DIP 时 Restarts 被切、Age 完全看不见）。所以有预算时**给每一列都定死宽度**：名字列拿「预算减其它列」的剩余，其余按各自宽度。
+  - 表格右边留 `tableColumnChrome + tableEdgeInset`（12 + 10 DIP）的边距，最后一列落在窗口内侧而不是贴着边——贴边的值读起来像被截断。
+  - 动态列（CRD）`priority > 0` 的列在最窄时最先让位（kubectl 只在 `-o wide` 打它们），名字与命名空间最先保留。列顺序菜单里调优先级没做（成本大于收益）。
+- **键盘移动标签（v1.8）**：`Ctrl+Shift+←/→` 把当前标签移到另一个 pane 的末尾，等价于拖到对侧标签条（含「目标已有同资源就合并」「源 pane 变空就合回一个 pane」）；单 pane 时状态栏说明要先 `Ctrl+\`。命令面板里有同名命令（`action:movetab`），只在分屏时出现。
+- 实测：`TestRealClusterSplitPanes`（Pods 与 Deployments 各一 pane，行数与 client-go 直接列出来的相同、池里 2–4 条 watch、过滤互不影响）；分屏启动工作集 **95.5 MB**（与不分屏时同级）；截图 `build/v16-split.png`、`build/v17-narrow.png`、`build/v18-narrow.png`（900 DIP 单 pane：六列完整）、`build/v18-narrow-wide.png`（1440：七列）、`build/v18-narrow-move.png`（键盘移标签后的两个 pane）。
 
 
 

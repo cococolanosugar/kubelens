@@ -250,3 +250,34 @@
 | 安装包真装真卸 | `tools/verify-install.ps1 -SkipBuild` **15 项 0 失败**（装到临时目录、装好的那份加载 libghostty-vt 并经 SPDY 在 `kubelens-test/talker` 跑一条命令、卸载后目录/注册表/快捷方式全清） |
 | 真窗口工作集（连集群） | 分屏（两个 pane 各一种资源）：6/10/15 秒 **97.1 / 97.1 / 97.2 MB**；不分屏：**97.2 MB** 三次不变——分屏没有额外的常驻开销，与 v1.6 的 95.5 MB 差 1.7 MB 是这一轮集群对象变多，不是分屏带来的 |
 | 截图 | `build/v17-split.png`（窄 pane 的列策略）、`build/v17-split-drag.png`（标签拖到右侧后的两个 pane + Dock 的两个颜色点） |
+
+---
+
+## 14. 追加：窄窗与列收尾（1.8.0）
+
+| 项目 | 怎么验的 | 证据 | 结论 |
+|---|---|---|---|
+| 单 pane 的窄窗口也按优先级收列 | 离线 `TestANarrowWindowDropsColumns`（1440 → 900 → 1440） | 1440 时七列全在；900 时 `Namespace / Name / Ready / Status / Restarts / Age` 六列，`Node` 收在 Columns 里；放宽回 1440 恢复七列 | ✅（逻辑 + 布局断言） |
+| 最后一列不贴边、不被切 | 离线 `TestTheWindowKeepsItsColumnsOffTheEdge`；截图 `build/v18-narrow.png`、`build/v18-narrow-wide.png` | 预算 = 表格宽 − 12（滚动条）− 10（边距），900 DIP 下六列表头完整、Age 的值完整；1440 下七列完整 | ✅；⚠️ 之前两版那个「Restarts 被切、Age 看不见」的问题正是这一轮修掉的 |
+| 用户的列设置不被自动收起影响 | 离线 `TestANarrowWindowStillHidesWhatTheMenuHid`（1440 / 1100 / 900） | 菜单里隐藏的 Status 在三种宽度下都不出现；自动收起只是本次显示的选择，不写配置 | ✅ |
+| 表格在窄窗里不再按 flex 抢宽度 | 代码：`fitColumns` 有预算时给每列定死宽度（名字列拿剩余）；截图对比 `build/v17-narrow.png`（旧：末尾被切）与 `build/v18-narrow.png` | 旧版没有宽度的那一列会让整表按 flex 布局，名字列抢走余量、把末尾列顶到窗口外 | ✅（这一轮的真因） |
+| 键盘把标签移到另一个 pane | 离线 `TestCtrlShiftArrowMovesTheTabToTheOtherPane`、`TestTheMoveKeySaysItNeedsASplit`、`TestThePaletteMovesTheTabOnlyWhenThereIsAnotherPane`；截图 `build/v18-narrow-move.png` | `Ctrl+Shift+→` 把左 pane 的 Pods 移到右 pane 末尾（右 pane 标签条变成 Deployments + Pods），左 pane 只剩 Deployments；单 pane 时状态栏说 `the window is one pane: Ctrl+\ splits it first`；命令面板 `action:movetab` 只在分屏时出现，执行结果与按键一致 | ✅（逻辑 + 状态 + 截图） |
+| 动态列（CRD）的取舍顺序 | 离线 `TestAColumnTheKindCallsOptionalWaitsBehindTheRest` | 一个把 `priority: 1` 的宽列声明在最前的 CRD：窄预算下保留 `Phase`、收起 `Detail`（可选列优先级 100，排在 kind 自己的列之后） | ✅ |
+| 既有行为没被这一轮改坏 | 离线 `just ci` 全绿；真集群套件 `-run TestRealCluster` | 见下方数字；含分屏用例 `TestRealClusterSplitPanes` | ✅ |
+| 内存 | 真窗口连集群（`KUBELENS_CONFIG` 指临时配置） | 6/10/15 秒都是 **96.9 MB**，未破 100 MB 线 | ✅ |
+
+**没验到 / 没做**：拖拽过程中的视觉反馈拍不到截图（只验了结果页）；列顺序菜单里调优先级没做（DESIGN §8.13 记了取舍）；`Ctrl+Shift+←` 与 `→` 同义（都移到另一个 pane 的末尾，不区分方向）。
+
+---
+
+## 15. 这一版的数字（1.8.0，全部来自这次现跑）
+
+| 项目 | 数字 |
+|---|---|
+| 离线 `go test ./...` | **390 通过 / 42 跳过 / 0 失败**（exit 0） |
+| 真集群 `KUBELENS_CLUSTER=1`（`-run TestRealCluster`） | **29 通过 / 3 跳过 / 0 失败**，176.4 s（exit 0） |
+| `just ci` | gofmt / `go vet ./...` / `go tool mygo vet` / 测试全绿 |
+| 构建 | 20.2 s；`Kubelens.exe` 39,118,848 B（37.3 MiB）；`kubelens-setup-1.8.0-amd64.exe` 10,238,549 B（9.8 MiB）；`ghostty-vt.dll` 2,173,952 B |
+| 安装包真装真卸 | `tools/verify-install.ps1 -SkipBuild` **15 项 0 失败** |
+| 真窗口工作集（连集群） | 6/10/15 秒 **96.9 / 96.9 / 96.9 MB** |
+| 截图 | `build/v18-narrow.png`（900 DIP 单 pane：六列完整）、`build/v18-narrow-wide.png`（1440：七列）、`build/v18-narrow-move.png`（键盘移标签后的两个 pane） |

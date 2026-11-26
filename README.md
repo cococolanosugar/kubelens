@@ -58,6 +58,7 @@ Helm 的查找顺序：设置页里填的路径 → `KUBELENS_HELM` → `PATH` �
 | `Ctrl+Tab` / `Ctrl+Shift+Tab`（或 `Ctrl+PageDown/PageUp`） | 下一个 / 上一个标签 |
 | `Ctrl+\` | 开分屏 / 合回一个 pane |
 | `Ctrl+Shift+1` / `Ctrl+Shift+2` | 左边 / 右边的 pane 接收键盘与动作 |
+| `Ctrl+Shift+←` / `Ctrl+Shift+→` | 把当前标签移到另一个 pane（分屏时） |
 | `Ctrl+1` … `Ctrl+9` | 跳到第 N 个标签 |
 | `Ctrl+T` | 键盘进 Catalog，选中哪种就开哪个标签 |
 | `Ctrl+W` | 关当前标签（窗口至少留一个） |
