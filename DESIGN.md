@@ -533,9 +533,12 @@ Events 标签 ─► 表格（按最后发生时间倒序）
 
 ```
 侧栏 HELM ─► Helm 标签（Name / Revision / Updated / Status / Chart / App version）
-    │           └─ 不是 watch：标签切过来、点 Refresh、改完之后各读一次 `helm list`
+    │           ├─ 不是 watch：标签切过来、点 Refresh、改完之后各读一次 `helm list`
+    │           └─ 过滤条：Refresh / Install / Repos / Columns
     ├─ 详情面板 ─► Overview：chart / revision / app version / updated；YAML：`helm get values`（用户提供值）
-    └─ 右键菜单 ─► Upgrade… / Rollback… / History / Get values / Copy / Uninstall…
+    ├─ 右键菜单 ─► Upgrade… / Rollback… / History / Get values / Copy / Uninstall…
+    ├─ Install 页 ─► 仓库 → chart → 版本 → release 名与命名空间 → values → dry run → 装
+    └─ Repos 页 ─► `helm repo list/add/remove/update`
 ```
 
 **只跑 helm 命令行，不嵌 SDK**（这是既定决策，理由：helm SDK 会把整个 helm 与 chart 依赖树拖进二进制，而窗口已经 37 MB；命令行也是用户自己装的那份 helm，仓库与插件都跟着它）。
@@ -547,12 +550,18 @@ Events 标签 ─► 表格（按最后发生时间倒序）
 - **没有 watch**：`helm list` 是命令行调用，所以这个标签在切过来时读、点 Refresh 读、每次 upgrade/rollback/uninstall 之后读。刷新用 `(kind, namespace)` 之外的状态：`helmListedFor` 记住上次读的命名空间，`helmFreshness`（10s）内不重复读。表格行来自缓存而不是 watch——`flush` 在 Helm 标签里**不取** `src.Take()`，否则会把上一个 kind 的行写进 Helm 表。
 - **Upgrade**：
   - 打开时用 `helm get values` 的用户提供值填编辑器（没有就写明「这个 release 没有用户值，用 chart 默认」）。
-  - **chart 必须填写**：`helm upgrade` 需要 chart 参数，而 release 不记录 chart 来自哪个仓库。所以在页面上填路径（`./chart`）或 `repo/chart`。chart 仓库管理（repo add / search / 选新版本）留到 v1.2。
-  - 先 `Check (dry run)`：`--dry-run=server -o json`，让集群校验对象但不写；把 `info.description`、`manifest` 原样显示在页面上。**只有检查通过、且编辑器内容与检查时一致，才允许写**（内容变了按钮就灰，并提示再检查一次）。
+  - **chart 必须填写**：`helm upgrade` 需要 chart 参数，而 release 不记录 chart 来自哪个仓库。所以在页面上填路径（`./chart`）或 `repo/chart`，或者用页面上的仓库选择器挑一个版本，它会自动填成 `repo/chart --version X`。
+  - 先 `Check (dry run)`：`--dry-run=server -o json`，让集群校验对象但不写；把 `info.description`、`manifest` 原样显示在页面上。**只有检查通过、且页面内容（chart、版本、values）与检查时一致，才允许写**（内容变了按钮就灰，并提示再检查一次）。检查页签记的是这三样的签名，不是只有 values。
   - 写的时候用同一份 values（`-f`），不传 `--reuse-values`：编辑器里就是这次要用的全部用户值，删掉的键回落到 chart 默认——这是重新渲染的语义。helm 的 `--reuse-values` 会把上一版算出来的值一并保留，删键不生效，容易和编辑器打架。
 - **Rollback**：`helm history -o json` 列出所有 revision，选一个后要确认（说明会回到那一版、历史仍保留），确认才 `helm rollback`。
 - **Uninstall**：必须打 release 名字（沿用删除对象的规则），成功后刷新表格。
 - **权限与边界**：所有操作都作用在窗体上下文里；测试只碰自己在临时命名空间装的 release，集群里别人的 release（例如 zadig）一个都不动。
+- **仓库与安装（v1.2）**：
+  - `helm repo list -o json` 读仓库（没有仓库时 helm 自己答 `[]`，退出码 0；而 `helm search repo` 没仓库时答 `Error: no repositories configured`，退出码 1——两种都实测过，页面按 helm 的原话显示）。
+  - Repos 页：列 → 加（`helm repo add NAME URL`，helm 会读一次 index，地址不合法在 add 就失败）→ 删（要确认，说明已装的东西不受影响）→ `helm repo update` 更新所有 index（3 分钟上限）。
+  - Install 页：仓库 → chart（`helm search repo <repo> -o json`，每个 chart 一条最新版本）→ 版本（`helm search repo <repo>/<chart> -o json --versions`，新的在前）→ release 名与命名空间（默认取当前命名空间过滤，`default` 兜底）→ values 编辑器（留空即 chart 默认）→ `Check (dry run)`（`helm install --dry-run=server -o json`，与 upgrade 同一条渲染语义）→ `Install`。命名空间必须已存在：窗口不替用户建命名空间。
+  - 只有一个仓库时页面直接选它，不用先做一次选择；chart 只有一个时同一逻辑。
+  - `TestRealClusterHelmRepo`（真集群 + 真 helm + 本机进程内 `httptest` 起的 chart 仓库）：`HELM_REPOSITORY_CONFIG` / `HELM_REPOSITORY_CACHE` 指向临时目录，所以**不碰本机 helm 的仓库列表**；两版本 chart 打包 → `helm repo index` → 页面加仓库 → 搜索两版本 → 装 0.1.0（dry run 渲染绿色 ConfigMap）→ 集群里真的绿色 → 页面用仓库版本把它升到 0.2.0（revision 2、chart 0.2.0）→ 卸载 → 删仓库 → `helm repo list` 空。3.2 秒跑完。
 - 真集群验收（`TestRealClusterHelm`）：自建命名空间 + 本地最小 chart（Chart.yaml + 一个 ConfigMap 模板）→ `helm install` → 表格 revision 1 → 面板读到 `color: blue` → 坏 values 的 dry run 被拒（显示 helm 原话）→ 好 values 的 dry run 渲染出 `color: "green"` → 写 → 集群里 ConfigMap 变绿、revision 2 → history 两条 → 回滚到 1 → revision 3、ConfigMap 变蓝 → 打错名字不放行 → 打对卸载 → 表格空、`helm list` 空。2.2 秒跑完。
 
 ---
@@ -715,7 +724,7 @@ Events 标签 ─► 表格（按最后发生时间倒序）
 
 **合计：约 9–12 周**产出可用 v1（比原 7–10 周多约 1.5–2 周：按 `docs/UI.md` §5 对齐 Lens 开源核心，新增 Hotbar、表格列设置、新建资源、状态栏与指标页；分屏不做）。
 
-**v1 之后（P1）**：对象级指标增强；chart 仓库管理（repo add / search / 按仓库选新版本升级，见 §8.10 的边界）。
+**v1 之后（P1）**：对象级指标增强；chart 仓库管理与新建 release 已在 v1.2 做掉（§8.10）。
 
 ### v1.1 · 运维闭环（完成）
 
@@ -727,7 +736,7 @@ Events 标签 ─► 表格（按最后发生时间倒序）
 - [x] Attach 到运行中的容器：`remotecommand` 的 attach 子资源（无 TTY，stdout/stderr 合流），Dock 标签 `Attach · pod/container`；没有命令输入框，Detach 只丢流不结束容器（真集群验：Detach 后容器仍 Running、日志继续增长）
 - [x] 行内存减半：`Row` 的 `map[string]string` 换成按 kind `Schema` 排列的 `[]string` + 共享字段，465 → **212 B/行**（1 万行 4.5 → 2.1 MiB），排序/过滤/滚动帧时间持平或更好（§10.1）
 - [x] 包体 30 MB（可选，§10.2）：**复核后不做**。分组 typed client 只省 0.7 MiB（生成 client 必经 `kubernetes/scheme`），手写 REST 或全 dynamic 的代价大于 4.4 MB 收益；结论、每组的数字与四条备选路线的代价都记在 §10.2
-- 边界：chart 仓库管理不进 v1.1（v1.2）；Helm 表格没有 watch，靠切标签/Refresh/操作后刷新；Service 转发只走 TCP（kubectl 同样只支持 TCP）
+- 边界：Helm 表格没有 watch，靠切标签/Refresh/操作后刷新；Service 转发只走 TCP（kubectl 同样只支持 TCP）；chart 仓库与新建 release 已在 v1.2（§8.10）
 
 ---
 

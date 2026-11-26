@@ -240,7 +240,8 @@ Clusters                          ← 集群列表（侧栏顶部）
 侧栏 `HELM` 分区下的 **Helm** 标签列出一个集群的 release。
 
 - 表格列：Name / Namespace / Revision / Updated / Status / Chart / App version（列设置可隐藏，与别的 kind 一样）
-- 过滤条：命名空间选择、名称过滤、`Refresh`、`Columns`；计数写 `1 of 1 helm`
+- 过滤条：命名空间选择、名称过滤、`Refresh`、`Install`、`Repos`、`Columns`；计数写 `1 of 1 helm`
+- 表格空白处右键：`Refresh` / `Install a release…` / `Repositories…` / `Columns` / `Namespace` / `Settings…`
 - **不是 watch**：切到该标签、点 `Refresh`、或做完一次操作之后各读一次 `helm list`。状态栏仍显示连接状态
 - 双击 / Enter / 菜单 **Open** 打开右侧详情：
   - Overview：Chart / Revision / App version / Status / Updated / Namespace
@@ -250,10 +251,23 @@ Clusters                          ← 集群列表（侧栏顶部）
 - **Upgrade 页**（模态，占满主体）：
   - 顶部写明 release、命名空间、现在的 chart 与 revision
   - `Chart`：渲染用的 chart（目录路径或 `repo/chart`）——`helm upgrade` 必须给 chart，release 不记录它来自哪里
+  - `Or render it from a repository`：仓库下拉 + 版本下拉（`helm search repo <repo>/<chart> --versions`），选版本后自动把 `Chart` 填成 `repo/chart`、并在检查时带 `--version`；仓库里没有这个 chart 会直接说
   - `Values`：编辑器，初值是这个 release 的用户提供值
   - `Check (dry run)`：`helm upgrade --dry-run=server`，把 description 与渲染出的 manifest 原样显示在页面下方；失败时显示 helm 的原文
-  - 只有检查通过、且编辑器内容与检查时一致，才启用 `Upgrade`；内容改了会提示「再检查一次」
+  - 只有检查通过、且页面内容（chart / 版本 / values）与检查时一致，才启用 `Upgrade`；改了会提示「再检查一次」
   - 写成功后关闭页面、刷新表格、状态栏说明做了什么
+- **Repositories 页**（模态）：列出 `helm repo list` 的仓库（Name、URL、`Remove…`）
+  - `Remove…` 先确认：「已从它装的东西还在，只是忘了它来自哪」
+  - `ADD A REPOSITORY`：Name + Address + `Add`；地址不是仓库时 helm 在 add 这一步就失败，显示 helm 原话
+  - `Update the indexes`：`helm repo update`，期间按钮禁用并显示「asking helm…」
+  - 仓库列表存在 helm 自己的配置里（`HELM_REPOSITORY_CONFIG`），不是窗口的 `config.json`
+- **Install 页**（模态）：从仓库装一个新 release
+  - `Release name` + `Namespace`：命名空间必须已存在（页面明说不替用户建）
+  - `Repository` / `Chart` / `Version` 三个下拉：仓库 → 它的 chart（`helm search repo <repo>`）→ 该 chart 的所有版本（`--versions`）；只有一个仓库或一个 chart 时直接选它
+  - 一行小字确认 `helm installs <repo>/<chart> at <version>`
+  - `Values`：编辑器，留空即 chart 默认
+  - `Check (dry run)` → 显示「渲染了几个对象」+ rendered manifest；检查通过且页面没变才启用 `Install`
+  - 没有仓库时页面说「No repository yet」并给 `Repositories…` 入口
 - **History / Rollback 页**：revision 列表（revision / status / chart / updated / description）。从 Rollback 打开时每行有 `Roll back…`，点完在同一页显示确认（说明会回到那一版、历史仍保留），确认才执行
 - **Uninstall**：确认对话框，必须输入 release 名字（和删除对象同一条规则）
 - 没有 helm：显示 `Helm is not available`、安装指引、`Settings…` 与 `Try again`；设置页有 helm 路径（留空则按 PATH 与 mise 目录查找）
@@ -276,7 +290,7 @@ Clusters                          ← 集群列表（侧栏顶部）
 | Prometheus 指标 | ✅ MVP 有 Pod/Node 的 CPU 与内存曲线（15m） | 集群级图表与时间窗选项留 P1 |
 | CRD 浏览 | ✅ | printer columns |
 | 本地终端 | ✅ | |
-| Helm 管理 | ✅ v1.1（走 helm CLI） | releases 表、values、history、Upgrade（dry run → 确认 → 写）、Rollback、Uninstall；不嵌 helm SDK。chart 仓库管理留 v1.2（DESIGN §8.10） |
+| Helm 管理 | ✅ v1.1 + v1.2（走 helm CLI） | releases 表、values、history、Upgrade（dry run → 确认 → 写，可按仓库选版本）、Rollback、Uninstall、Repositories 页、从仓库 Install 新 release；不嵌 helm SDK（DESIGN §8.10） |
 | 扩展市场 | ❌ | 架构性缺口（DESIGN §13 风险 5），不做 |
 | 云集群发现（EKS/AKS/GKE） | ❌ | Lens 付费功能 |
 | GitOps 面板（Flux/Argo） | ❌ | Lens 付费功能 |
@@ -321,7 +335,7 @@ Clusters                          ← 集群列表（侧栏顶部）
 - **Catalog 里的 kind**：Open、Pin to the hotbar（按当前命名空间过滤固定）
 - **表格空白处**：Refresh（重跑过滤与排序；Helm 标签上是重新用 helm 读一遍）、Create…、Columns（子菜单，同 `Columns` 按钮）、Namespace（子菜单）、Settings…
 
-不做：Service 的 port-forward、Node 的 cordon、Deprecated Attach（都留 P1）；Helm 的 chart 仓库管理与新建 release 不在 v1.1；菜单项的禁用态表示当前不可用（例如没有连接时）。
+不做：Deprecated Attach（留 P1）；菜单项的禁用态表示当前不可用（例如没有连接时）。
 
 ### 6.3 选择与刷新
 - 单选不自动开详情，双击/回车才开（防误触）

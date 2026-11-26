@@ -172,6 +172,10 @@ KUBELENS_CLUSTER=1 KUBELENS_SHOT=build/real-metrics.png mise exec -- go test ./i
 # （显示 helm 原话）→ 好 values 的 dry run 渲染出 ConfigMap → 写（集群里变绿、revision 2）→ history →
 # 回滚到 1（revision 3、变蓝）→ 打错名字不放行 → 打对卸载 → 表格与 helm list 都空。只碰自己装的 release
 KUBELENS_CLUSTER=1 KUBELENS_SHOT=build/real-helm.png mise exec -- go test ./internal/app -run TestRealClusterHelm -v
+# 活体 + 截图：自己造一个 chart 仓库（两版本，进程内 httptest 提供）→ Repos 页加入（隔离的 HELM_REPOSITORY_CONFIG，
+# 不碰本机 helm）→ 搜索到两版本 → Install 页装 0.1.0（dry run 渲染绿色 ConfigMap，集群里真绿）→
+# 用仓库版本升到 0.2.0（revision 2）→ 卸载 → 删仓库 → helm repo list 空
+KUBELENS_CLUSTER=1 KUBELENS_SHOT=build/real-helm-repo.png mise exec -- go test ./internal/app -run TestRealClusterHelmRepo -v
 # 活体 + 截图：建一个带 selector 的 Service（targetPort 用名字）→ 经它转发的 127.0.0.1 与 ::1 都取到 Pod 的页面 →
 # 停止后端口不再应答 → 一个没有后端的 Service 说出「no pod matches its selector」
 KUBELENS_CLUSTER=1 KUBELENS_SHOT=build/real-svc.png mise exec -- go test ./internal/app -run TestRealClusterServiceForward -v
@@ -261,7 +265,7 @@ KUBELENS_CLUSTER=1 mise exec -- go test ./internal/app -run TestRealClusterAttac
 - **M3b 已完成（informer 缓存池）**：`internal/kube/pool.go` —— 键 `(kind, namespace)`，默认同时保留 **6** 个 watch，超出淘汰最久未用的（真的 stop + 丢对象和行），窗口正在看的不淘汰；切回去靠缓存的行一帧出数据，`fresh` 标记保证不会白屏等 list。非当前 watch 的事件只更新自己的缓存，不发 `Invalidate`（`active` 原子标记）。
 - **v1.1 Helm 已完成**（DESIGN §8.10）：`internal/helm` 跑 `helm` 命令行（`list` / `get values` / `history` / `upgrade --dry-run=server` / `rollback` / `uninstall`），透传 `--kube-context` 与 `-n`/`--all-namespaces`，`-o json` 解析；`internal/app/helm.go` 是 Helm 标签（不是 watch：切过来/Refresh/改完之后各读一次）、详情面板的 values、Upgrade 页（chart + values 编辑器 → 检查 → 写）、History/Rollback 页、Uninstall 确认（要打名字）。
   - 找 helm：设置里的路径 → `KUBELENS_HELM` → PATH → mise 安装目录（从桌面起的窗口看不到 mise shims，这是实测的坑）；`.cmd/.bat` 走 `cmd.exe /c`。
-  - `helm upgrade` **必须给 chart**（release 不记录 chart 来源），所以 Upgrade 页有 chart 输入框；chart 仓库管理是 v1.2，别把它当 bug。
+  - `helm upgrade` **必须给 chart**（release 不记录 chart 来源），所以 Upgrade 页有 chart 输入框，也可以用页面上的仓库选择器（`repo/chart` + `--version`）。chart 仓库与从仓库新建 release 在 v1.2 已做（Repos 页 / Install 页）。
   - 表格行来自 helm 的缓存而不是 watch：`flush` 在 Helm 标签里不取 `src.Take()`，否则会把上一个 kind 的行写进 Helm 表。
 - **M4c 已完成（崩溃日志 / 安装验证 / 视图测试）**：见 §4 的自检命令与下方实测。  - `internal/crashlog`：`kubelens.log` 记窗口显示过的错误（按 1 MB 轮转、留 3 份），`crash-<时间>.log` 记每次绘制失败（版本/时间/步骤/panic/全 goroutine 栈）。目录 = mygo 的 `PathLogs`，`KUBELENS_LOGS` 可覆盖。
   - `State.View` 包了 recover：失败不杀窗口，改画崩溃页（报告路径、复制、打开日志目录、`Draw again`，连续 5 次后不再提供）。窗口里说过的错误（连接、命名空间 403、apply 被拒、日志流断、exec 出错、转发失败、Prometheus 不可达）同时写日志——**只记错误事件，不要逐行日志**。
