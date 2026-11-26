@@ -575,6 +575,17 @@ Events 标签 ─► 表格（按最后发生时间倒序）
   - `TestRealClusterHelmRepo`（真集群 + 真 helm + 本机进程内 `httptest` 起的 chart 仓库）：`HELM_REPOSITORY_CONFIG` / `HELM_REPOSITORY_CACHE` 指向临时目录，所以**不碰本机 helm 的仓库列表**；两版本 chart 打包 → `helm repo index` → 页面加仓库 → 搜索两版本 → 装 0.1.0（dry run 渲染绿色 ConfigMap）→ 集群里真的绿色 → 页面用仓库版本把它升到 0.2.0（revision 2、chart 0.2.0）→ 卸载 → 删仓库 → `helm repo list` 空。3.2 秒跑完。
 - 真集群验收（`TestRealClusterHelm`）：自建命名空间 + 本地最小 chart（Chart.yaml + 一个 ConfigMap 模板）→ `helm install` → 表格 revision 1 → 面板读到 `color: blue` → 坏 values 的 dry run 被拒（显示 helm 原话）→ 好 values 的 dry run 渲染出 `color: "green"` → 写 → 集群里 ConfigMap 变绿、revision 2 → history 两条 → 回滚到 1 → revision 3、ConfigMap 变蓝 → 打错名字不放行 → 打对卸载 → 表格空、`helm list` 空。2.2 秒跑完。
 
+### 8.11 多选批量、命令面板、重连、kubeconfig 多路径（v1.2）
+
+- **多选**：用 mygo v0.10.0 自带的 `ui.Selection[string]`（`ListState.Selection` + 行 `Key`），Ctrl 点选、Shift 连选、Ctrl+A 全选过滤结果都由列表自己处理，窗口只读它的内容；行键是 `Row.ID()`，所以对象走了、被过滤掉了，选择会跟着消失。
+- **批量动作条放在过滤条里，不另起一行**：表格上方插入一行会让表格丢掉键盘焦点（实测：之后 `Enter` 不再打开选中行）。所以选择超过一行时，过滤条自己的按钮（Columns/Create/Logs/…）让位，换成 `N chosen` + Delete… / Cordon… / Copy names / Clear。
+- **批量删除**：一个 goroutine 顺序执行（一次一个，别向 API server 一次倒出几十个删除），每步经 `batches` 通道回主线程；对话框显示 `n of m done: <对象>`，失败项结束时逐条列出集群原话并保持打开，全成功才关闭并写状态栏。要求输入 `delete`——与单对象删除要打名字同一条规则。批量 cordon 可逆，只确认一次；全部已 cordon 时按钮变 Uncordon。
+- **命令面板（Ctrl+K）**：命令每次从 state 现算（所有 kind、context、namespace、日志/终端/转发、刷新、创建、设置、关标签），所以每条跑的都是点击跑的那段代码。输入即过滤，`Enter` 跑第一个匹配。**方向键要向搜索框本身要**（`field.Shortcut`，与 mygo 的 Combobox 同一手法）：单行输入框会把上下键当成光标移动吃掉，窗口级的 `c.Shortcut` 拿不到。
+- **重连（F5）**：清空各标签的行、重新拨号、重新列命名空间并起 watch。状态栏显示 `connecting Ns` / `syncing` / `live` / `offline`：client-go 的 `Connect` 把「拨号 + 列命名空间 + 起 informer」做完才返回，所以窗口只说它真能观测到的两个阶段（拨号中、watch 还没列完），不编造更细的步骤。
+- **kubeconfig 多路径**：设置里存一份有序列表，按 `os.PathListSeparator` 拼成 `KUBECONFIG` 交给 client-go：合并语义（先出现的文件里的同名 context 胜出）由 clientcmd 保证，窗口不自己实现一遍。改动立即重读 context 列表并重连原来那个 context（列表里还有它时）。读不了的文件逐条列出原因——client-go 会跳过它，窗口不隐瞒这一点。空列表不动环境变量（用户自己设的 `KUBECONFIG` 仍然有效）。
+- **验收**：`TestRealClusterBatchDelete`（真集群 5 个 Pod 里选 3 删除，集群确实剩 2）、`TestF5StartsTheConnectionOver`（假 dial 先拒后通，看得见 connecting 与 offline）、`TestRealClusterReconnect`（真连接重连后行回来）、`TestRealClusterKubeconfigList`（两个文件合并出两个 context，用第二个连上真集群取到 28 个 Pod）。
+- **内存**：连集群的真窗口工作集 95.5 / 95.8 / 95.8 MB（6 / 10 / 15 秒），与 v1.2 之前一致。
+
 ---
 
 ## 9. 安全模型
