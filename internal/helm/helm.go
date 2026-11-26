@@ -60,6 +60,9 @@ type UpgradeOptions struct {
 	// ("repo/chart"): helm cannot upgrade a release without the chart, and a
 	// release does not record where its chart came from.
 	Chart string
+	// Version picks one version of the chart, empty for the newest: upgrading
+	// from a repository is how a release moves to a newer chart.
+	Version string
 	// Values is the YAML of the values to use. It is the whole set the user
 	// supplies: chart defaults fill in whatever it leaves out.
 	Values string
@@ -304,6 +307,9 @@ func (c *Client) Upgrade(ctx context.Context, o UpgradeOptions) (Result, error) 
 		return Result{}, fmt.Errorf("writing the values: %w", err)
 	}
 	args := []string{"upgrade", o.Name, chart, "-n", o.Namespace, "-f", path, "-o", "json"}
+	if version := strings.TrimSpace(o.Version); version != "" {
+		args = append(args, "--version", version)
+	}
 	if o.DryRun {
 		// A server dry run renders the chart and lets the cluster validate the
 		// objects without writing them, so what the window shows before the
