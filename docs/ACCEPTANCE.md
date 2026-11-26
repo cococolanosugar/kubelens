@@ -192,3 +192,16 @@
 没有做到的：高亮的视觉效果、系统保存/选择对话框、真实剪贴板复制粘贴这三项都只验到逻辑层，需要人点一次；「重启后最近命令还在」只验到写盘调用，没有真的重启窗口再读。
 
 
+
+## 10. 追加：拖拽重排与复制日志行（1.5.0）
+
+| 项目 | 怎么验的 | 证据 | 结论 |
+|---|---|---|---|
+| Hotbar 拖拽重排 | 离线 `TestDraggingAPinMovesItAndKeepsTheOrder`：真拖一条 pin 到另一条上 | 顺序变了、状态栏说 `moved`、`internal/store` 的 saver 收到新顺序（重启后读回由既有的 pins 持久化测试覆盖） | ✅ |
+| Hotbar 键盘重排 | 离线 `TestAltMovesThePinOfTheTabShown` / `TestMovingAPinThatIsNotThereSaysSo` | `Alt+↑↓` 移动当前标签对应的那条；到头说「already the first/last pin」；未固定的标签说怎么固定 | ✅ |
+| 标签拖拽重排 | 离线 `TestDraggingATabMovesItInTheStrip` / `TestCtrlDigitsFollowTheStripOrder` | 拖最后一个标签到最前 → 顺序变、被拖的标签仍显示；`Ctrl+数字` 跟着新顺序 | ✅ |
+| 中键关标签 | 离线 `TestMiddleClickClosesATab` / `TestMiddleClickKeepsTheLastTab` | 中键按下即关；最后一个不关并说明原因 | ✅（按下即关是 v0.10.0 API 下唯一确定的行为） |
+| 复制日志选中行 | 离线 `TestCopyingChosenLogLinesKeepsTheOrderOfTheTab` / `...WithoutTimesLeavesTheStampsOut` / `...NothingSaysHowToChoose` / `...LinesTheRingDroppedSaysSo` / `...SkipsTheTabsOwnMarks` | 按日志顺序复制、时间戳跟开关、无选择给提示、被环丢弃的行跳过并放手、自带分隔线不复制 | ✅（逻辑与剪贴板写入）/⚠️（真系统剪贴板需人点一次） |
+| mygo 拖拽的两个坑 | 实测对照：同一张表放窗口顶部能重排、放底部静默不触发；`ui.List` 的行挂 `Drag` 不生效 | 记进 `AGENTS.md` §6 与 `DESIGN.md` §8.12；Hotbar 因此改成 `ui.Column` 铺行 | ✅（已绕过，不是我们的缺陷） |
+
+截图：`build/v15-arranged.png`（重排后的窗口：Hotbar 顺序与标签顺序都是拖过的）。拖拽过程本身拍不到，只有结果页与断言。

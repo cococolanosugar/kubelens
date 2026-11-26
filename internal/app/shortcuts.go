@@ -41,6 +41,16 @@ func (s *State) shortcuts(c *ui.Context) {
 		s.reconnect()
 		return
 	}
+	// The hotbar's pins: Alt and an arrow moves the pin of the tab shown, the
+	// way dragging it over its neighbour does.
+	if c.Shortcut(ui.Alt, ui.KeyUp) {
+		s.moveShownPin(-1)
+		return
+	}
+	if c.Shortcut(ui.Alt, ui.KeyDown) {
+		s.moveShownPin(1)
+		return
+	}
 	// Tabs. The Shift variants come first: Ctrl+Shift+Tab is not Ctrl+Tab.
 	if c.Shortcut(ui.Ctrl|ui.Shift, ui.KeyTab) || c.Shortcut(ui.Ctrl, ui.KeyPageUp) {
 		s.cycleView(-1)
@@ -73,6 +83,14 @@ func (s *State) shortcuts(c *ui.Context) {
 	}
 	if c.Shortcut(ui.Ctrl|ui.Shift, ui.KeyL) || c.Shortcut(ui.Ctrl, ui.KeyL) {
 		s.openLogsSelected()
+	}
+	// Copying what the log tab shows: the terminal's own keys copy its screen,
+	// so this one answers only while a log tab is the dock's tab shown.
+	if c.Shortcut(ui.Ctrl|ui.Shift, ui.KeyC) {
+		if tab := s.currentLogTab(); tab != nil {
+			s.copyLogLines(c, tab)
+			return
+		}
 	}
 	if c.Shortcut(ui.Ctrl, ui.KeyJ) {
 		s.toggleDock()

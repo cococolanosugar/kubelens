@@ -107,6 +107,13 @@ type logTab struct {
 	ended   bool
 
 	list ui.ListState
+
+	// The lines chosen to copy, by their number in the ring: a line that
+	// arrives, or an old one the ring drops, must not make the choice mean
+	// another line. selIdx is the row the list makes current, which the list
+	// follows by key as lines come.
+	sel    ui.Selection[int]
+	selIdx int
 }
 
 // logBatch is what a log reader brings the main thread: lines it just read, or
@@ -160,6 +167,7 @@ func (s *State) openLogs(namespace, pod string) {
 		follow:     true,
 		wrap:       true,
 		timestamps: true,
+		selIdx:     -1,
 	}
 	s.tabs = append(s.tabs, tab)
 	s.tab, s.dockOpen = len(s.tabs)-1, true

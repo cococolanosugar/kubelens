@@ -201,7 +201,26 @@ func (s *State) hotbar(c *ui.Context) {
 		ui.Text(c, "Nothing pinned yet").FontSize(11).TextColor(t.TextMuted.Alpha(0.7)).Padding(2, 14)
 		return
 	}
-	ui.List(c, &s.pinList, len(pins), func(i int) { s.pinRow(c, i) })
+	// The pins are rows of their own rather than a list's: a list takes the
+	// press for its rows and a row of a list cannot start a drag, and dragging
+	// a pin over another is how the hotbar is arranged. They are few, so the
+	// keyboard walks the catalog, and Alt and the arrows move a pin.
+	ui.Column(c).Gap(0).Children(func() {
+		for i := range pins {
+			s.pinRow(c, i)
+		}
+	})
+	// The room under the last pin takes a pin dragged past every one of them:
+	// dragging a pin to the bottom of the hotbar moves it last.
+	tail := ui.Row(c).Height(8).FillWidth().Tooltip("Drag a pin here to move it last")
+	if _, ok := ui.DragOver[pinDrag](tail); ok {
+		tail.DrawOver(func(p *ui.Painter, r ui.Rect) {
+			p.Fill(ui.Rect{X: r.X, Y: r.Y, W: r.W, H: 2}, t.Accent, 1)
+		})
+	}
+	if from, ok := ui.Drop[pinDrag](tail); ok {
+		s.dragPinTo(int(from), len(pins))
+	}
 }
 
 // pinRow shows one pin: its color, its kind, its namespace and a way to drop
@@ -225,6 +244,17 @@ func (s *State) pinRow(c *ui.Context, i int) {
 	if row.RowClicked() {
 		s.applyPin(i)
 	}
+	// A pin is dragged over another to move it: it lands where it is let go.
+	// Over a pin it goes before that one; below the last one, it goes last.
+	if from, ok := ui.DragOver[pinDrag](row); ok && int(from) != i && int(from) != i+1 {
+		row.DrawOver(func(p *ui.Painter, r ui.Rect) {
+			p.Fill(ui.Rect{X: r.X, Y: r.Y, W: r.W, H: 2}, t.Accent, 1)
+		})
+	}
+	if from, ok := ui.Drop[pinDrag](row); ok {
+		s.dragPinTo(int(from), i)
+	}
+	row.Drag(pinDrag(i))
 }
 
 // contextRow shows one context, marked when it is the active one. The row

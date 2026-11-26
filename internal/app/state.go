@@ -130,8 +130,7 @@ type State struct {
 	groups []kindGroup
 
 	// Hotbar pins, by context: each is a kind in a namespace.
-	pins    map[string][]Pin
-	pinList ui.ListState
+	pins map[string][]Pin
 
 	// Columns the column menu hid, by kind and key, and the count of the
 	// changes to them: the table's column list is cached against it.
@@ -1188,6 +1187,106 @@ func (s *State) removePin(i int) {
 	s.pins[s.active] = append(slices.Clone(pins[:i]), pins[i+1:]...)
 	s.status = "unpinned " + pinLabel(pins[i])
 	s.persist()
+}
+
+// movePins puts the dragged pins where the drop landed, in the order they had,
+// and keeps that order: the hotbar is the person's own arrangement. to is the
+// index of the pin the drop was let go on, in the list as it was, or the
+// number of pins for a drop past the last one: the dropped pins go before it.
+func (s *State) movePins(rows []int, to int) {
+	pins := s.currentPins()
+	n := len(pins)
+	if n == 0 || len(rows) == 0 {
+		return
+	}
+	moved := make([]Pin, 0, len(rows))
+	taken := make(map[int]bool, len(rows))
+	for _, row := range rows {
+		if row < 0 || row >= n || taken[row] {
+			continue
+		}
+		taken[row] = true
+		moved = append(moved, pins[row])
+	}
+	if len(moved) == 0 {
+		return
+	}
+	rest := make([]Pin, 0, n-len(moved))
+	at := 0
+	for i, pin := range pins {
+		if i == to {
+			at = len(rest)
+		}
+		if !taken[i] {
+			rest = append(rest, pin)
+		}
+	}
+	if to >= n {
+		at = len(rest)
+	}
+	order := make([]Pin, 0, n)
+	order = append(order, rest[:at]...)
+	order = append(order, moved...)
+	order = append(order, rest[at:]...)
+	s.pins[s.active] = order
+	if len(moved) == 1 {
+		s.status = "moved " + pinLabel(moved[0]) + " to " + strconv.Itoa(at+1)
+	} else {
+		s.status = "moved " + strconv.Itoa(len(moved)) + " pins"
+	}
+	s.persist()
+	s.requestFrame()
+}
+
+// dragPinTo moves the pin a person dragged onto another one. A pin let go on
+// another goes before it; let go past the last one, it goes last. A drop that
+// changes nothing says nothing.
+func (s *State) dragPinTo(from, to int) {
+	if from < 0 || from == to || from+1 == to {
+		return
+	}
+	s.movePins([]int{from}, to)
+}
+
+// moveShownPin moves the pin of the tab shown one place up or down, so that the
+// order can be arranged without a pointer. It says why nothing moved when the
+// tab has no pin or the pin is already at that end.
+func (s *State) moveShownPin(delta int) {
+	pins := s.currentPins()
+	want := Pin{Kind: s.kind, Namespace: s.ns}
+	from := -1
+	for i, pin := range pins {
+		if pin == want {
+			from = i
+			break
+		}
+	}
+	if from < 0 {
+		s.status = "the tab shown is not pinned: the hotbar's + pins it"
+		return
+	}
+	to := from + delta
+	if to < 0 || to >= len(pins) {
+		if delta < 0 {
+			s.status = "already the first pin"
+		} else {
+			s.status = "already the last pin"
+		}
+		return
+	}
+	// A single pin moves past its neighbour: the same block move the drag
+	// makes, with the place that neighbour had.
+	block := []Pin{pins[from]}
+	rest := make([]Pin, 0, len(pins)-1)
+	rest = append(rest, pins[:from]...)
+	rest = append(rest, pins[from+1:]...)
+	pinsCopy := append(make([]Pin, 0, len(pins)), rest[:to]...)
+	pinsCopy = append(pinsCopy, block...)
+	pinsCopy = append(pinsCopy, rest[to:]...)
+	s.pins[s.active] = pinsCopy
+	s.status = "moved " + pinLabel(want) + " to " + strconv.Itoa(to+1)
+	s.persist()
+	s.requestFrame()
 }
 
 // pinLabel names a pin as the status line says it.

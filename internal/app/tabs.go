@@ -194,20 +194,38 @@ func tabSummary(v *viewState) string {
 	return strconv.Itoa(len(v.shown)) + " of " + strconv.Itoa(len(v.rows)) + " shown"
 }
 
+// pinDrag and tabDragIndex are what the window's own drags carry: a pin dragged
+// over the hotbar, and a tab dragged over the strip. Each has its own type, so
+// the engine matches a drop to a source by the value it carries: a tab dragged
+// over the sidebar is never taken for a pin.
+type pinDrag int
+
+type tabDragIndex int
+
+// tabDrag is what the strip saw in one frame: which tab was clicked, which one
+// asked to close, which one the pointer presses with the middle button, and
+// where a tab dragged over another would land. The strip acts on it once its
+// children are built: closing or moving a tab while its own children draw would
+// move what the frame is walking.
+type tabDrag struct {
+	chosen, closing, middle int
+	from, to, over          int
+}
+
+// newTabDrag is a strip that saw nothing.
+func newTabDrag() tabDrag {
+	return tabDrag{chosen: -1, closing: -1, middle: -1, from: -1, to: -1, over: -1}
+}
+
 // tabBar is the row of tabs over the table: one per open view, the chosen one
 // underlined, a way to close it and a way to open another.
 func (s *State) viewTabBar(c *ui.Context) {
 	t := c.Theme()
-	// A click is taken here and applied after the row is built: closing or
-	// switching a tab while its own children draw would move what the frame
-	// is walking.
-	chosen, closing := -1, -1
-	ui.Row(c).Padding(3, 8).Gap(2).AlignItems(ui.Center).Background(t.Surface).
+	d := newTabDrag()
+	bar := ui.Row(c).Padding(3, 8).Gap(2).AlignItems(ui.Center).Background(t.Surface).
 		Children(func() {
 			for i, v := range s.views {
-				if s.viewTabRow(c, i, v, &closing) {
-					chosen = i
-				}
+				s.viewTabRow(c, i, v, &d)
 			}
 			if ui.Button(c, "+").Width(24).Shrink(0).
 				Tooltip("Open a tab for the kind shown").Clicked() {
@@ -215,18 +233,28 @@ func (s *State) viewTabBar(c *ui.Context) {
 			}
 			ui.Spacer(c)
 		})
+	// A tab dragged past the last one goes to the end: the room the strip has
+	// left takes the drop the tabs themselves did not.
+	if from, ok := ui.Drop[tabDragIndex](bar); ok {
+		d.from, d.to = int(from), len(s.views)
+	}
 	switch {
-	case closing >= 0:
-		s.closeView(closing)
-	case chosen >= 0:
-		s.selectView(chosen)
+	case d.middle >= 0:
+		s.closeView(d.middle)
+	case d.closing >= 0:
+		s.closeView(d.closing)
+	case d.from >= 0 && d.to >= 0:
+		s.moveTab(d.from, d.to)
+	case d.chosen >= 0:
+		s.selectView(d.chosen)
 	}
 }
 
-// tabRow draws one tab, and reports whether the row itself was clicked. A click
-// on its × writes the tab's index into closing instead, so the tab closes
-// rather than comes forward.
-func (s *State) viewTabRow(c *ui.Context, i int, v *viewState, closing *int) bool {
+// viewTabRow draws one tab, and writes into d what happened to it: a click on
+// the row comes forward, a click on its × closes it, a middle press closes it,
+// and a tab dragged over another says where it would land. The strip acts once
+// the whole row of tabs is built.
+func (s *State) viewTabRow(c *ui.Context, i int, v *viewState, d *tabDrag) {
 	t := c.Theme()
 	on := i == s.tabIdx
 	closed := false
@@ -243,12 +271,33 @@ func (s *State) viewTabRow(c *ui.Context, i int, v *viewState, closing *int) boo
 			if len(s.views) > 1 {
 				if ui.Text(c, "×").FontSize(11).TextColor(t.TextMuted.Alpha(0.6)).
 					Tooltip("Close this tab").Clicked() {
-					*closing = i
+					d.closing = i
 					closed = true
 				}
 			}
 		})
+	// A tab is dragged over the strip to another place, as a browser's is: what
+	// is dragged is the tab's own index, and where it lands is the tab it was
+	// let go over.
+	if from, ok := ui.DragOver[tabDragIndex](row); ok && int(from) != i {
+		d.over = i
+	}
+	if just, ok := ui.Drop[tabDragIndex](row); ok {
+		d.from, d.to = int(just), i
+	}
+	if button, ok := row.PressedButton(); ok && button == 2 {
+		// The middle button closes the tab, as a browser's tab strip does. The
+		// press closes it rather than its release: only a press tells the UI
+		// which button it is.
+		d.middle = i
+	}
+	over := d.over == i && d.from != i
 	row.DrawOver(func(p *ui.Painter, r ui.Rect) {
+		if over {
+			// Where the tab dragged would land: a line at this tab's leading
+			// edge, which is what the move does.
+			p.Fill(ui.Rect{X: r.X - 1, Y: r.Y + 2, W: 2, H: r.H - 4}, t.Accent, 1)
+		}
 		if !on {
 			return
 		}
@@ -260,5 +309,42 @@ func (s *State) viewTabRow(c *ui.Context, i int, v *viewState, closing *int) boo
 	// A tab's menu closes it or every other one, as a right click closes a tab
 	// in the browsers this window is meant to feel like.
 	row.ContextMenu(func(m *ui.Menu) { s.tabMenu(m, i) })
-	return row.RowClicked() && !closed
+	// The row drags itself: a press that moves becomes a drag of this tab, and
+	// a press that does not stays the click that brings it forward.
+	row.Drag(tabDragIndex(i))
+	if row.RowClicked() && !closed {
+		d.chosen = i
+	}
+}
+
+// moveTab puts the dragged tab where it was let go: before the tab it was
+// dropped on, or at the end when it was dropped past the last one. The tab
+// shown stays shown, at its new index.
+func (s *State) moveTab(from, to int) {
+	if from < 0 || from >= len(s.views) || to < 0 || to > len(s.views) || from == to {
+		return
+	}
+	shown := s.views[s.tabIdx]
+	v := s.views[from]
+	s.views = slices.Delete(s.views, from, from+1)
+	at := to
+	if from < to {
+		at = to - 1
+	}
+	if at > len(s.views) {
+		at = len(s.views)
+	}
+	if at == from {
+		// The drop changes nothing: a tab let go where it already is stays put.
+		return
+	}
+	s.views = slices.Insert(s.views, at, v)
+	for i, tab := range s.views {
+		if tab == shown {
+			s.tabIdx = i
+			break
+		}
+	}
+	s.status = "moved " + s.tabLabel(v)
+	s.requestFrame()
 }

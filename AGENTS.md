@@ -117,6 +117,7 @@ docs/DESIGN.md          架构事实来源
 ### 列表点击（M0 的坑，已修正）
 
 - `ui.List`/`ui.Table` 会吃掉行上的 `OnClick`。**正确做法是行内容调 `RowClicked()` / `RowDoubleClicked()`**：它把点击留给列表（列表继续管选中和键盘），只把"点到了"报给行；`OnClick` 则会把点击抢走。
+- **拖拽行有两条 v0.10.0 的坑**（v1.5 实测）：① `ListState.Reorder` 只在列表贴着窗口原点时正确，列表有偏移（比如侧栏底部的 Hotbar）落点坐标就算错——测试里同一张表放顶部能重排、放底部静默不触发；② `ui.List` 的行拿不到自己的 press，行上挂 `Drag` 不生效。要让一行可拖动重排就**别用 ui.List**：用 `ui.Column` 铺行，行元素自己 `.Drag(v)`，目标行用 `ui.Drop[T]` / `ui.DragOver[T]` 接收（包级泛型函数，不是方法）。不同来源的拖拽要用**各自的自定义类型**（如 `pinDrag`、`tabDragIndex`），引擎按值类型匹配 drop，否则标签拖到 Hotbar 上会被当成 pin。
 - 行上还要响应键盘移动选中时，配合检测 `*Selected` 变化（`internal/app/view.go` 的 clusters 列表两种都接了）。
 
 ### 数据层

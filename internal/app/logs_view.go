@@ -1,6 +1,7 @@
 package app
 
 import (
+	"strconv"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
@@ -41,6 +42,17 @@ func (s *State) logControls(c *ui.Context, tab *logTab) {
 		ui.Toggle(c, &tab.wrap, "Wrap")
 		if ui.Button(c, "Save…").Tooltip("Write the lines shown to a file").Clicked() {
 			s.saveLogsAs(tab)
+		}
+		copyLabel, copyTip := "Copy", "Copy the lines chosen (Ctrl+Shift+C)"
+		if n := tab.sel.Len(); n > 0 {
+			copyLabel = "Copy " + strconv.Itoa(n)
+		}
+		copied := ui.Button(c, copyLabel).Tooltip(copyTip)
+		if tab.sel.Len() == 0 {
+			copied.Disabled(true)
+		}
+		if copied.Clicked() {
+			s.copyLogLines(c, tab)
 		}
 		if ui.Button(c, "Clear").Clicked() {
 			tab.clear()
@@ -84,6 +96,18 @@ func (s *State) logLines(c *ui.Context, tab *logTab) {
 		// Following the end is the list's job: it stays at the end while lines
 		// come, and stops following as the user scrolls away from it.
 		tab.list.FollowEnd = tab.follow && !tab.paused
+		// The lines are chosen by their number in the ring: a Ctrl-click adds
+		// one, a Shift-click takes a range, Ctrl+A takes what the tab shows.
+		// The choice is what Copy writes to the clipboard.
+		tab.list.Selected = &tab.selIdx
+		tab.list.Selection = &tab.sel
+		tab.list.MenuKeepsSelection = true
+		tab.list.Key = func(i int) any {
+			if i < 0 || i >= len(tab.shown) {
+				return nil
+			}
+			return tab.shown[i]
+		}
 		ui.List(c, &tab.list, len(tab.shown), func(i int) { s.logLine(c, tab, i) }).Grow(1)
 	}
 }
@@ -108,12 +132,15 @@ func (s *State) logLine(c *ui.Context, tab *logTab, i int) {
 		return
 	}
 	stamp, message := splitLogStamp(line)
-	ui.Row(c).Gap(10).AlignItems(ui.Start).Padding(1, 10).Children(func() {
+	row := ui.Row(c).Gap(10).AlignItems(ui.Start).Padding(1, 10).Children(func() {
 		if tab.timestamps && stamp != "" {
 			ui.Text(c, stamp).Font("monospace").FontSize(10.5).TextColor(t.TextMuted.Alpha(0.8)).Shrink(0)
 		}
 		s.logMessage(c, tab, message)
 	})
+	// A line's menu copies it, or every line chosen with it, as the dock's
+	// Copy button copies the choice.
+	row.ContextMenu(func(m *ui.Menu) { s.logLineMenu(m, tab, tab.shown[i]) })
 }
 
 // logMessage draws what the container wrote, with the first match of the filter
