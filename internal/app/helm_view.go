@@ -78,11 +78,14 @@ func (s *State) upgradePage(c *ui.Context) {
 	ui.Divider(c)
 
 	ui.Text(c, "Chart").FontSize(11).TextColor(t.TextMuted)
-	ui.TextInput(c, &s.upgradeChart).Placeholder("./chart, or repo/chart").Width(520).AutoFocus()
+	ui.TextInput(c, &s.upgradeChart).Placeholder("./chart, or repo/chart").Width(520)
 	ui.Text(c, "helm renders the release from its chart, and a release does not record where the chart came from, "+
-		"so it has to be named here: a path to a chart directory, or a repository reference. "+
-		"Listing a chart's repository is coming in a later version.").
+		"so it has to be named here: a path to a chart directory, or a repository reference.").
 		FontSize(11).TextColor(t.TextMuted).MaxWidth(720)
+	s.upgradeRepoPicker(c)
+	if version := strings.TrimSpace(s.upgradeVersion); version != "" {
+		ui.Text(c, "The check renders version "+version+" of the chart.").FontSize(11).TextColor(t.TextMuted).MaxWidth(720)
+	}
 
 	ui.Text(c, "Values").FontSize(11).TextColor(t.TextMuted).Padding(8, 0, 0, 0)
 	ui.Text(c, "These start from what the release was given. Chart defaults fill in whatever they leave out.").
@@ -107,10 +110,10 @@ func (s *State) upgradePage(c *ui.Context) {
 		if s.upgradeChecking {
 			ui.Text(c, "rendering…").FontSize(11).TextColor(t.TextMuted)
 		}
-		if s.upgradePassed && s.upgradeChecked != s.upgradeValuesNow() {
-			// The values changed since the check: what it read is not what
-			// would be written.
-			ui.Text(c, "the values changed since the check: check again").FontSize(11).TextColor(t.Warning)
+		if s.upgradePassed && s.upgradeChecked != s.upgradeSignature() {
+			// The page changed since the check: what it read is not what would
+			// be written.
+			ui.Text(c, "the page changed since the check: check again").FontSize(11).TextColor(t.Warning)
 		}
 		ui.Spacer(c)
 		if ui.Button(c, "Cancel").Clicked() {

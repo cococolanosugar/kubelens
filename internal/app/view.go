@@ -303,6 +303,12 @@ func (s *State) filterBar(c *ui.Context) {
 			if ui.Button(c, "Refresh").Tooltip("Read the releases with helm again").Clicked() {
 				s.loadHelm(true)
 			}
+			if ui.Button(c, "Install").Tooltip("Install a release from a chart repository").Clicked() {
+				s.openInstall()
+			}
+			if ui.Button(c, "Repos").Tooltip("The chart repositories helm knows").Clicked() {
+				s.openRepos()
+			}
 		}
 		s.columnsMenu(c)
 		if s.phase == phaseLive && s.kind != kindHelm {

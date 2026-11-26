@@ -165,6 +165,23 @@ func (s *State) dialogs(c *ui.Context) {
 		}
 		return
 	}
+	// A new release is chosen from a chart repository, and the repositories are
+	// managed on their own page: both hold more than a question's worth of
+	// fields, so they are pages as the upgrade one is.
+	if s.installOpen {
+		ui.Modal(c, &s.installOpen, func() { s.installPage(c) })
+		if !s.installOpen {
+			s.closeInstall()
+		}
+		return
+	}
+	if s.reposOpen {
+		ui.Modal(c, &s.reposOpen, func() { s.reposPage(c) })
+		if !s.reposOpen {
+			s.closeRepos()
+		}
+		return
+	}
 	// The upgrade page sits over the table as the settings page does: it holds
 	// an editor, which a dialog the size of a question has no room for.
 	if s.upgradeOpen {

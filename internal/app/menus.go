@@ -246,8 +246,14 @@ func (s *State) tableMenu(m *ui.Menu) {
 		s.status = "refreshed " + s.kind
 	})
 	// A release is installed from a chart the window has no template for; the
-	// Helm page names one instead.
-	s.menuItem(m, "Create…", !live || s.kind == kindHelm, 0, 0, func(c *ui.Context) { s.openCreate() })
+	// Helm page names one instead, and the repositories it comes from have a
+	// page of their own.
+	if s.kind == kindHelm {
+		s.menuItem(m, "Install a release…", !live, 0, 0, func(c *ui.Context) { s.openInstall() })
+		s.menuItem(m, "Repositories…", !live, 0, 0, func(c *ui.Context) { s.openRepos() })
+	} else {
+		s.menuItem(m, "Create…", !live, 0, 0, func(c *ui.Context) { s.openCreate() })
+	}
 	m.Separator()
 	m.Submenu("Columns", func(m *ui.Menu) { s.columnItems(m) })
 	m.Submenu("Namespace", func(m *ui.Menu) {

@@ -161,6 +161,49 @@ type State struct {
 	helmAt        time.Time
 	helmAnswers   chan helmAnswer
 
+	// The chart repositories helm knows, and the page that adds and removes
+	// them: what the last read answered, and what the page is doing now.
+	helmRepos      []helm.Repo
+	helmReposReady bool
+	helmReposAt    time.Time
+	helmReposErr   string
+	helmReposBusy  bool
+	reposOpen      bool
+	repoNewName    string
+	repoNewURL     string
+	repoErr        string
+	repoNote       string
+	repoBusy       bool
+	// repoConfirm is the repository the page asks about removing: helm has no
+	// undo for a removal, so it asks once.
+	repoConfirm string
+
+	// The install page: the repository and chart a new release comes from, the
+	// release to make, and the values to render it with.
+	installOpen      bool
+	installRepo      string
+	installChart     string
+	installVersion   string
+	installName      string
+	installNamespace string
+	installValues    editor.State
+	installCharts    []helm.ChartEntry
+	installVersions  []helm.ChartEntry
+	installErr       string
+	installSearching bool
+	installChecked   string
+	installResult    helm.Result
+	installChecking  bool
+	installBusy      bool
+
+	// The upgrade page's way into a repository: the chart its release came
+	// from, the versions a repository offers of it, and the version chosen.
+	upgradeVersion   string
+	upgradeRepo      string
+	upgradeVersions  []helm.ChartEntry
+	upgradePickErr   string
+	upgradeSearching bool
+
 	// The upgrade page: the release, the chart to render it from, the values
 	// edited, and what the dry run said about them.
 	upgradeOpen     bool
@@ -371,7 +414,7 @@ func newState(load func() ([]kube.Context, string, error), dial Fetcher) *State 
 		applies:     make(chan applyOutcome, 4),
 		metricAsk:   make(chan metricAnswer, 2),
 		promTests:   make(chan promTest, 2),
-		helmAnswers: make(chan helmAnswer, 4),
+		helmAnswers: make(chan helmAnswer, 16),
 		helmValues:  map[string]string{},
 		dockPct:     67,
 		pins:        map[string][]Pin{},

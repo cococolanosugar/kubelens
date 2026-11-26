@@ -28,17 +28,160 @@ type fakeHelm struct {
 	releases     []helm.Release
 	values       map[string]string
 	history      []helm.Revision
+	repos        []helm.Repo
+	charts       map[string][]helm.ChartEntry
 	listNames    []string
 	upgrades     []helm.UpgradeOptions
+	installs     []helm.InstallOptions
+	searches     []string
 	rolled       []int
 	uninstalled  []string
+	addedRepos   []string
+	removedRepos []string
+	updates      int
 	listErr      error
 	valuesErr    error
 	historyErr   error
 	upgradeErr   error
 	rollbackErr  error
 	uninstallErr error
+	reposErr     error
+	searchErr    error
+	installErr   error
+	addErr       error
+	removeErr    error
+	updateErr    error
 	manifest     string
+}
+
+// Repos answers the repositories helm knows.
+func (f *fakeHelm) Repos(context.Context) ([]helm.Repo, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.reposErr != nil {
+		return nil, f.reposErr
+	}
+	return append([]helm.Repo(nil), f.repos...), nil
+}
+
+// AddRepo records a repository added.
+func (f *fakeHelm) AddRepo(_ context.Context, name, url string) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.addErr != nil {
+		return "", f.addErr
+	}
+	f.addedRepos = append(f.addedRepos, name+" "+url)
+	f.repos = append(f.repos, helm.Repo{Name: name, URL: url})
+	return `"` + name + `" has been added to your repositories`, nil
+}
+
+// RemoveRepo records a repository removed.
+func (f *fakeHelm) RemoveRepo(_ context.Context, name string) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.removeErr != nil {
+		return "", f.removeErr
+	}
+	f.removedRepos = append(f.removedRepos, name)
+	kept := f.repos[:0]
+	for _, repo := range f.repos {
+		if repo.Name != name {
+			kept = append(kept, repo)
+		}
+	}
+	f.repos = kept
+	return `"` + name + `" has been removed from your repositories`, nil
+}
+
+// UpdateRepos counts an index update.
+func (f *fakeHelm) UpdateRepos(context.Context) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.updateErr != nil {
+		return "", f.updateErr
+	}
+	f.updates++
+	return "Update Complete. ⎈Happy Helming!⎈", nil
+}
+
+// Search answers the charts a reference offers, from the scripted map.
+func (f *fakeHelm) Search(_ context.Context, ref string, everyVersion bool) ([]helm.ChartEntry, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.searches = append(f.searches, ref)
+	if f.searchErr != nil {
+		return nil, f.searchErr
+	}
+	charts := f.charts[ref]
+	out := make([]helm.ChartEntry, 0, len(charts))
+	for _, chart := range charts {
+		if !everyVersion {
+			continue
+		}
+		out = append(out, chart)
+	}
+	if everyVersion {
+		return out, nil
+	}
+	// Without --versions helm answers the newest version of each chart.
+	seen := map[string]bool{}
+	for _, chart := range charts {
+		if seen[chart.Chart] {
+			continue
+		}
+		seen[chart.Chart] = true
+		out = append(out, chart)
+	}
+	return out, nil
+}
+
+// Install answers what an install would do, and records the ask.
+func (f *fakeHelm) Install(_ context.Context, o helm.InstallOptions) (helm.Result, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.installs = append(f.installs, o)
+	if f.installErr != nil {
+		return helm.Result{}, f.installErr
+	}
+	if !o.DryRun {
+		return helm.Result{Description: "Install complete"}, nil
+	}
+	manifest := f.manifest
+	if manifest == "" {
+		manifest = "---\nkind: ConfigMap\n"
+	}
+	return helm.Result{Description: "Dry run complete", Status: "pending-install", Version: 1, Manifest: manifest}, nil
+}
+
+func (f *fakeHelm) installCalls() []helm.InstallOptions {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]helm.InstallOptions(nil), f.installs...)
+}
+
+func (f *fakeHelm) searched() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string(nil), f.searches...)
+}
+
+func (f *fakeHelm) addedRepositories() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string(nil), f.addedRepos...)
+}
+
+func (f *fakeHelm) removedRepositories() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string(nil), f.removedRepos...)
+}
+
+func (f *fakeHelm) updatesDone() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.updates
 }
 
 func (f *fakeHelm) List(_ context.Context, namespace string) ([]helm.Release, error) {

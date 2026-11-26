@@ -32,9 +32,10 @@ const helmReading = "# Reading the values of this release…\n"
 // empty page.
 const helmNoValues = "# This release was given no values: it runs with the chart's own defaults.\n"
 
-// HelmSource is the helm the window asks: a release's values, its history, and
-// the changes an upgrade, a rollback and an uninstall make. A test hands the
-// window one that answers from a script.
+// HelmSource is the helm the window asks: a release's values, its history, the
+// changes an upgrade, a rollback and an uninstall make, and the chart
+// repositories a new release comes from. A test hands the window one that
+// answers from a script.
 type HelmSource interface {
 	List(ctx context.Context, namespace string) ([]helm.Release, error)
 	Values(ctx context.Context, namespace, name string, all bool) (string, error)
@@ -42,6 +43,12 @@ type HelmSource interface {
 	Upgrade(ctx context.Context, o helm.UpgradeOptions) (helm.Result, error)
 	Rollback(ctx context.Context, namespace, name string, revision int) (string, error)
 	Uninstall(ctx context.Context, namespace, name string) (string, error)
+	Repos(ctx context.Context) ([]helm.Repo, error)
+	AddRepo(ctx context.Context, name, url string) (string, error)
+	RemoveRepo(ctx context.Context, name string) (string, error)
+	UpdateRepos(ctx context.Context) (string, error)
+	Search(ctx context.Context, ref string, everyVersion bool) ([]helm.ChartEntry, error)
+	Install(ctx context.Context, o helm.InstallOptions) (helm.Result, error)
 }
 
 // The command line client answers the interface above.
@@ -117,7 +124,8 @@ func (s *State) askValues(release helm.Release) {
 }
 
 // helmAnswer is what the background brought: a list of releases, the values of
-// one, its history, or what a change did.
+// one, its history, the repositories helm knows, the charts of one, or what a
+// change did.
 type helmAnswer struct {
 	gen       int
 	kind      helmAnswerKind
@@ -127,6 +135,8 @@ type helmAnswer struct {
 	releases  []helm.Release
 	revisions []helm.Revision
 	values    string
+	repos     []helm.Repo
+	charts    []helm.ChartEntry
 	result    helm.Result
 	err       error
 }
@@ -142,6 +152,15 @@ const (
 	helmUpgraded
 	helmRolledBack
 	helmUninstalled
+	helmReposRead
+	helmRepoAdded
+	helmRepoRemoved
+	helmRepoUpdated
+	helmInstallChartsRead
+	helmInstallVersionsRead
+	helmUpgradeVersionsRead
+	helmInstallChecked
+	helmInstalled
 )
 
 // applyHelmAnswer takes what the background brought for the helm of this window.
@@ -247,6 +266,36 @@ func (s *State) applyHelmAnswer(a helmAnswer) {
 		s.closeDialog()
 		s.status = a.note
 		s.loadHelm(true)
+
+	case helmReposRead:
+		s.helmReposBusy = false
+		if a.err != nil {
+			s.helmReposErr = a.err.Error()
+			s.logError("reading the chart repositories", a.err)
+			return
+		}
+		s.helmReposErr, s.helmReposReady = "", true
+		s.helmReposAt = time.Now()
+		s.helmRepos = a.repos
+		s.keepRepoChoices()
+
+	case helmRepoAdded, helmRepoRemoved, helmRepoUpdated:
+		s.applyRepoChanged(a)
+
+	case helmInstallChartsRead, helmInstallVersionsRead, helmUpgradeVersionsRead:
+		s.applyCharts(a)
+
+	case helmInstallChecked:
+		s.installChecking = false
+		if a.err != nil {
+			s.installErr, s.installChecked = a.err.Error(), ""
+			s.logError("checking an install", a.err)
+			return
+		}
+		s.installErr, s.installChecked, s.installResult = "", a.said, a.result
+
+	case helmInstalled:
+		s.applyInstalled(a)
 	}
 }
 
@@ -417,7 +466,13 @@ func (s *State) openUpgrade(release helm.Release) {
 		return
 	}
 	s.upgradeTarget = release
+	// helm does not record where a release's chart came from, so the page names
+	// the chart itself, and a repository is one way to name it.
 	s.upgradeChart = ""
+	s.upgradeVersion = ""
+	s.upgradeRepo = ""
+	s.upgradeVersions, s.upgradePickErr = nil, ""
+	s.upgradeSearching = false
 	s.upgradeValues = editor.State{Label: "values.yaml"}
 	s.upgradeValues.Buffer = editor.NewBuffer("")
 	s.upgradeValues.Buffer.SetLanguage(editor.LanguageFor("values.yaml"))
@@ -429,6 +484,7 @@ func (s *State) openUpgrade(release helm.Release) {
 	s.upgradeText, s.upgradeErr, s.upgradeChecked, s.upgradeResult = "", "", "", helm.Result{}
 	s.upgradePassed, s.upgradeChecking, s.upgradeBusy = false, false, false
 	s.upgradeOpen = true
+	s.loadRepos(false)
 }
 
 // closeUpgrade drops the page without upgrading.
@@ -437,6 +493,9 @@ func (s *State) closeUpgrade() {
 	s.upgradeText, s.upgradeErr, s.upgradeChecked = "", "", ""
 	s.upgradeResult, s.upgradePassed = helm.Result{}, false
 	s.upgradeTarget = helm.Release{}
+	s.upgradeVersion, s.upgradeRepo = "", ""
+	s.upgradeVersions, s.upgradePickErr = nil, ""
+	s.upgradeSearching = false
 }
 
 // upgradeValuesNow is the values the editor holds.
@@ -447,14 +506,24 @@ func (s *State) upgradeValuesNow() string {
 	return s.upgradeValues.Buffer.String()
 }
 
-// upgradeReady reports whether the page may write: a check passed on the values
-// the editor holds now. An upgrade the cluster has not rendered is an upgrade
-// nobody read.
+// upgradeSignature is what the page holds: the chart it renders, the version of
+// it, and the values. A check is about this and no other.
+func (s *State) upgradeSignature() string {
+	return strings.Join([]string{
+		strings.TrimSpace(s.upgradeChart),
+		strings.TrimSpace(s.upgradeVersion),
+		s.upgradeValuesNow(),
+	}, "\x00")
+}
+
+// upgradeReady reports whether the page may write: a check passed on the chart,
+// the version and the values the page holds now. An upgrade the cluster has not
+// rendered is an upgrade nobody read.
 func (s *State) upgradeReady() bool {
 	return s.helm != nil && s.upgradeOpen && s.upgradePassed &&
 		!s.upgradeChecking && !s.upgradeBusy &&
 		strings.TrimSpace(s.upgradeChart) != "" &&
-		s.upgradeChecked == s.upgradeValuesNow()
+		s.upgradeChecked != "" && s.upgradeChecked == s.upgradeSignature()
 }
 
 // checkUpgrade renders the upgrade in the background: a dry run against the
@@ -471,14 +540,15 @@ func (s *State) checkUpgrade() {
 		return
 	}
 	target, values := s.upgradeTarget, s.upgradeValuesNow()
+	signature, version := s.upgradeSignature(), strings.TrimSpace(s.upgradeVersion)
 	s.upgradeChecking, s.upgradePassed = true, false
 	s.upgradeErr, s.upgradeText = "", ""
 	gen, ctx := s.gen, s.ctx
 	go func() {
 		result, err := source.Upgrade(ctx, helm.UpgradeOptions{
-			Name: target.Name, Namespace: target.Namespace, Chart: chart, Values: values, DryRun: true,
+			Name: target.Name, Namespace: target.Namespace, Chart: chart, Version: version, Values: values, DryRun: true,
 		})
-		s.helmAnswers <- helmAnswer{gen: gen, kind: helmChecked, id: target.ID(), result: result, said: values, err: err}
+		s.helmAnswers <- helmAnswer{gen: gen, kind: helmChecked, id: target.ID(), result: result, said: signature, err: err}
 		s.wakeUp()
 	}()
 }
@@ -489,12 +559,13 @@ func (s *State) runUpgrade() {
 		return
 	}
 	source := s.helm
-	target, chart, values := s.upgradeTarget, strings.TrimSpace(s.upgradeChart), s.upgradeValuesNow()
+	target, chart := s.upgradeTarget, strings.TrimSpace(s.upgradeChart)
+	version, values := strings.TrimSpace(s.upgradeVersion), s.upgradeValuesNow()
 	s.upgradeBusy, s.upgradeErr = true, ""
 	gen, ctx := s.gen, s.ctx
 	go func() {
 		_, err := source.Upgrade(ctx, helm.UpgradeOptions{
-			Name: target.Name, Namespace: target.Namespace, Chart: chart, Values: values,
+			Name: target.Name, Namespace: target.Namespace, Chart: chart, Version: version, Values: values,
 		})
 		s.helmAnswers <- helmAnswer{gen: gen, kind: helmUpgraded, id: target.ID(), err: err}
 		s.wakeUp()
