@@ -19,7 +19,7 @@
 | 项目 | 命令 | 结果 |
 |---|---|---|
 | 静态检查 | `mise exec -- just fmt-check vet` | **exit 0**（gofmt / `go vet ./...` / `go tool mygo vet`） |
-| 离线测试 | `mise exec -- go test ./... -count=1 -v` | **305 通过 / 34 跳过 / 0 失败**，8 个包全 green |
+| 离线测试 | `mise exec -- go test ./... -count=1 -v` | **306 通过 / 34 跳过 / 0 失败**，8 个包全 green |
 | 真集群整套 | `KUBELENS_CLUSTER=1 mise exec -- go test ./internal/app -run TestRealCluster -count=1 -v` | **26 通过 / 3 跳过 / 0 失败**，测试耗时 156.4 s（墙钟 158.3 s） |
 | 性能夹具 | `KUBELENS_PERF=1 mise exec -- go test ./internal/app -run 'TestTenThousand\|TestThousandPods' -count=1 -v` | 全通过（数字见 §3） |
 | 构建 | `mise exec -- go tool mygo build` | **19.6 s**，产物见 §1.1 |
@@ -35,8 +35,8 @@
 
 | 文件 | 字节 | SHA-256 |
 |---|---|---|
-| `kubelens-setup-1.1.0-amd64.exe`（安装包） | 10,161,987（9.7 MiB） | `F6B047B83C7D257C25D684193D4CA13F9AEFEB88F6E110286601123554359B3E` |
-| `Kubelens.exe`（裸程序） | 38,839,808（37.0 MiB） | `9DF4E3122F813152CEA259373AB77D0800113595CBBF53AECF9903B2177B7E42` |
+| `kubelens-setup-1.1.0-amd64.exe`（安装包） | 10,158,083（9.7 MiB） | `29C24223B614D6890EB20619EFB36E7BAA13B94A1875B89389315CF262503EC2` |
+| `Kubelens.exe`（裸程序） | 38,839,808（37.0 MiB） | `F4A200D52E2F3B86A8B1281DB312408158BD1DA073342D98AD13ADEFA4CA6E7D` |
 | `ghostty-vt.dll`（终端原生库，必须与 exe 同目录） | 2,173,952（2.1 MiB） | `53E8E2DD979702E8F2C48107AF19BE5A76EFC2E88EB7CF1097218E899665DA41` |
 
 安装包验收逐项（`tools/verify-install.ps1` 输出原文）：安装包存在 → 静默安装退出码 0 → `Kubelens.exe` / `ghostty-vt.dll` / `Uninstall.exe` 到位 → 卸载注册表项写入 → 开始菜单快捷方式写入 → **装好的那份能加载它旁边的终端库** → **装好的那份能在 `kubelens-test/talker` 容器里真跑一条命令** → 卸载退出码 0 → 注册表项/快捷方式/exe/dll/目录全部清空。
@@ -140,10 +140,10 @@
 | 多容器按容器画 + 汇总 | 真集群两容器 Pod | CPU 两条容器线 + `pod` 汇总线，图例分别是 app / sidecar / pod | ✅ |
 | 网络收发 | 真集群 recording rule 造 `container_network_*` | `Network in` / `Network out` 两张图有采样（`deep-pod-15m.png`） | ⚠️（数值是造的，见 §3） |
 | Node 页 CPU/内存/网络 + allocatable | 真集群 recording rule 造 node-exporter 序列与 `kube_node_status_allocatable` | `deep-node.png`；无 kube-state-metrics 时不画 allocatable 线（离线用例 `TestAClusterWithoutAllocatableDrawsNoLine`） | ⚠️ |
-| 集群指标页 | 真集群同上的 Prometheus | `deep-cluster.png`：allocatable 8 核 / 16 GiB、Top 8 Pod（CPU 与内存）、节点 CPU 条形榜 | ⚠️ |
+| 集群指标页 | 真集群同上的 Prometheus；离线 `TestTheClusterPageIsAlwaysClusterWide`（标签从带命名空间的 pin 打开时，问的仍是整集群，查询里没有 `namespace=`） | `deep-cluster.png`：allocatable 8 核 / 16 GiB、Top 8 Pod（CPU 与内存）、节点 CPU 条形榜 | ⚠️ |
 | 未配 Prometheus / 不可达 | 离线 `TestTheMetricsPageSaysWhereToPointAPrometheus`、`TestTheClusterPageSaysWhereToPointAPrometheus`；真集群把地址指向 `127.0.0.1:1` | `deep-unreachable.png`：`The Prometheus did not answer` + 原文 + `Try again` | ✅ |
 | 部分查询失败 | 离线每个面板各自记录错误；全部失败才整页报错 | `metrics_view_test.go` 的 refused 用例 | ✅ |
 | Prometheus warnings | 离线 `TestWhatThePrometheusWarmedAboutIsShown` | 页面底部原样列出 warning | ✅ |
 | 刷新节奏随窗口 | 离线：15m→30 s、1h→1m、6h→2m、24h→5m；`TestTheMetricsPageAsksOnlyWhileItShows` | 页面底部显示 `refreshed every 1m` 等 | ✅ |
 
-数字：`just ci` 离线 **305 通过 / 34 跳过 / 0 失败**；真集群整套 **26 通过 / 3 跳过 / 0 失败（156.4 s）**；构建 **19.6 s**、`Kubelens.exe` **37.0 MiB**、安装包 **9.7 MiB**、真窗口工作集 **95.3 MB**（6/10/15 s，基线 96.0，无回归）；安装包真装真卸 **15/15**。
+数字：`just ci` 离线 **306 通过 / 34 跳过 / 0 失败**；真集群整套 **26 通过 / 3 跳过 / 0 失败（156.4 s）**；构建 **19.6 s**、`Kubelens.exe` **37.0 MiB**、安装包 **9.7 MiB**、真窗口工作集 **95.3 MB**（6/10/15 s，基线 96.0，无回归）；安装包真装真卸 **15/15**。

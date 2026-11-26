@@ -90,10 +90,10 @@ func (s *State) tickClusterMetrics() {
 	now := time.Now()
 	s.cluster.busy, s.cluster.asked, s.cluster.err = true, now, ""
 	prom := s.prom
+	// The page is the cluster's own: it asks about the whole cluster even when
+	// the tab was opened from a pin that named a namespace, since the bar above
+	// it says cluster-wide.
 	namespace := ""
-	if s.ns != "" {
-		namespace = s.ns
-	}
 	s.cluster.window = w
 	go func() {
 		ctx, cancel := context.WithTimeout(s.ctx, 25*time.Second)

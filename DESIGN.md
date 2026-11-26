@@ -542,7 +542,7 @@ Events 标签 ─► 表格（按最后发生时间倒序）
   - 参考线：`kube_node_status_allocatable{resource="cpu"|"memory"}`（没有 kube-state-metrics 时就没有这条线，不是画在 0 上）
 - **requests / limits**：从 Pod 自己的 spec 读（`Connection.PodContainers` 顺带带出 `resources`，按容器求和），CPU 统一换成核、内存换成字节；容器没写就是 0，也就是不画线——「没要求」和「要求为 0」不是一回事
 - **多容器**：每个容器一条线（图例就是容器名），超过一个容器再加一条 `pod` 汇总线（客户端按时间戳把各容器相加；步长相同所以时间戳对得齐）
-- 集群页（`kindClusterMetrics`，和 Helm 一样是 catalog 里没有 watch 的 kind）：集群 CPU/内存总量与 allocatable 参考线、Top 8 Pod（CPU 与内存各一张条形榜）、各节点 CPU 条形榜；条形用 Painter 画（`p.Fill` + 比例宽度），不引入新控件
+- 集群页（`kindClusterMetrics`，和 Helm 一样是 catalog 里没有 watch 的 kind）：集群 CPU/内存总量与 allocatable 参考线、Top 8 Pod（CPU 与内存各一张条形榜）、各节点 CPU 条形榜；条形用 Painter 画（`p.Fill` + 比例宽度），不引入新控件。**它永远问整集群**——哪怕标签是从一个带命名空间的 pin 打开的，过滤条那行也写着 cluster-wide，两者不能打架（`TestTheClusterPageIsAlwaysClusterWide`）
 - **参考线超出用量 20 倍**时只写进图例（`allocatable (above this chart) 8.000 cores`）而不进纵轴：否则 0.037 核的线会被 8 核的线压成贴在坐标轴上的一条，看不清等于没画
 - 一次只问一个请求，面板关掉就停；答案回来时若对象、窗口或集群已换，直接丢弃，`busy` 复位，不会卡住
 - 画图用 `ui/chart` 的 `Plot` + `Line` + `StrokePath`，纵轴 `Nice(4)` 的圆整刻度并按单位格式化（cores / MiB / B·s⁻¹），横轴覆盖**实际返回的采样**而不是请求的窗口——Prometheus 只保留最近几分钟时不会画出一条贴在右边缘的线

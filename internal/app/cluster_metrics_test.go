@@ -90,6 +90,13 @@ func (p *clusterPrometheus) count() int {
 	return len(p.asked)
 }
 
+// queries are the questions the Prometheus was asked, in order.
+func (p *clusterPrometheus) queries() []string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return append([]string(nil), p.asked...)
+}
+
 // openClusterPage opens the cluster page's tab and waits for its answer.
 func openClusterPage(t *testing.T, s *State) {
 	t.Helper()
@@ -162,6 +169,29 @@ func TestTheClusterPageAsksOnlyWhileItShows(t *testing.T) {
 	}
 	if got := prom.count(); got != 7 {
 		t.Errorf("%d questions after leaving the page, want no more", got)
+	}
+}
+
+// The cluster page is the whole cluster even when its tab was opened with a
+// namespace: the bar above it says cluster-wide, so its questions must be too.
+func TestTheClusterPageIsAlwaysClusterWide(t *testing.T) {
+	prom := newClusterPrometheus(t)
+	s, _ := testState(t)
+	s.prom = metrics.New(prom.server.URL)
+	openClusterPage(t, s)
+	// A tab opened from a pin that named a namespace leaves the window on it.
+	s.ns = "kube-system"
+	s.cluster.asked = time.Time{}
+	s.flush()
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) && prom.count() < 14 {
+		s.flush()
+		time.Sleep(5 * time.Millisecond)
+	}
+	for _, query := range prom.queries() {
+		if strings.Contains(query, "namespace=") {
+			t.Errorf("the cluster page asked a namespaced question: %s", query)
+		}
 	}
 }
 
