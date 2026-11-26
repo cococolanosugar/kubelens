@@ -3,6 +3,8 @@ package kube
 import (
 	"context"
 	"fmt"
+	"net"
+	"net/http"
 	"sort"
 	"sync/atomic"
 	"time"
@@ -15,6 +17,7 @@ import (
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
+	"k8s.io/client-go/transport"
 
 	"github.com/xushc/kubelens/internal/model"
 )
@@ -34,6 +37,16 @@ type Connection struct {
 	// rest is the configuration the client was made from, kept for the calls
 	// that open a stream of their own: exec and port-forward.
 	rest *rest.Config
+	// transport is the one the typed, dynamic and discovery clients share, so
+	// a context has one pool of connections to its API server rather than one
+	// per client: Close closes the idle ones, which is what keeps a window that
+	// visits ten contexts from holding ten pools (DESIGN §7.7).
+	transport http.RoundTripper
+	// pool is the transport under the auth wrappers, the one whose connections
+	// Close gives back. client-go caches transports by their TLS settings, and a
+	// cached one belongs to every connection that asked for the same cluster:
+	// this context builds its own so closing it closes its sockets alone.
+	pool *http.Transport
 	// dyn writes objects by their resource, which is what server-side apply
 	// needs: any kind, without a typed client per kind. It also watches the
 	// kinds the cluster defines.
@@ -65,28 +78,87 @@ func Connect(ctx context.Context, contextName string) (*Connection, error) {
 	if err != nil {
 		return nil, fmt.Errorf("context %q: %w", contextName, err)
 	}
-	client, err := kubernetes.NewForConfig(cfg)
+	// One transport for every client of this context, and one this context
+	// owns rather than one client-go's cache lends to every connection aimed at
+	// the same cluster: three clients built from the same config would
+	// otherwise keep three pools of connections to the same API server, and a
+	// window that switches contexts would leave a pool behind each time
+	// (DESIGN §7.7).
+	transport, pool, err := ownTransport(cfg)
 	if err != nil {
+		return nil, fmt.Errorf("context %q: %w", contextName, err)
+	}
+	httpClient := &http.Client{Transport: transport}
+	client, err := kubernetes.NewForConfigAndClient(cfg, httpClient)
+	if err != nil {
+		pool.CloseIdleConnections()
 		return nil, fmt.Errorf("context %q: %w", contextName, err)
 	}
 	conn, err := newConnection(ctx, client)
 	if err == nil {
-		conn.rest = cfg
-		conn.dyn, err = dynamic.NewForConfig(cfg)
+		conn.rest, conn.transport, conn.pool = cfg, transport, pool
+		conn.dyn, err = dynamic.NewForConfigAndClient(cfg, httpClient)
 		if err != nil {
 			conn.Close()
 			return nil, fmt.Errorf("context %q: %w", contextName, err)
 		}
-		conn.disco, err = discovery.NewDiscoveryClientForConfig(cfg)
+		conn.disco, err = discovery.NewDiscoveryClientForConfigAndClient(cfg, httpClient)
 		if err != nil {
 			conn.Close()
 			return nil, fmt.Errorf("context %q: %w", contextName, err)
 		}
 	}
 	if err != nil {
+		pool.CloseIdleConnections()
 		return nil, fmt.Errorf("context %q: %w", contextName, err)
 	}
 	return conn, nil
+}
+
+// ownTransport builds the transport one connection uses, as client-go's
+// transport.New would, except that it keeps the http.Transport instead of
+// taking one from the package-level cache: a connection can then give its own
+// sockets back when the window leaves its cluster.
+func ownTransport(cfg *rest.Config) (http.RoundTripper, *http.Transport, error) {
+	conf, err := cfg.TransportConfig()
+	if err != nil {
+		return nil, nil, err
+	}
+	tlsConfig, err := transport.TLSConfigFor(conf)
+	if err != nil {
+		return nil, nil, err
+	}
+	dial := (&net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second}).DialContext
+	if conf.DialHolder != nil && conf.DialHolder.Dial != nil {
+		dial = conf.DialHolder.Dial
+	}
+	proxy := http.ProxyFromEnvironment
+	if conf.Proxy != nil {
+		proxy = conf.Proxy
+	}
+	pool := &http.Transport{
+		Proxy:                 proxy,
+		DialContext:           dial,
+		MaxIdleConns:          100,
+		MaxIdleConnsPerHost:   10, // a watch, a log stream and a forward at once
+		IdleConnTimeout:       90 * time.Second,
+		TLSHandshakeTimeout:   10 * time.Second,
+		ExpectContinueTimeout: time.Second,
+		TLSClientConfig:       tlsConfig,
+	}
+	// HTTP/2 stays off, as client-go leaves it: an HTTP/2 client connection
+	// outlives the watch whose cancellation ends its one stream, and
+	// CloseIdleConnections then leaves it pooled — one socket per cluster the
+	// window has left (DESIGN §7.7). Over HTTP/1.1 a cancelled watch closes its
+	// connection, which is what makes ten contexts cost ten closed sockets.
+	// The auth wrappers: a bearer token, a client certificate, an exec plugin's
+	// credentials and the user agent client-go sends with every request.
+	wrapped, err := transport.HTTPWrappersForConfig(conf, pool)
+	if err != nil {
+		pool.CloseIdleConnections()
+		return nil, nil, err
+	}
+	return wrapped, pool, nil
 }
 
 // newConnection wraps a client and reads its namespaces, so tests can pass a
@@ -289,13 +361,21 @@ func (c *Connection) signal(w *watchEntry) {
 	c.wake()
 }
 
-// Close stops every watch. The client holds no goroutines of its own, and its
-// pooled connections go with the process.
+// Close stops every watch and gives back the connections kept for the cluster
+// left behind: a window that switches contexts would otherwise hold a pool of
+// idle sockets per context until they time out.
 func (c *Connection) Close() error {
 	for _, w := range c.watches {
 		w.close()
 	}
 	c.watches = map[watchKey]*watchEntry{}
 	c.current = nil
+	// The watches are cancelled above; over HTTP/1.1 a cancelled watch closes
+	// its connection, and what is left idle is closed here.
+	if c.pool != nil {
+		c.pool.CloseIdleConnections()
+		c.pool = nil
+	}
+	c.transport = nil
 	return nil
 }
