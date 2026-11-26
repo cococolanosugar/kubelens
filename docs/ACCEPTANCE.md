@@ -349,3 +349,22 @@
 |---|---|
 | 离线 `just ci` | gofmt / `go vet` / `mygo vet` / 测试全绿（`internal/app` 约 2.6 s） |
 | 截图 | `build/paper-full.png`、`build/graphite-full.png`、`build/paper-full-unfocused.png`、`build/catalog-folded.png`、`build/catalog-expanded.png` |
+
+## 19. 追加：分组名去重、详情字段间距与内存口径（1.11.2，全部来自这次现跑）
+
+| 项目 | 怎么验的 | 证据 | 结论 |
+|---|---|---|---|
+| 侧栏不再有两个 CLUSTER 标题 | `TestTheCatalogHeadsEveryGroupOnce`：分组名逐个计数必须为 1，且 CLUSTER 组里同时有 Nodes / Events / Cluster metrics | `build/catalog-folded.png`（折叠态只有一个 CLUSTER）与 `build/sidebar-folded.png`（侧栏放大） | ✅ 截图 + 测试 |
+| 归并规则 | `kindGroups` 按分组名归并（不再要求「相邻同名」）；`clusterMetricsKind` 用 `kube.GroupCluster` | 代码 + `docs/UI.md` §4.1 新规则 | ✅ |
+| 详情字段网格的呼吸感 | 行与行 10 DIP、列与列 18 DIP、标签与值 3 DIP；`Created` 这类长值不贴右边界 | `build/detail-before-after.png`（上=改前，下=改后） | ✅ 截图对比 |
+| Go 堆预算（代码能控的量） | `KUBELENS_CLUSTER=1 KUBELENS_MEMORY=1 mise exec -- go test ./internal/app -run TestMemoryBreakdown -v` | 未连接 2.12 / 连集群 2.79 / 详情 3.00 / 4 万行日志环 7.65 / 分屏 7.65 MiB，预算 ≤ 10 MiB | ✅ 现测 |
+| 工作集口径（不再当硬指标） | `pwsh -NoProfile -File tools\measure-memory.ps1`：同一构建、可见窗口、15 秒采样、三次 | 119.6 / 119.9 / 119.8 MB（display 1707x1067、GPU `GameViewer Virtual Display Adapter`）；v1.11 记的 97.8 MB 与 v1.11.1 记的 106.1–106.8 MB 不再当门槛 | ⚠️ 只能同环境横向比 |
+| 判断规则写进文档 | DESIGN §10.1d 三条口径与两条规则；AGENTS 内存条目改写；§10 目标表删掉「< 100 MB」 | 文档 | ✅ |
+
+**这一版的数字（1.11.2）**
+
+| 项目 | 数字 |
+|---|---|
+| 离线 `just ci` | gofmt / `go vet` / `mygo vet` / 测试全绿 |
+| 构建 | `Kubelens.exe` 39,396,008 B（37.6 MiB）+ `kubelens-setup-1.11.2-amd64.exe` 10,354,640 B（9.9 MiB）+ `ghostty-vt.dll` 2,181,800 B；三个产物的签名者指纹都是 `E7C36C0D14ECEF280D4A519B0D1E4B827DFF416D` |
+| 截图 | `build/catalog-folded.png`、`build/sidebar-folded.png`、`build/detail-before-after.png` |
