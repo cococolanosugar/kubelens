@@ -100,9 +100,26 @@ Helm 的查找顺序：设置页里填的路径 → `KUBELENS_HELM` → `PATH` �
 
 设置页的 LOGS 段可以一键打开这个目录。
 
+## 更新与签名
+
+**Windows 构建是签名的**。`just build` 会用 `build\signing\kubelens-codesign.pfx` 签 `Kubelens.exe`、`ghostty-vt.dll`、安装包和卸载器，签完核对签名者指纹。这张证书是**自签**的，所以：
+
+- 同事的 Windows 会显示"未知发布者"。把 `build\signing\kubelens-codesign.cer` 导入「受信任的根证书颁发机构」就不再显示——每台机器一次，手工步骤。
+- 自签证书没有信誉积累，SmartScreen 仍可能提示（「更多信息 → 仍要运行」）。
+- 要彻底没有提示，得买商业代码签名证书：把 `mygo.json` 的 `windows.certificate` 指向它，密码放 `MYGO_WINDOWS_CERTIFICATE_PASSWORD`。应用侧不用改。
+
+**应用能自己更新**，用 mygo 的 Ed25519 签名更新：
+
+- 更新包与清单由 `mygo build` 用 `build\signing\mygo-update.key` 签；安装版只接受与它内置公钥配对的签名。**这把私钥丢了，已安装的客户端就再也收不到更新**，务必备份（`build\signing\` 不进仓库）。
+- `mygo.json` 的 `updates.url` 现在是占位值 `https://updates.kubelens.invalid/kubelens`（不存在的主机）：装好的副本检查更新会失败，直到换成真实地址，或改用 `updates.github` 走 GitHub Releases。
+- 设置页（`Ctrl+,`）的 UPDATES 段能检查更新、看版本与 release notes、下载安装、重启生效；命令面板里也有 `Check for updates…`。
+- 本机试整条链路：`just feed` 起本地源（`build/feed`），装旧版后带 `KUBELENS_UPDATE_URL=http://127.0.0.1:18080/kubelens` 启动。`tools/verify-update.ps1` 自动跑「装旧版 → 更新 → 校验版本与签名 → 卸载」。
+- 发新版：`just build` 产出签名安装包，以及 `update-windows-amd64.json` 和 `kubelens-<版本>-windows-amd64.tar.gz`；把这两个放进 feed 对应的目录即可。
+
 ## 已知限制
 
-- **没有代码签名**，SmartScreen 会拦一次；**没有自动更新**，升级要手动换安装包。
+- 代码签名用的是自签证书，见上：不导入根证书就会显示"未知发布者"。
+- 更新源还是占位地址，公开渠道（GitHub Releases 或自建 HTTPS）没接；接上之前自动更新只在本机链路里验过。
 - 只在 Windows 上打包验证过，macOS/Linux 没打包。
 - 托盘图标是否真的出现在通知区，自动化只能验到"关窗后进程还在、窗口不可见"，需要人眼看一眼。
 - 指标依赖 Prometheus：集群里没有 Prometheus 就没有图；requests/limits 参考线读自 Pod spec，Node 的 allocatable 线需要 kube-state-metrics。

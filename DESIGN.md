@@ -815,9 +815,21 @@ drawPane(i)    i 是当前 pane → 直接画
 ## 11. 打包与分发
 
 - `mygo build` 产出各平台的应用文件：Windows 上是 `Kubelens.exe` 加运行期加载的原生库 `ghostty-vt.dll`（终端用），安装包把两者一起装；**web 窗口才需要 WebView2，我们用原生 UI，不依赖**任何额外运行时
-- Windows：生成安装包（`windows` 段配置），可加代码签名
-- 自动更新：框架内置签名更新（支持 delta），更新源可放 GitHub Releases
-- 签名证书与更新基础设施后续再投入（见 §14）
+
+### 11.1 代码签名（1.9.0）
+
+- 证书：`tools/new-signing-cert.ps1` 生成自签 CodeSigning 证书（CN=Kubelens Dev，3 年），导出 `build\signing\kubelens-codesign.pfx`（密码在 `password.txt`）、`kubelens-codesign.cer`（给同事导入受信任根）与 `thumbprint.txt`。**这些都不进仓库**（`build/` 已忽略）。
+- 构建：`tools/build-signed.ps1` 先确保证书存在，把 `MYGO_WINDOWS_CERTIFICATE_PASSWORD` 设好，把 App Certification Kit 目录前置到 `PATH`（这台机器没有标准 Windows SDK 的 `bin\10.*\signtool.exe`，Kit 里那套可用），然后 `go tool mygo build`，最后用 `Get-AuthenticodeSignature` 核对 `Kubelens.exe` 与安装包的签名者指纹与证书一致。
+- `mygo build` 会连 `ghostty-vt.dll` 与 `Uninstall.exe` 一起签（NSIS ≥3.08）。
+- 自签证书未导入根时签名状态是 `UnknownError`，所以脚本判据是「有签名 + 指纹一致」，不是 `Status == Valid`。要没有"未知发布者"，要么导入 `.cer`，要么换成商业证书（只需改 `mygo.json` 的 `windows.certificate` 与密码环境变量）。
+
+### 11.2 自动更新（1.9.0）
+
+- 机制是 mygo 的 Ed25519 签名更新：`mygo keygen` 出密钥对，`updates.publicKey` 编进应用，`updates.privateKey`（`build/signing/mygo-update.key`）在构建时签归档与清单；安装版只接受配对签名的更新。**私钥丢失 = 已安装客户端永久收不到更新**。
+- 应用侧：`internal/app/update.go` 只认一个 `Updater` 接口（Environment/CurrentVersion/Check/Relaunch + `PendingUpdate.Install`），`internal/shell/update.go` 是唯一实现（mygo 的 `Updater`/`App.Relaunch`）。设置页 UPDATES 段与命令面板 `Check for updates…` 是入口；启动后后台查一次，失败只写日志不抢状态栏。
+- 源：`updates.url` 目前是占位值 `https://updates.kubelens.invalid/kubelens`（mygo 要求 https）。`KUBELENS_UPDATE_URL` 覆盖一次运行，`internal/shell` 的 `httpSource` 实现 mygo 的 `UpdateSource`：取 `update-<target>.json`，并把清单里指向别的 host 的归档 URL 重写成同一源下的文件名，所以为公网源构建的包可由本地目录供出。
+- 测试工具：`tools/feedserver` 是 HTTP 文件服务器；`tools/verify-update.ps1` 装旧版 → 带 `KUBELENS_UPDATE_URL` 跑 `KUBELENS_SELFTEST=update` → `KUBELENS_SELFTEST=version` 断言新版本 → 核对签名 → 卸载，另有 `-ExpectFailure` 模式验「用错私钥签的更新会被拒」。
+- 自检为什么写在 main 里：窗口化构建没有 stdout，答案写进 `KUBELENS_SELFTEST_OUT`，退出码表达成败；`version`/`update` 两个模式就是为此加的。
 
 **安装包实测（M4c，`tools/verify-install.ps1`，15 项检查 0 失败）**：脚本先构建，然后静默装进一个临时目录（`/S /D=<临时目录>`，不动本机已装的那份，检测到已有安装就直接拒绝运行），装完核对 `Kubelens.exe`、`ghostty-vt.dll`、`Uninstall.exe`、`HKCU\...\Uninstall\com.example.kubelens` 与开始菜单快捷方式；接着让**装好的那份**回答两个只有它能回答的问题——`KUBELENS_SELFTEST=ghostty` 加载 exe 旁边的 libghostty-vt、`KUBELENS_SELFTEST=exec` 经 SPDY 在 `kubelens-test/talker` 容器里真跑一条命令；最后静默卸载，核对目录、注册表项、快捷方式全部消失。
 

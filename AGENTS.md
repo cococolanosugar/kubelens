@@ -73,6 +73,16 @@ $env:KUBELENS_SELFTEST='exec'   # 经 SPDY 在 kubelens-test/talker 的 app 容�
 
 窗口化构建没有 stdout，所以自检把答案写进 `KUBELENS_SELFTEST_OUT`、用退出码表达成败；`KUBELENS_LOGS` 可把窗口日志目录指到别处（测试都靠它，别写用户真实目录）。
 
+**签名与自动更新（1.9.0 起，DESIGN §11.1/§11.2）**
+
+- `just build` 走 `tools/build-signed.ps1`：先确保证书（没有就生成），设 `MYGO_WINDOWS_CERTIFICATE_PASSWORD`（读 `build\signing\password.txt`），把 `C:\Program Files (x86)\Windows Kits\10\App Certification Kit` 前置到 `PATH`（这台机器没有标准 SDK 的 `bin\10.*\signtool.exe`，Kit 里那套可用），构建完核对 `Kubelens.exe` 与安装包的签名者指纹。
+- 证书与密钥都在 `build\signing\`（`build/` 不进仓库，**永远不要提交或粘贴它们**）：`kubelens-codesign.pfx` + `password.txt` + `.cer`（同事导入受信任根）+ `thumbprint.txt`；`mygo-update.key` 是更新签名私钥，**丢了已安装客户端就永久收不到更新**。
+- 只想看/重建证书：`just signing-cert`（`-Force` 会换证书，之后所有发行版都变成"另一个发布者"）。
+- 更新源：`mygo.json` 的 `updates.url` 现在是占位 `https://updates.kubelens.invalid/kubelens`（mygo 要求 https）。本机验证时用 `KUBELENS_UPDATE_URL` 覆盖，`internal/shell` 的 `httpSource` 会把清单里指向别的 host 的归档 URL 重写成同一源下的文件名，所以为公网源构建的包能由本地目录供出。
+- 本机链路：`just feed`（`go run ./tools/feedserver -dir build/feed -addr 127.0.0.1:18080`）→ 装旧版 → `KUBELENS_SELFTEST=update` + `KUBELENS_UPDATE_URL` → `KUBELENS_SELFTEST=version` 断言新版本。
+- 全自动：`tools/verify-update.ps1 -Baseline <setup.exe> -BaselineVersion 1.8.0 -Feed http://127.0.0.1:18080/kubelens -TargetVersion 1.9.0`；加 `-ExpectFailure` 验「用错私钥签的更新被拒且版本不变」。它同样拒绝在本机已安装 kubelens 时运行。
+- 新增自检模式：`KUBELENS_SELFTEST=version`（打印版本）与 `=update`（跑一遍检查→下载→安装）。答案文件里第一行是 `ok`/`failed: ...`，其后是检查自己打印的内容。
+
 ---
 
 ## 5. 目录与分层（硬性约束）

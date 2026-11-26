@@ -98,8 +98,8 @@
 | 项目 | 为什么没验 | 影响 |
 |---|---|---|
 | 托盘图标是否真出现在通知区 | 这台机器桌面截屏全黑；自动化只能验到「发 WM_CLOSE 后进程还活着、窗口不可见」 | 需要人眼瞄一次；托盘失败时会退回"关窗即退出"，不会把应用藏丢 |
-| 代码签名 | 需要证书（要花钱） | SmartScreen 首次运行会拦一次 |
-| 自动更新 | 需要发布渠道（GitHub Releases/存储桶） | 升级只能手动换安装包 |
+| 代码签名 | 1.9.0 起用自签证书签名（见 §16）；系统不信任这张证书，也没买商业证书 | 同事需导入 `.cer`；SmartScreen 仍可能提示一次 |
+| 自动更新 | 1.9.0 起有能力（见 §16），但公开更新源仍是占位地址 | 装上后检查更新会失败，直到接上真实源；本机链路已验过 |
 | macOS / Linux | 只打包验证过 Windows | 其他平台未构建、未验收 |
 | 10 个真实不同集群 | 本机只有一个集群 | 多集群带宽/内存未验，只验了连接 churn |
 | 真集群 1000 Pod | 单节点调度不现实（真调度上限约 200） | 控制面规模行为未验 |
@@ -123,11 +123,11 @@
 
 ## 6. 需要拍板才能继续的三件
 
-1. **代码签名**：买证书 → 签名 exe 与卸载器 → SmartScreen 不再拦。没有证书就无法做。
-2. **自动更新**：mygo 自带 GitHub Releases + delta 更新 + `install.ps1`，但要定发布渠道（用哪个 GitHub 账号建仓）。
+1. **商业代码签名证书**（1.9.0 后）：签名链路已通、用的是自签证书；换成商业证书只需改 `mygo.json` 的 `windows.certificate` 与密码环境变量，应用侧不用动。
+2. **公开更新源**（1.9.0 后）：机制已在（Ed25519 签名更新 + 本地链路实测），缺的是往哪发布——GitHub Releases（要定账号）或自建 HTTPS/S3；`updates.url` 现在还是占位。
 3. **跨平台**：macOS/Linux 打包与验收，需要对应平台或 CI。
 
-**结论**：功能面可以发给同事试用——所有写操作都在真集群上验过，安装包真装真卸过。发之前必须说清"未签名、无自动更新"这两条，以及托盘图标需要人眼确认一次。
+**结论**（1.9.0 更新）：功能面可以发给同事试用——所有写操作都在真集群上验过，安装包真装真卸过。发之前要说清三件事：签名是自签的（导入 `.cer` 才不显示"未知发布者"）、更新源还是占位（自动更新只在本机链路验过）、托盘图标需要人眼确认一次。
 
 ---
 
@@ -281,3 +281,28 @@
 | 安装包真装真卸 | `tools/verify-install.ps1 -SkipBuild` **15 项 0 失败** |
 | 真窗口工作集（连集群） | 6/10/15 秒 **96.9 / 96.9 / 96.9 MB** |
 | 截图 | `build/v18-narrow.png`（900 DIP 单 pane：六列完整）、`build/v18-narrow-wide.png`（1440：七列）、`build/v18-narrow-move.png`（键盘移标签后的两个 pane） |
+
+## 16. 追加：代码签名与自动更新（1.9.0，全部来自这次现跑）
+
+| 项目 | 怎么验的 | 证据 | 结论 |
+|---|---|---|---|
+| 构建产物签名 | `tools/build-signed.ps1`：构建完用 `Get-AuthenticodeSignature` 核对签名者指纹 | `Kubelens.exe`、`ghostty-vt.dll`、`kubelens-setup-1.9.0-amd64.exe` 的签名者都是 `E7C36C0D14ECEF280D4A519B0D1E4B827DFF416D`；脚本 exit 0 | ✅ 真机 |
+| 卸载器签名 | `mygo build` 在 NSIS ≥3.08 下连 `Uninstall.exe` 一起签（安装时生成） | `verify-install.ps1` 装出来的那份能加载终端库、能跑 SPDY exec，卸载干净 | ✅ 真机（间接） |
+| 系统信任状态 | `Get-AuthenticodeSignature` | `Status = UnknownError`：证书是自签的，根未导入。判据是「有签名 + 指纹一致」，不是 `Valid` | ⚠️ 自签：同事要导入 `kubelens-codesign.cer` |
+| 自动更新端到端 | `tools/verify-update.ps1`：静默装 1.8.0 → 指向本地 HTTP 源 → `KUBELENS_SELFTEST=update` → `=version` | **9 项 0 失败**；下载 14,776,430 B；`1.8.0 → 1.9.0`；更新后的 exe 签名指纹仍一致 | ✅ 真机（本地源） |
+| 用错私钥的更新被拒 | 同上 `-ExpectFailure`：1.9.0 装好后指向用另一把私钥签的 1.9.1 | **9 项 0 失败**；退出码 1；`the update is not signed with the app's key`；版本仍是 1.9.0 | ✅ 真机 |
+| 启动后台检查与设置页 UPDATES | `internal/app` 的 8 个逻辑测试（找到/没有/安装进度/失败保留/不可更新/静默失败不抢状态栏/无 offer 不安装/重启前先写设置） | 测试通过 | ⚠️ 逻辑验过，界面没人眼看 |
+| 公开更新源 | `updates.url` 仍是占位 `https://updates.kubelens.invalid/kubelens`（mygo 要求 https） | 未接；`KUBELENS_UPDATE_URL` 只用于本机链路 | ❌ 未接 |
+| 商业代码签名证书 | 自签 | `CN=Kubelens Dev`，2029-11-26 到期 | ❌ 未做 |
+
+**这一版的数字（1.9.0）**
+
+| 项目 | 数字 |
+|---|---|
+| 离线 `go test ./... -count=1 -v` | **398 通过 / 42 跳过 / 0 失败** |
+| 真集群 `KUBELENS_CLUSTER=1 -run TestRealCluster` | **29 通过 / 3 跳过（截图门控）/ 0 失败**，177.0 s |
+| `just ci` | gofmt / `go vet` / `mygo vet` / 测试全绿 |
+| 构建 | 约 35–41 s（含签名与 NSIS）；`Kubelens.exe` 39,360,680 B（37.5 MiB）、`kubelens-setup-1.9.0-amd64.exe` 10,342,416 B（9.9 MiB）、`ghostty-vt.dll` 2,181,800 B（签名后各涨了几 KB）、更新归档 `kubelens-1.9.0-windows-amd64.tar.gz` 14,776,430 B |
+| 安装包真装真卸 | `tools/verify-install.ps1 -SkipBuild` **15 项 0 失败** |
+| 真窗口工作集（连集群） | 6/10/15 秒 **97.4 / 97.4 / 97.5 MB**（线是 100） |
+| 证书/密钥 | `build\signing\`：pfx + password.txt + .cer + thumbprint.txt + `mygo-update.key`；**都不进仓库**，私钥丢失等于已装客户端永久断更新 |
