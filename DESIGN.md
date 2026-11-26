@@ -664,9 +664,13 @@ drawPane(i)    i 是当前 pane → 直接画
 - **焦点跟着控件走**：mygo 的焦点是元素级的，pane 不拦截键盘。哪个 pane 的表格拿到焦点、或哪一行被点了（`rowIdx` 变了），那个 pane 就成为 active；`Ctrl+Shift+1/2` 是显式版本。窗口级 action（`Ctrl+W`、日志、删除确认）都作用于 active pane。
 - **两个 pane 各自读集群**：`Connection` 的 watch 池本来就是按 `(kind, namespace)` 存的，v1.6 加了 `Warm(kind, ns)`（确保池里有这条 watch，但不把它变成窗口读的那条）和 `TakeOf(kind, ns)`（取不是当前 watch 的行）。同一资源同一命名空间的两个 pane 共用一条 watch，行是同一份切片；不同资源就各读各的，池上限 6 条照旧。inactive pane 每帧 `Warm` + `TakeOf`，有变化就标脏，切过去不白屏。
 - **关分屏不丢标签**：右侧标签并到左侧，同 kind + 同 namespace 的重复标签只留一个。分屏开关与比例写进 `settings.split` / `splitPct`，重启还在。
-- **窄了要收**：pane 只有半窗宽，表格列的固定宽度会把 `Split` 撑出窗口（实测：两个 pane 各要 738 DIP，分隔条跑到 979，右 pane 被裁）。两条解法都用上：分屏时列宽按 0.7 缩；过滤条换成紧凑版（命名空间、过滤框、`More` 菜单——Columns/Create/Logs/Terminal/Attach/Forward/Helm 都在菜单里）。
-- **Dock 是窗口级的**：日志/终端/转发的标签不跟 pane 走，但分屏时标题带 `· left` / `· right`，说清那个对象是在哪个 pane 里点的。
-- 实测：`TestRealClusterSplitPanes`（Pods 与 Deployments 各一 pane，行数与 client-go 直接列出来的相同、池里 2–4 条 watch、过滤互不影响）；分屏启动工作集 **95.5 MB**（与不分屏时同级）；截图 `build/v16-split.png`。
+- **窄 pane 按优先级选列（v1.7）**：v1.6 把列宽乘 0.7，表头被截成 `R…`、最后一列还会跑出 pane。现在每种 kind 给每列一个优先级（`columnDef.Priority`：0 名字必留、1 是扫状态用的 Status/Ready/Desired、往后是细节），pane 每帧量出自己实际的宽度（`noteTableWidth`：窗口宽减侧栏与两条分隔线，再乘比例，开着详情面板再减抽屉），`fitColumns` 按优先级把放得下的列装进去，放不下的整列收起来，而不是把每列压窄。列集按「kind + 命名空间 + 隐藏列代数 + 取整后的宽度预算」缓存，拖动分隔条会重算；用户手动隐藏的列永远不出现。整窗不分屏时预算为 0，行为与以前一样（全列、自然宽度）。
+- **两条路都在**：宽屏保持原列宽，窄 pane 用窄版列集，来回切分屏不会改动用户的列设置（自动收起只是这次显示的选择，不写进设置）。
+- **标签可以拖到另一个 pane（v1.7）**：拖拽值带上是哪个 pane 的哪个标签（`tabDragIndex{pane,index}`），落在另一侧标签条上就移过去，落在某个标签上就插到它前面。两个 pane 的标签不是视图代码正在读的那一份，所以移动和切 pane 一样推迟到帧结束（`pendingMove` → `applyPendingMove`）。目标 pane 已经显示同一 kind + 同一命名空间时，拖过去的标签并进那个标签（和 `openView` 的「同一资源只有一个标签」一致），不会并排出现两个一模一样的标签。源 pane 最后一个标签被拖走时它没东西可显示，窗口自动退出分屏、保留其余标签（`collapseToPane`）。
+- **每个 pane 记住自己显示什么（v1.7）**：`settings.panes` 存左右两个 pane 各自的 kind 与命名空间，重启后左右回到各自资源；老配置没有这一段时右侧仍按窗口当前 kind 打开；文件里是一个本版本已经没有的 kind 时同样退回。别的集群留下的命名空间对两个 pane 的标签都做清理（`dropForeignNamespaces` 现在遍历两条标签条）。
+- **按需读的页（v1.7）**：集群指标页读的是整个集群，两个 pane 的数字一样，所以 inactive pane 直接画它。Helm 表是一个命名空间的 release、由窗口为 active pane 读的，只有 namespace 相同时才在另一侧显示，否则给一页说明「为什么现在是空的、怎么让它读」（`Ctrl+Shift+N` 或按钮），而不是一张空表或一句像错误的提示。
+- **Dock 是窗口级的**：日志/终端/转发的标签不跟 pane 走。分屏时标签前有一个圆点，左 pane 是强调色、右 pane 是警示色，鼠标悬停说明它来自哪个 pane；点该标签会把那个 pane 变成 active，于是窗口回到开这个日志的表格。
+- 实测：`TestRealClusterSplitPanes`（Pods 与 Deployments 各一 pane，行数与 client-go 直接列出来的相同、池里 2–4 条 watch、过滤互不影响）；分屏启动工作集 **95.5 MB**（与不分屏时同级）；截图 `build/v16-split.png`、`build/v17-narrow.png`。
 
 
 

@@ -299,3 +299,6 @@ KUBELENS_CLUSTER=1 mise exec -- go test ./internal/app -run TestRealClusterAttac
 
 
 - **分屏用 `ui.SplitPercent`，但三件事要自己补**（v1.6 实测）：① 它一直存在（另有 `Split`、`SplitVertical`、`SplitVerticalPercent`、`SplitReset`、`SplitSecond`）；当初 M1 卡的是 `SplitSecond`，不是 `Split`。② 挂在 `ui.Row` 里时必须显式 `.Grow(1).FillHeight()`，否则它按内容高度居中、窗口上方留一大块空白。③ pane 里的表格列宽是固定值，两个半宽的 pane 会把 `Split` 撑出窗口（实测两 pane 各 738 DIP、分隔条跑到 979、右 pane 被裁）：分屏时把列宽按比例缩、过滤条换紧凑版，别指望布局自己收。
+
+- **普通行不认 `RowClicked`**（v1.7 实测）：`RowClicked` 只对 `ui.List` / `ui.Table` 的行说话（它的注释写着"while a row of a List or a Table builds"）。Dock 那种自己铺出来的 `ui.Row` 用 `RowClicked` 永远收不到点击，要改用 `row.Clicked()`；行里的子控件（比如 `×`）先拿到点击，不会被行再抢一次。
+- **分屏 pane 的可用宽度要自己算**（v1.7）：`c.Size()` 给的是整窗内容宽，不是 pane 的。`ui.SplitPercent` 的 pane 宽 ≈ `(窗口宽 − 侧栏 240 − 两条分隔线) × 比例`，详情面板打开再减抽屉宽。按这个预算选列（`internal/app` 的 `noteTableWidth` / `columnBudget` / `fitColumns`），别再把列宽乘个系数糊过去——半窗宽下那样做表头会碎、最后一列会出界。

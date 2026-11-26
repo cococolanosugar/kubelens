@@ -220,3 +220,33 @@
 | 窄 pane 的排版 | 截图 `build/v16-split.png` + 实测分隔条位置 | 分屏时列宽按 0.7 缩、过滤条换紧凑版（`More` 菜单）；分隔条在 50% 的 840 DIP 处，不越窗 | ✅ |
 | 拖拽/中键/`Ctrl+数字` | 既有 `tabs_drag_test.go` 在分屏结构下照旧全绿 | 标签动作作用于当前 pane 的标签条 | ✅ |
 | 对话框跟着 pane | 离线 `TestThePaneTakesTheKeyboardWhenItsTableIsPressed` 与 `runPending` 顺序 | 点到 inactive pane 的按钮打开对话框时，先换 pane 再画对话框 | ✅（逻辑） |
+
+---
+
+## 12. 追加：分屏的毛边（1.7.0）
+
+| 项目 | 怎么验的 | 证据 | 结论 |
+|---|---|---|---|
+| 窄 pane 按优先级选列 | 离线 `TestFitColumnsKeepsEveryColumnWhenThereIsRoom` / `TestFitColumnsDropsTheColumnsThatWait` / `TestFitColumnsKeepsTheNameWhateverElse` / `TestFitColumnsNeverShowsWhatWasHidden` / `TestSplitPaneChoosesFewerColumns` / `TestTheSplitColumnsFitTheirPane` / `TestNarrowingTheDividerDropsMoreColumns` | 500 DIP 预算下 Pods 只剩 Namespace+Name+Ready+Status；560 DIP 加回 Restarts；10 DIP 只剩 Name；预算 0（整窗）恢复全列；手动隐藏的列在任何预算下都不出现；列宽总和 ≤ 预算；分隔条 28%→62% 列数随之变多又变少 | ✅（逻辑 + 布局断言） |
+| 表头不再被截、最后一列不出界 | 截图 `build/v17-split.png`（左右各一种资源） | 左 pane `Namespace / Name / Ready / Status / Restarts`，右 pane `Namespace / Name / Status / Ready / Up-to-date`，表头完整、最后一列落在 pane 内 | ✅ |
+| 真实数据下的样子 | 真集群套件 `TestRealCluster*`（173.8 s 全过，含分屏用例） | 行内容与 kubectl 逐格对照的用例在分屏结构下照旧通过 | ✅ |
+| inactive pane 的按需页 | 离线 `TestTheInactivePaneShowsTheClusterPage` / `TestHelmOfAnotherNamespaceSaysWhyItWaits` | 集群指标页整集群一致 → 两侧都画；Helm 表命名空间不同 → 说明原因、给 `Ctrl+Shift+N` 取出该 pane | ✅ |
+| 标签拖到另一个 pane | 离线 `TestATabDraggedToTheOtherPaneMovesThere` / `TestATabDraggedWhereItIsAlreadyShownMergesIntoIt` / `TestMovingTheLastTabOfAPaneUnspillsTheWindow` | Services 拖到右侧 → 左 pane 剩 Pods+Deployments、右 pane 拿到 Services、状态栏 `moved Services …`；拖到已有同资源的 pane → 并进去、窗口退出分屏且只剩一个 Pods 标签；拖走最后一条 → 自动合回一个 pane | ✅（逻辑 + 状态）；截图 `build/v17-split-drag.png`（拖完的两个 pane + Dock 两个颜色点） |
+| 两个 pane 的内容重启后还在 | 离线 `TestTheSettingsSayWhatEachPaneShows` / `TestTheSplitReopensOnWhatEachPaneShowed` / `TestASplitWithoutPaneSettingsOpensOnTheWindowsKind` / `TestAPaneOfAKindThisBuildLacksFallsBack` | 写出 `panes: [{Pods}, {Services, zadig}]`；读回后左右各自回到那个资源与命名空间；老配置缺这一段时右侧按窗口 kind 打开；kind 已不存在时同样退回 | ✅（读写逻辑）；⚠️（没有真的重启窗口再肉眼确认，验证到配置读写） |
+| 别的集群的命名空间 | 离线 `TestATabOfAnotherClusterLosesItsNamespaceInEitherPane` | 右侧 pane 标签的 `team-b` 在 `nsOptions` 没有它时被拨回 all namespaces | ✅ |
+| Dock 标签的归属与点击 | 离线 `TestClickingADockTabTakesThePaneItCameFrom` / `TestADockTabWithoutASideLeavesThePanesAlone` / `TestPaneOfSide` | 点右侧 pane 开过的日志标签 → 窗口切回左 pane（`pendingPane` 在帧尾生效）；没有 side 的标签不切 pane | ✅（逻辑）；颜色点只能看图，见 `build/v17-split-drag.png` |
+| 内存 | 真窗口连集群，6/10/15 秒 | 见下方报告数字 | ✅ |
+
+---
+
+## 13. 这一版的数字（1.7.0，全部来自这次现跑）
+
+| 项目 | 数字 |
+|---|---|
+| 离线 `go test ./...` | **383 通过 / 41 跳过 / 0 失败**（exit 0） |
+| 真集群 `KUBELENS_CLUSTER=1`（`-run TestRealCluster`） | **29 通过 / 3 跳过 / 0 失败**，174.5 s（exit 0） |
+| `just ci` | gofmt / `go vet ./...` / `go tool mygo vet` / 测试全绿 |
+| 构建 | 21.3 s；`Kubelens.exe` 39,116,288 B（37.3 MiB）；`kubelens-setup-1.7.0-amd64.exe` 10,234,650 B（9.8 MiB）；`ghostty-vt.dll` 2,173,952 B |
+| 安装包真装真卸 | `tools/verify-install.ps1 -SkipBuild` **15 项 0 失败**（装到临时目录、装好的那份加载 libghostty-vt 并经 SPDY 在 `kubelens-test/talker` 跑一条命令、卸载后目录/注册表/快捷方式全清） |
+| 真窗口工作集（连集群） | 分屏（两个 pane 各一种资源）：6/10/15 秒 **97.1 / 97.1 / 97.2 MB**；不分屏：**97.2 MB** 三次不变——分屏没有额外的常驻开销，与 v1.6 的 95.5 MB 差 1.7 MB 是这一轮集群对象变多，不是分屏带来的 |
+| 截图 | `build/v17-split.png`（窄 pane 的列策略）、`build/v17-split-drag.png`（标签拖到右侧后的两个 pane + Dock 的两个颜色点） |
