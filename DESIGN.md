@@ -400,13 +400,16 @@ main() ─► shell.NewWindow(Content: ui.View(app.view))
                                               视图：ui.List + FollowEnd 只画可视行
 ```
 
-- 缓冲上限 10 万行，超出按批丢弃最旧的；过滤按行号增量维护，新行不重扫缓冲
+- 缓冲上限 **4 万行**（v1.4 从 10 万下调）：实测 119 B/行，装满一个标签 4.5 MiB，装满也在内存预算内；10 万行是 11.6 MiB，装满就顶破 100 MB 的线。真实夹具 pod 每秒一行、已写到 6.6 万行，说明这个上限确实会被碰到，而 4 万行仍是回看 11 小时的量（`TestTheFilledRingCostsWhatItCosts`，`KUBELENS_MEMORY=1` 才跑）
+- 超出按批丢弃最旧的；过滤按行号增量维护，新行不重扫缓冲
 - 暂停 = 主线程丢弃新行（读协程照常读，不堆积、不阻塞容器）；恢复后只显示之后的行
-- 容器切换 / `Previous`（上一轮容器日志）= 停旧流、清空缓冲、开新流；旧流的批次由「每流一个 channel」自然丢弃
+- 容器切换 = 停旧流、清空缓冲、开新流；`Previous`（上一轮容器日志）**保留**已读的行，在交界处插一条 `── reading the run before this one of <c> ──` 的分隔线；同一容器在流结束后重开也插线（`the stream ended; reading <c> again from now`）
+- 过滤有子串 / 正则两种模式（`Regex` 开关）：正则编译失败时保留原有结果并显示原因，不因半截表达式清空整个日志；命中处在行内用底色标出（换行模式下不拆行，避免干扰折行）
+- `Save…` 走系统保存对话框（shell 的 `mygo.Dialog.Save`），写当前过滤结果并在文件头注明 pod / 容器 / 过滤条件
 - 关标签 / 切集群 / 关窗口 → cancel context → 流关闭；批次交付带 50ms 上限，秒级日志不会卡在批里
 - 集群的时间戳总是请求，界面里 `Timestamps` 只控制显示（不重开流）；解析失败的行原样显示
 - 集群拒绝（Pod 没起来、`previous` 没有上一轮）原样显示在标签里，带「Try again」
-- 未做（M4 再说）：下载、正则过滤、容器重启分隔线、每行高亮
+- 未做：字号切换、按容器重启次数自动断流重连（现在由用户 Reconnect）、正则结果的上下文行
 
 ### 8.3 容器终端（内嵌）
 
@@ -619,8 +622,9 @@ Events 标签 ─► 表格（按最后发生时间倒序）
 - **批量动作条放在过滤条里，不另起一行**：表格上方插入一行会让表格丢掉键盘焦点（实测：之后 `Enter` 不再打开选中行）。所以选择超过一行时，过滤条自己的按钮（Columns/Create/Logs/…）让位，换成 `N chosen` + Delete… / Cordon… / Copy names / Clear。
 - **批量删除**：一个 goroutine 顺序执行（一次一个，别向 API server 一次倒出几十个删除），每步经 `batches` 通道回主线程；对话框显示 `n of m done: <对象>`，失败项结束时逐条列出集群原话并保持打开，全成功才关闭并写状态栏。要求输入 `delete`——与单对象删除要打名字同一条规则。批量 cordon 可逆，只确认一次；全部已 cordon 时按钮变 Uncordon。
 - **命令面板（Ctrl+K）**：命令每次从 state 现算（所有 kind、context、namespace、日志/终端/转发、刷新、创建、设置、关标签），所以每条跑的都是点击跑的那段代码。输入即过滤，`Enter` 跑第一个匹配。**方向键要向搜索框本身要**（`field.Shortcut`，与 mygo 的 Combobox 同一手法）：单行输入框会把上下键当成光标移动吃掉，窗口级的 `c.Shortcut` 拿不到。
+- **v1.4 的排序**：每条命令有一个稳定 id（`kind:Pods`、`ctx:prod`、`action:settings`），面板按「模糊分 + 最近使用」排序——字符按序命中，连续命中与词首命中加权，标题前缀额外加分，hint 只作降级匹配；空输入时按最近使用排（设置文件里 `recentCommands`，最多 12 条，重启还在）。
 - **重连（F5）**：清空各标签的行、重新拨号、重新列命名空间并起 watch。状态栏显示 `connecting Ns` / `syncing` / `live` / `offline`：client-go 的 `Connect` 把「拨号 + 列命名空间 + 起 informer」做完才返回，所以窗口只说它真能观测到的两个阶段（拨号中、watch 还没列完），不编造更细的步骤。
-- **kubeconfig 多路径**：设置里存一份有序列表，按 `os.PathListSeparator` 拼成 `KUBECONFIG` 交给 client-go：合并语义（先出现的文件里的同名 context 胜出）由 clientcmd 保证，窗口不自己实现一遍。改动立即重读 context 列表并重连原来那个 context（列表里还有它时）。读不了的文件逐条列出原因——client-go 会跳过它，窗口不隐瞒这一点。空列表不动环境变量（用户自己设的 `KUBECONFIG` 仍然有效）。
+- **kubeconfig 多路径**：设置里存一份有序列表，按 `os.PathListSeparator` 拼成 `KUBECONFIG` 交给 client-go：合并语义（先出现的文件里的同名 context 胜出）由 clientcmd 保证，窗口不自己实现一遍。改动立即重读 context 列表并重连原来那个 context（列表里还有它时）。读不了的文件逐条列出原因——client-go 会跳过它，窗口不隐瞒这一点。空列表不动环境变量（用户自己设的 `KUBECONFIG` 仍然有效）。v1.4 加了 `Browse…`，用 `mygo.Dialog.Open`（shell 里实现，app 只拿回调）：对话框会阻塞，所以它在自己的 goroutine 里开，结果走 channel 回主线程，窗口永远只有一个写 state 的地方。
 - **验收**：`TestRealClusterBatchDelete`（真集群 5 个 Pod 里选 3 删除，集群确实剩 2）、`TestF5StartsTheConnectionOver`（假 dial 先拒后通，看得见 connecting 与 offline）、`TestRealClusterReconnect`（真连接重连后行回来）、`TestRealClusterKubeconfigList`（两个文件合并出两个 context，用第二个连上真集群取到 28 个 Pod）。
 - **内存**：连集群的真窗口工作集 95.5 / 95.8 / 95.8 MB（6 / 10 / 15 秒），与 v1.2 之前一致。
 
@@ -682,6 +686,18 @@ Events 标签 ─► 表格（按最后发生时间倒序）
 - 剩余 4.5 MB 余量不建议再挤：后备缓冲 19.8 MB 是 GPU 表面的固有开销，调 GOGC 无效。要再降只能动 mygo 的渲染层，不属于本项目范围。
 - **行内存已按 v1.1 的重写落地**：`Row` 不再带 map，单元格按 `model.Schema` 的顺序存在 `[]string` 里；`name`/`namespace`/`status` 只存字段，`Value` 先答这三个再查 schema。一行 465 → **212 B**（−54%），排序与滚动帧时间持平或更好。
 - **量法本身要小心**：把「只建行」的内存测量塞进 `TestTenThousandCosts` 开头时，滚动最差帧从 11.4 ms 变成 17.0 ms（可复现）——那是这段测量自己的分配历史改了后面帧的堆布局，不是行结构变慢。所以它现在是独立的 `TestTenThousandRowBytes`，两个测试互不影响。
+
+### 10.1b v1.4 内存余量审计（日志环形缓冲）
+
+真窗口连集群的空闲工作集：**95.0 / 95.0 / 95.1 MB**（8/12/16 秒，`build/windows-amd64/Kubelens.exe`，临时 `KUBELENS_CONFIG`）。离 100 MB 只剩 5 MB，所以这一轮量了唯一会随使用无限长起来的东西——日志环形缓冲：
+
+| 项目 | 实测 | 结论 |
+|---|---|---|
+| 每行成本 | **119–122 B/行**（含字符串头、行数据与 `shown` 下标） | `TestTheFilledRingCostsWhatItCosts`，`KUBELENS_MEMORY=1` 才跑 |
+| 10 万行上限 | **11.6 MiB** | 装满一个日志标签：95 + 11.6 ≈ 106.6 MB，顶破预算 |
+| 4 万行上限（采用） | **4.5 MiB** | 装满仍在预算内；真实夹具 pod 每秒一行、已写 6.6 万行，说明上限确实会被碰到，而 4 万行仍是 11 小时的量 |
+
+同时核对过的其它常驻结构：watch 池 6 条（超出按 LRU 真关）、表格列缓存按 kind、指标面板每页只留当前窗口的序列、命令面板最近记录 12 条——都没有随使用无限增长。结论：**这一轮唯一的便宜省法是下调日志上限，做了；其余没有便宜的能省，不加戏**。
 
 ### 10.2 包体的构成（到不了 30 MB 的原因，v1.1 复核）
 
@@ -780,7 +796,7 @@ Events 标签 ─► 表格（按最后发生时间倒序）
 - **验收**：真实集群下 Pod 列表秒级刷新，1 万行滚动不卡
 
 ### M2 · 操作与流（完成）
-- [x] 日志 tail（多容器、init 容器、过滤、暂停、环形缓冲 10 万行、安静容器即时出线）
+- [x] 日志 tail（多容器、init 容器、子串与正则过滤、命中高亮、暂停、环形缓冲 4 万行、安静容器即时出线、上一轮日志分隔线、存盘）
 - [x] 内嵌容器终端（**libghostty-vt** + `remotecommand` SPDY，不经 kubectl；resize 走 `TerminalSizeQueue`）
 - [x] Port-forward 会话管理（`tools/portforward`，绑 127.0.0.1 与 ::1，端口占用先说）
 - [x] 删除 / 扩缩容 / 滚动重启（都带对话框；删除要打名字）

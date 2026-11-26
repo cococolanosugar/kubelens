@@ -151,17 +151,19 @@ Clusters                          ← 集群列表（侧栏顶部）
 - **比 Lens 强的地方**：Lens 直接 apply；我们强推 diff 预览，并且编辑期间对象被改时是三方合并（内置资源按 merge key 合并列表，冲突逐字段选边），不是"重新拉取覆盖"也不是"放弃重来"
 
 ### 4.7 日志
-- 容器下拉（含 init 容器，排在前面并标 `(init)`）、跟随、暂停、时间戳、换行、清屏
-- 过滤框按关键字过滤；**环行缓冲 10 万行**，超出按批丢最旧
-- **暂停 = 主线程丢弃新行**（不堆积、不阻塞容器），恢复后只显示之后的行；窗口跟不上被丢行时插一行 `… N lines dropped`
-- 多容器 Pod 的标签写作 `Logs · pod/container`；`Previous` 读上一轮容器
-- M4 再做：字号、下载、高亮、正则开关、容器重启分隔线
+- 容器下拉（含 init 容器，排在前面并标 `(init)`）、跟随、暂停、时间戳、换行、清屏、**Save…**
+- 过滤框按关键字过滤；`Regex` 开关切到正则（编译失败保留原结果并显示原因）；命中处在行内加底色
+- **环形缓冲 4 万行**（v1.4 从 10 万下调：装满 4.5 MiB，10 万行会顶破内存预算），超出按批丢最旧
+- **暂停 = 主线程丢弃新行**（不堆积、不阻塞容器），恢复后只显示之后的行；窗口跟不上被丢行时插一条 `── N lines dropped ──` 标记
+- 多容器 Pod 的标签写作 `Logs · pod/container`；`Previous` 读上一轮容器，两轮之间插一条分隔线说明这是哪一轮
+- `Save…` 写当前过滤结果，文件头注明 pod / 容器 / 过滤条件
+- 未做：字号切换、正则上下文行
 
 ### 4.8 终端
 - Dock 标签，`Terminal · pod/container`；可分离为新窗口（M4）
 - 头部：容器下拉、命令输入（默认 `sh`，可 `bash`/任意 argv）、Reconnect、状态
 - 会话是 client-go `remotecommand` 的 SPDY 流，**不依赖 kubectl**；窗口变化通过 `TerminalSizeQueue` 发给集群
-- 键位、滚屏、alt-screen、复制粘贴交给 libghostty-vt（`Ctrl+Shift+C/V`）
+- 键位、滚屏、alt-screen 交给 libghostty-vt；**选中即复制**（copy-on-select），`Ctrl+Shift+C/V` 复制粘贴（macOS 为 `Command+C/V`），这些键归终端，容器里的程序仍能用 `Ctrl+C` 中断
 - 镜像里没有 shell 时原样显示集群报错 + 「Try again」；命令非 0 退出显示 `command terminated with exit code N`
 - **Attach**：同一个 Dock 里的另一种标签，`Attach · pod/container`，接进容器**已经在跑**的进程（`remotecommand` 的 attach 子资源，无 TTY，stdout 与 stderr 合流）；没有命令输入框，有 Reconnect 与 **Detach**——Detach 只丢流，不结束容器里的程序（真集群验过：Detach 后容器仍 Running、日志继续涨）
 - M4 再做：本地终端标签、会话分离为新窗口

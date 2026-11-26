@@ -167,3 +167,27 @@
 | 合并后 base 换成集群那一版 | 真集群连续两次编辑：第二次不会再报第一次的变化 | 第二次只报自己这次的冲突 | ✅ |
 
 数字（这次实测）：离线 **322 通过 / 35 跳过 / 0 失败**（比 1.1.0 的 306/34 多 16 个用例）；真集群整套 **27 通过 / 3 跳过 / 0 失败（161.6 s）**；真窗口连集群工作集三次 **97.5 / 97.2 / 96.5 MB**（6/10/15 s 同一轮里稳定，仍在 100 MB 线内，基线 95.1–95.3）；`Kubelens.exe` **37.1 MiB**、安装包 **9.7 MiB**；版本 **1.2.0**。截图：`build/real-merge-changed.png`、`real-merge-diff.png`、`real-merge-conflict.png`。
+---
+
+## 9. 追加：打磨一轮（1.4.0）
+
+这一轮不加新页面，做四件让人天天用着舒服的事，并做一次内存余量审计（设计见 `DESIGN.md` §8.2 / §8.11 / §10.1b）。
+
+| 能力 | 怎么验的 | 证据 | 档 |
+|---|---|---|---|
+| 日志按正则过滤 | 离线 `TestTheRegexFilterKeepsWhatTheExpressionMatches`（`handler fail.*boom` 只留一条；同一文本关掉模式后一条不留） | 过滤器有子串/正则两种模式，切换即重算 | ✅ |
+| 正则表达式写坏时不清空日志 | 离线 `TestABadRegexKeepsTheLinesTheTabShowed`（`(` 保留原有结果并记下原因，改好后清除） | 半截正则不毁掉正在看的日志，控件下方显示错因 | ✅ |
+| 命中高亮 | 离线逻辑同上（`firstMatch` 给出字节区间）；渲染路径只有代码审阅 | **没有截图验证**：高亮是行内底色，换行模式下刻意不拆行 | ⚠️ |
+| 上一轮日志/重开流的分隔线 | 离线 `TestThePreviousRunIsMarkedWhereItBegins`（三条线 + 分隔线 + 上一轮三条，标记落在交界处）、`TestAWindowThatFellBehindSaysSo`（丢行标记同为 tab 自己的标记） | 标记行在视图里以 muted 显示，且总是通过过滤 | ✅ |
+| 保存日志 | 离线 `TestSavingALogWritesTheLinesAndWhatItRead`（建议文件名 `<pod>-<container>.log`、文件头含 namespace/pod/container、正文含日志行、状态栏显示落盘路径） | 真机对话框走 `mygo.Dialog.Save`；**对话框本身没有自动化验证**（需要人点） | ✅（逻辑）/⚠️（真对话框） |
+| 日志上限 4 万行 | 离线 `TestTheFilledRingCostsWhatItCosts`（`KUBELENS_MEMORY=1`） | 119–122 B/行：4 万行 **4.5 MiB**，原 10 万行 11.6 MiB 会顶破 100 MB 预算；真夹具 pod 每秒一行、已写到 6.6 万行，说明上限会碰到 | ✅ |
+| 命令面板相关性排序 | 离线 `TestThePaletteRatesARunHigherThanAScatter`（连续命中 > 散落命中；hint 只降级匹配） | 模糊分 + 标题前缀加权 | ✅ |
+| 面板打开时先列最近用过的 | 离线 `TestThePaletteOpensOnWhatItWasUsedFor`（最近两条按新到旧排在前；上限 12；重跑一条会提到最前） | 设置文件字段 `recentCommands` | ✅（进程内）/⚠️（重启后仍在只有写盘捕获的测试，未做真重启） |
+| kubeconfig 用桌面选择器添加 | 离线 `TestTheDesktopPickerAddsAKubeconfig`（对话框答案经 channel 回主线程；同一路径不重复加入） | 真机走 `mygo.Dialog.Open`；**对话框本身没有自动化验证** | ✅（逻辑）/⚠️（真对话框） |
+| 终端选中即复制、键位归终端 | 离线 `TestTheTerminalCopiesOnSelectAndKeepsItsClipboardKeys`（`CopyOnSelectClipboard`；非 macOS 的默认键位确有 Ctrl+Shift+C/V → copy/paste） | 剪贴板真的能复制粘贴需要人操作，自动化只到配置与键位契约 | ✅（配置）/⚠️（真剪贴板） |
+| 内存余量审计 | 真窗口 6/12/18 秒工作集 **95.4 MB** 三次一致；环形缓冲按行测量；watch 池、列缓存、指标序列、最近命令逐项核对为有界 | `DESIGN.md` §10.1b | ✅ |
+
+数字（这次现跑）：离线 `go test ./...` **344 通过 / 37 跳过 / 0 失败**；真集群整套 `-run TestRealCluster` **通过（176.8 s，0 失败）**；构建 19.8 s；`Kubelens.exe` 39,028,736 B（37.2 MB）、安装包 `kubelens-setup-1.4.0-amd64.exe` 10,214,816 B（9.7 MiB）；真窗口连集群工作集 **95.4 / 95.4 / 95.4 MB**（6/12/18 s）。
+
+没有做到的：高亮的视觉效果、系统保存/选择对话框、真实剪贴板复制粘贴这三项都只验到逻辑层，需要人点一次；「重启后最近命令还在」只验到写盘调用，没有真的重启窗口再读。
+
