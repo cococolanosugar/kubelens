@@ -11,6 +11,7 @@ import (
 
 	"github.com/xushc/kubelens/internal/crashlog"
 	"github.com/xushc/kubelens/internal/kube"
+	"github.com/xushc/kubelens/internal/model"
 )
 
 // ForwardSource is a Source that forwards a port of a pod to this machine. The
@@ -20,14 +21,23 @@ type ForwardSource interface {
 	Forward(ctx context.Context, o kube.ForwardOptions) (kube.Forwarder, error)
 }
 
+// ServiceForwardSource is a Source that reaches a service through one of its
+// pods. A service has no port of its own to forward, so the connection finds a
+// ready pod behind it and resolves the service port onto that pod.
+type ServiceForwardSource interface {
+	ForwardService(ctx context.Context, o kube.ServiceForwardOptions) (kube.ServiceForwarder, error)
+}
+
 // forwardTab is the dock's port forwards: the ones running and the form that
 // starts another. There is one such tab, as there is one list of forwards.
 type forwardTab struct {
 	sessions []*forwardSession
 	list     ui.ListState
 
-	// The form: what to forward, and where to listen. Empty means "the pod
-	// chosen in the table", and a local port of zero "any free one".
+	// The form: what to forward, and where to listen. Empty means "the row
+	// chosen in the table", and a local port of zero "any free one". pod holds
+	// a pod, or a service when it starts with "svc/", which the connection
+	// reaches through one of the pods that service selects.
 	pod    string
 	remote string
 	local  string
@@ -35,13 +45,18 @@ type forwardTab struct {
 }
 
 // forwardSession is one forward the dock keeps: what it reaches, where it
-// listens, and how it ended.
+// listens, and how it ended. A session that reaches a service keeps both the
+// service it asked for and the pod the connection went through.
 type forwardSession struct {
 	namespace string
 	pod       string
+	service   string
 	remote    int
-	local     int
-	started   time.Time
+	// remoteName is the port as it was typed when it was a service port's
+	// name rather than a number.
+	remoteName string
+	local      int
+	started    time.Time
 
 	forward kube.Forwarder
 	cancel  context.CancelFunc
@@ -56,6 +71,7 @@ type forwardOpened struct {
 	tab     *forwardTab
 	session *forwardSession
 	forward kube.Forwarder
+	viaPod  string // the pod a service forward reaches the service through
 	err     error
 }
 
@@ -95,7 +111,7 @@ func (t *forwardTab) draw(c *ui.Context, s *State) {
 	switch {
 	case len(t.sessions) == 0:
 		s.note(c, "No port forwarded yet",
-			"Choose a pod in the table, type its port, and Start: the pod's port is then on this machine's loopback.")
+			"Choose a pod or a service in the table, type its port, and Start: the port is then on this machine's loopback.")
 	default:
 		ui.List(c, &t.list, len(t.sessions), func(i int) { t.row(c, s, i) })
 	}
@@ -105,7 +121,7 @@ func (t *forwardTab) draw(c *ui.Context, s *State) {
 func (t *forwardTab) controls(c *ui.Context, s *State) {
 	theme := c.Theme()
 	ui.Row(c).Padding(5, 10).Gap(8).AlignItems(ui.Center).Children(func() {
-		ui.TextInput(c, &t.pod).Width(200).Label("Pod")
+		ui.TextInput(c, &t.pod).Width(240).Label("Pod or service").Placeholder("ns/pod or svc/ns/name")
 		ui.TextInput(c, &t.remote).Width(90).Label("Port").Placeholder("8080")
 		ui.TextInput(c, &t.local).Width(90).Label("Local port").Placeholder("any")
 		if ui.Button(c, "Start").Tooltip("Forward the pod's port to this machine").Clicked() {
@@ -160,6 +176,9 @@ func (t *forwardTab) row(c *ui.Context, s *State, i int) {
 			ui.Text(c, "→").FontSize(11).TextColor(theme.TextMuted)
 			ui.Text(c, session.localAddress()).FontSize(12).Font("monospace").SingleLine()
 			ui.Text(c, session.state()).FontSize(11).TextColor(theme.TextMuted).SingleLine()
+			if route := session.route(); route != "" {
+				ui.Text(c, route).FontSize(11).TextColor(theme.TextMuted).SingleLine()
+			}
 			ui.Spacer(c)
 			ui.Text(c, session.age()).FontSize(11).TextColor(theme.TextMuted)
 			if session.forward != nil && !session.stopped {
@@ -176,12 +195,34 @@ func (t *forwardTab) row(c *ui.Context, s *State, i int) {
 	})
 }
 
-// target names what a session reaches.
+// target names what a session reaches: a pod, or the service it asked for.
 func (f *forwardSession) target() string {
-	if f.namespace == "" {
-		return fmt.Sprintf("%s:%d", f.pod, f.remote)
+	port := strconv.Itoa(f.remote)
+	if f.remoteName != "" {
+		port = f.remoteName
 	}
-	return fmt.Sprintf("%s/%s:%d", f.namespace, f.pod, f.remote)
+	if f.service != "" {
+		if f.namespace == "" {
+			return fmt.Sprintf("svc %s:%s", f.service, port)
+		}
+		return fmt.Sprintf("svc %s/%s:%s", f.namespace, f.service, port)
+	}
+	if f.namespace == "" {
+		return fmt.Sprintf("%s:%s", f.pod, port)
+	}
+	return fmt.Sprintf("%s/%s:%s", f.namespace, f.pod, port)
+}
+
+// route says which pod a service forward goes through, so the dock explains how
+// the service reached a pod at all. It is empty for a forward to a pod.
+func (f *forwardSession) route() string {
+	if f.service == "" || f.pod == "" {
+		return ""
+	}
+	if f.namespace == "" {
+		return "via pod " + f.pod
+	}
+	return "via pod " + f.namespace + "/" + f.pod
 }
 
 // localAddress is where the forward listens.
@@ -241,47 +282,120 @@ func (s *State) forwardSource() (ForwardSource, bool) {
 	return src, ok
 }
 
-// openForwardSelected shows the port forwards with the chosen pod filled in.
+// serviceForwardSource reports the live connection as one that reaches a
+// service through its pods, when it is one.
+func (s *State) serviceForwardSource() (ServiceForwardSource, bool) {
+	src, ok := s.src.(ServiceForwardSource)
+	return src, ok
+}
+
+// openForwardSelected shows the port forwards with the chosen row filled in: a
+// pod, or the service it is, which reaches a port through one of its pods.
 func (s *State) openForwardSelected() {
-	if s.kind != kube.KindPods {
-		s.status = "port forwards reach pods: choose one in the catalog"
-		return
-	}
-	tab := s.openForward()
-	if s.rowIdx >= 0 && s.rowIdx < len(s.shown) {
+	switch s.kind {
+	case kube.KindPods:
+		tab := s.openForward()
+		if s.rowIdx >= 0 && s.rowIdx < len(s.shown) {
+			row := s.shown[s.rowIdx]
+			tab.pod = row.Namespace + "/" + row.Name
+			if row.Namespace == "" {
+				tab.pod = row.Name
+			}
+		}
+		if tab.remote == "" {
+			tab.remote = "8080"
+		}
+	case kube.KindServices:
+		tab := s.openForward()
+		if s.rowIdx < 0 || s.rowIdx >= len(s.shown) {
+			s.status = "choose a service first"
+			return
+		}
 		row := s.shown[s.rowIdx]
-		tab.pod = row.Namespace + "/" + row.Name
+		tab.pod = "svc/" + row.Namespace + "/" + row.Name
 		if row.Namespace == "" {
-			tab.pod = row.Name
+			tab.pod = "svc/" + row.Name
+		}
+		// The ports column reads "80/TCP,443/TCP" or "80:30080/TCP": the first
+		// number in it is what a forward usually wants.
+		if tab.remote == "" || tab.remote == "8080" {
+			tab.remote = firstPortOf(row.Value(model.KeyPorts))
+		}
+	default:
+		s.status = "port forwards reach pods and services: choose one in the catalog"
+	}
+}
+
+// firstPortOf reads the first port out of a services table's ports cell.
+func firstPortOf(cell string) string {
+	cell = strings.TrimSpace(cell)
+	for i := 0; i < len(cell); i++ {
+		if cell[i] < '0' || cell[i] > '9' {
+			if i == 0 {
+				return ""
+			}
+			return cell[:i]
 		}
 	}
-	if tab.remote == "" {
-		tab.remote = "8080"
-	}
+	return cell
 }
 
 // startForwardFromForm reads the form and forwards what it says.
 func (s *State) startForwardFromForm(t *forwardTab) {
 	t.err = ""
+	local, err := parseLocalPort(t.local)
+	if err != nil {
+		t.err = err.Error()
+		return
+	}
+	if service, namespace, ok := parseServiceTarget(t.pod); ok {
+		if service == "" {
+			t.err = "name the service: svc/namespace/name, as the table shows it"
+			return
+		}
+		if namespace == "" {
+			namespace = s.ns
+		}
+		s.startServiceForward(t, namespace, service, strings.TrimSpace(t.remote), local)
+		return
+	}
 	namespace, pod := s.splitTarget(t.pod)
 	remote, err := strconv.Atoi(strings.TrimSpace(t.remote))
 	if err != nil || remote <= 0 || remote > 65535 {
 		t.err = "the pod's port is a number from 1 to 65535"
 		return
 	}
-	local := 0
-	if strings.TrimSpace(t.local) != "" {
-		local, err = strconv.Atoi(strings.TrimSpace(t.local))
-		if err != nil || local <= 0 || local > 65535 {
-			t.err = "the local port is a number from 1 to 65535, or empty for any"
-			return
-		}
-	}
 	if pod == "" {
 		t.err = "choose a pod: its namespace/name, as the table shows it"
 		return
 	}
 	s.startForward(t, namespace, pod, remote, local)
+}
+
+// parseLocalPort reads the form's local port, where empty means any free one.
+func parseLocalPort(text string) (int, error) {
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return 0, nil
+	}
+	local, err := strconv.Atoi(text)
+	if err != nil || local <= 0 || local > 65535 {
+		return 0, fmt.Errorf("the local port is a number from 1 to 65535, or empty for any")
+	}
+	return local, nil
+}
+
+// parseServiceTarget reads "svc/namespace/name" or "svc/name", which is how the
+// form says it wants a service rather than a pod.
+func parseServiceTarget(target string) (service, namespace string, ok bool) {
+	rest, found := strings.CutPrefix(strings.TrimSpace(target), "svc/")
+	if !found {
+		return "", "", false
+	}
+	if before, after, cut := strings.Cut(rest, "/"); cut {
+		return after, before, true
+	}
+	return rest, "", true
 }
 
 // splitTarget reads "namespace/pod", "pod" (the namespace shown) or "" (the pod
@@ -344,6 +458,51 @@ func (s *State) startForward(t *forwardTab, namespace, pod string, remote, local
 	}()
 }
 
+// startServiceForward opens a forward to a service in the background: the
+// connection finds a ready pod behind it and resolves the service port onto
+// that pod, so the dock shows both the service asked for and the pod used.
+func (s *State) startServiceForward(t *forwardTab, namespace, service, port string, local int) {
+	src, ok := s.serviceForwardSource()
+	if !ok {
+		t.err = "service forwards need a live cluster"
+		return
+	}
+	remote, named := 0, port
+	if number, err := strconv.Atoi(port); err == nil {
+		remote, named = number, ""
+	}
+	session := &forwardSession{
+		namespace:  namespace,
+		service:    service,
+		remote:     remote,
+		remoteName: named,
+		local:      local,
+		started:    time.Now(),
+	}
+	t.sessions = append(t.sessions, session)
+	ctx, cancel := context.WithCancel(s.ctx)
+	session.cancel = cancel
+	gen := s.gen
+	go func() {
+		opened := forwardOpened{gen: gen, tab: t, session: session}
+		forward, err := src.ForwardService(ctx, kube.ServiceForwardOptions{
+			Namespace: namespace,
+			Service:   service,
+			Port:      port,
+			LocalPort: local,
+		})
+		if err == nil {
+			opened.forward = forward
+			opened.viaPod = forward.ViaPod()
+		}
+		opened.err = err
+		s.forwards <- opened
+		if wake := s.wake; wake != nil {
+			wake()
+		}
+	}()
+}
+
 // applyForwardOpened takes a forward the background opened. One that arrives
 // for another cluster, or for a tab that was closed meanwhile, is stopped here.
 func (s *State) applyForwardOpened(o forwardOpened) {
@@ -364,6 +523,9 @@ func (s *State) applyForwardOpened(o forwardOpened) {
 	}
 	o.session.forward = o.forward
 	o.session.local = o.forward.LocalPort()
+	if o.viaPod != "" {
+		o.session.pod = o.viaPod
+	}
 	o.tab.err = ""
 	s.status = "forwarding " + o.session.target()
 }

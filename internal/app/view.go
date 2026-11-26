@@ -321,6 +321,11 @@ func (s *State) filterBar(c *ui.Context) {
 				s.openForwardSelected()
 			}
 		}
+		if s.kind == kube.KindServices && s.phase == phaseLive {
+			if ui.Button(c, "Forward").Tooltip("Forward a port of the chosen service through one of its pods").Clicked() {
+				s.openForwardSelected()
+			}
+		}
 		ui.Spacer(c)
 		if s.phase == phaseLive {
 			ui.Text(c, fmt.Sprintf("%d of %d %s", len(s.shown), len(s.rows), strings.ToLower(s.kind))).

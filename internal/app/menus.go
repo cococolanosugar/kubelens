@@ -107,6 +107,14 @@ func (s *State) rowMenu(m *ui.Menu, row int) {
 			s.openForwardSelected()
 		})
 	}
+	if s.kind == kube.KindServices {
+		// A service has no pod to forward to directly: the dock finds a ready
+		// pod behind it and resolves the service port onto that pod.
+		s.menuItem(m, "Port forward…", !live, 0, 0, func(c *ui.Context) {
+			s.chooseRow(row)
+			s.openForwardSelected()
+		})
+	}
 	if kube.CanScale(kind) {
 		s.menuItem(m, "Scale…", !live, 0, 0, func(c *ui.Context) {
 			s.openRow(row)

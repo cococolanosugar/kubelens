@@ -66,10 +66,11 @@ type fakeForwards struct {
 	err   error
 	local int
 
-	mu      sync.Mutex
-	asked   []kube.ForwardOptions
-	started []*fakeForwarder
-	wait    bool // a forward that never becomes ready, until its context ends
+	mu           sync.Mutex
+	asked        []kube.ForwardOptions
+	serviceAsked []kube.ServiceForwardOptions
+	started      []*fakeForwarder
+	wait         bool // a forward that never becomes ready, until its context ends
 }
 
 func (f *fakeForwards) Forward(ctx context.Context, o kube.ForwardOptions) (kube.Forwarder, error) {
@@ -95,6 +96,13 @@ func (f *fakeForwards) askedFor() []kube.ForwardOptions {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return append([]kube.ForwardOptions(nil), f.asked...)
+}
+
+// serviceAsks is what the dock asked a service forward for, in order.
+func (f *fakeForwards) serviceAsks() []kube.ServiceForwardOptions {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]kube.ServiceForwardOptions(nil), f.serviceAsked...)
 }
 
 func (f *fakeForwards) forward(i int) *fakeForwarder {

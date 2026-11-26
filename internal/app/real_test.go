@@ -131,13 +131,16 @@ func startHTTP(t *testing.T, client kubernetes.Interface) (namespace, pod string
 	})
 	pod = "web"
 	if _, err := client.CoreV1().Pods(namespace).Create(ctx, &corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{Name: pod, Namespace: namespace},
+		// The label and the named port are what a service of this test selects
+		// and reaches: a service names the port, the pod declares it.
+		ObjectMeta: metav1.ObjectMeta{Name: pod, Namespace: namespace, Labels: map[string]string{"app": "web"}},
 		Spec: corev1.PodSpec{
 			RestartPolicy: corev1.RestartPolicyNever,
 			Containers: []corev1.Container{{
 				Name:    "web",
 				Image:   "busybox:1.36",
 				Command: []string{"sh", "-c", "mkdir -p /www && echo kubelens-forward > /www/hello.txt && httpd -f -p 8080 -h /www"},
+				Ports:   []corev1.ContainerPort{{Name: "http", ContainerPort: 8080}},
 			}},
 		},
 	}, metav1.CreateOptions{}); err != nil {
