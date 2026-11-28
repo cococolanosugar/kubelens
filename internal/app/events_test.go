@@ -84,9 +84,11 @@ func eventState(t *testing.T, src *kindSource) *State {
 	return s
 }
 
+var eventTestTime = time.Now().Add(-time.Minute)
+
 // eventOf is one row of the events page, about the object it names.
 func eventOf(ns, name, eventType, reason, objectKind, apiVersion, objectName, objectNS string) model.Row {
-	return model.NewRow(kube.EventsSchema, ns, name, eventType, time.Now().Add(-time.Minute),
+	return model.NewRow(kube.EventsSchema, ns, name, eventType, eventTestTime,
 		"1m",
 		reason,
 		objectKind+"/"+objectName,

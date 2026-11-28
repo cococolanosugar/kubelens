@@ -52,7 +52,7 @@ func TestSkippingTheWelcomeKeepsTheWindowWorking(t *testing.T) {
 	if !s.onboarded {
 		t.Error("Skip did not answer the page")
 	}
-	if !tt.HasText("Kubelens") || !tt.HasText("Switch cluster") {
+	if !tt.HasText("Kubelens") || !tt.HasText("Settings") || !tt.HasText("Pods") || !tt.HasText("welcome skipped: Ctrl+, opens the settings") {
 		t.Errorf("the window is not usable after Skip; texts %q", tt.Texts())
 	}
 
