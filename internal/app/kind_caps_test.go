@@ -52,6 +52,63 @@ func TestCatalogGroupOwnsHeading(t *testing.T) {
 	}
 }
 
+func TestCatalogGroupRulesGatewayAndDRA(t *testing.T) {
+	gw, ok := catalogGroupRuleOf(kube.GroupGatewayAPI)
+	if !ok || !gw.ServiceRoutes || gw.DRA || gw.Icon != catalogIconNetwork || gw.After != kube.GroupNetwork {
+		t.Fatalf("Gateway API rule = %+v", gw)
+	}
+	dra, ok := catalogGroupRuleOf(kube.GroupDeviceResources)
+	if !ok || dra.ServiceRoutes || !dra.DRA || dra.Icon != catalogIconDevices || dra.After != kube.GroupStorage {
+		t.Fatalf("Device Resources rule = %+v", dra)
+	}
+}
+
+func TestCatalogOffersServiceRoutes(t *testing.T) {
+	if catalogOffersServiceRoutes(nil) {
+		t.Fatal("empty catalog must not offer routes")
+	}
+	kinds := []kube.Kind{
+		{Name: "Services", KindName: "Service", Group: kube.GroupNetwork},
+		{Name: "HTTP Routes", KindName: "HTTPRoute", Group: kube.GroupGatewayAPI},
+	}
+	if !catalogOffersServiceRoutes(kinds) {
+		t.Fatal("HTTPRoute under Gateway API should offer Service routes")
+	}
+	kinds[1].Group = "other.io"
+	if catalogOffersServiceRoutes(kinds) {
+		t.Fatal("route kind outside a ServiceRoutes group must not count")
+	}
+}
+
+func TestCatalogHasDRAKind(t *testing.T) {
+	kinds := []kube.Kind{
+		{Name: kube.KindResourceClaims, KindName: "ResourceClaim", Group: kube.GroupDeviceResources},
+		{Name: "Widgets", KindName: "ResourceClaim", Group: "example.com"},
+	}
+	if !catalogHasDRAKind(kinds, "ResourceClaim") {
+		t.Fatal("ResourceClaim in Device Resources should be present")
+	}
+	if catalogHasDRAKind(kinds, "ResourceSlice") {
+		t.Fatal("missing ResourceSlice must be absent")
+	}
+	kinds[0].Group = "example.com"
+	if catalogHasDRAKind(kinds, "ResourceClaim") {
+		t.Fatal("ResourceClaim outside DRA group must not count")
+	}
+}
+
+func TestDetailAPIOfDRADevices(t *testing.T) {
+	if got := detailAPIOf("ResourceClaim").DRADevicesSection; got != "ALLOCATION" {
+		t.Fatalf("ResourceClaim section = %q", got)
+	}
+	if got := detailAPIOf("ResourceSlice").DRADevicesSection; got != "DEVICES" {
+		t.Fatalf("ResourceSlice section = %q", got)
+	}
+	if got := detailAPIOf("Pod").DRADevicesSection; got != "" {
+		t.Fatalf("Pod must not register a DRA devices section, got %q", got)
+	}
+}
+
 func TestOffersCreateMatchesRegistry(t *testing.T) {
 	cases := []struct {
 		kind string

@@ -50,12 +50,12 @@ func (s *State) detailTabs(kind string, detail *model.Detail) (tabs []string, ev
 			tabs = append(tabs, s.tr("Metrics"))
 		}
 	}
-	if detail != nil && kind != kindHelm && kind != kube.KindEvents &&
-		detail.Kind != "Event" && detail.Kind != "Helm release" {
+	if detail != nil && capsOf(kind).DetailEvents &&
+		detail.Kind != "Event" && detail.Kind != "Helm release" && detail.Kind != "Application" {
 		eventsTab = len(tabs)
 		tabs = append(tabs, s.tr("Events"))
 	}
-	if kind == kindHelm && detail != nil && detail.Kind == "Helm release" {
+	if capsOf(kind).HelmRelease && detail != nil && detail.Kind == "Helm release" {
 		manifestTab = len(tabs)
 		tabs = append(tabs, s.tr("Manifest"))
 	}
@@ -67,17 +67,12 @@ func (s *State) detailTabs(kind string, detail *model.Detail) (tabs []string, ev
 }
 
 // serviceHasRoutes reports whether this object is a Service and the catalog
-// has a Gateway API route kind to look through.
+// has a Gateway API route kind to look through (catalogGroupRules.ServiceRoutes).
 func (s *State) serviceHasRoutes(detail *model.Detail) bool {
 	if detail == nil || detail.Kind != "Service" {
 		return false
 	}
-	for _, kind := range s.kinds {
-		if kind.Group == kube.GroupGatewayAPI && kube.IsGatewayRoute(kind.KindName) {
-			return true
-		}
-	}
-	return false
+	return catalogOffersServiceRoutes(s.kinds)
 }
 
 // tickServiceRoutes lists routes for every visible Service whose Routes tab is

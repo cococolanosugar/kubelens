@@ -1083,11 +1083,8 @@ func (s *State) overview(c *ui.Context) {
 
 			s.detailPodClaims(c)
 			s.detailNodeDevices(c)
-			if detail.Kind == "ResourceClaim" {
-				s.detailDRADevices(c, "ALLOCATION", detail.DRADevices)
-			}
-			if detail.Kind == "ResourceSlice" {
-				s.detailDRADevices(c, "DEVICES", detail.DRADevices)
+			if section := detailAPIOf(detail.Kind).DRADevicesSection; section != "" {
+				s.detailDRADevices(c, section, detail.DRADevices)
 			}
 
 			if len(detail.Conditions) > 0 {

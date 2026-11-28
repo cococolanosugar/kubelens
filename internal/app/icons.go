@@ -38,17 +38,20 @@ var (
 )
 
 func catalogGroupIcon(group string) *ui.SVG {
+	if rule, ok := catalogGroupRuleOf(group); ok {
+		if icon := catalogIconByID(rule.Icon); icon != nil {
+			return icon
+		}
+	}
 	switch group {
 	case kube.GroupWorkloads:
 		return iconWorkloads
 	case kube.GroupConfig:
 		return iconConfig
-	case kube.GroupNetwork, kube.GroupGatewayAPI:
+	case kube.GroupNetwork:
 		return iconNetwork
 	case kube.GroupStorage:
 		return iconStorage
-	case kube.GroupDeviceResources:
-		return iconDevices
 	case "Helm":
 		return iconHelm
 	case kube.GroupAccess:
@@ -57,6 +60,17 @@ func catalogGroupIcon(group string) *ui.SVG {
 		return iconCustom
 	default:
 		return iconCustom
+	}
+}
+
+func catalogIconByID(id string) *ui.SVG {
+	switch id {
+	case catalogIconNetwork:
+		return iconNetwork
+	case catalogIconDevices:
+		return iconDevices
+	default:
+		return nil
 	}
 }
 

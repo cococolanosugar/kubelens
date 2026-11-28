@@ -86,12 +86,7 @@ func (s *State) slicesVisible() bool {
 }
 
 func (s *State) draKindPresent(kindName string) bool {
-	for _, kind := range s.kinds {
-		if kind.Group == kube.GroupDeviceResources && kind.KindName == kindName {
-			return true
-		}
-	}
-	return false
+	return catalogHasDRAKind(s.kinds, kindName)
 }
 
 func (s *State) tickSliceAllocations() {

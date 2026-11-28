@@ -89,6 +89,11 @@ internal/crashlog/ 错误日志与帧级崩溃报告
 - 跨层传递统一用 `internal/model` 结构体。
 - **`cmd/kubelens-mcp` 复用红线**：保持 `kube.NewTypedClient`（不做 CRD discovery / watch 池）；对 `store` **只读**；重构 `kube` 时不要把 MCP 接到 GUI 的 `Connection` dial 路径。
 - **`internal/app` 域落点**：新 UI/功能落到对应域文件旁（`hotbar_*.go`、`helm_*.go`、dock/logs/terminal/forward、catalog/gateway/dra、edit/yaml/merge…）。不要继续把无关字段与 flush 分支堆进单体 `state.go` / 单一 `flush()`——优先域助手（如 `flushHelm`），并保住 `view_state` / `split` 的分屏交换契约。
+- **新 catalog / API 域接入清单**（优先 registration + 测试，少散落 `if kind ==`）：
+  1. **kube**：discovery 样式、列、row/detail 读取（参见 `internal/kube` 的 `gateway.go` / `dra.go`）。
+  2. **app `kind_caps.go`**：`kindCapabilityByName` 与/或 `catalogGroupRules`（GroupOrder、图标 id、`ServiceRoutes` / `DRA` 等静态标志），详情 Overview 固定段写入 `detailAPIKindByName`。
+  3. **域文件**（`gateway.go` / `dra.go` / …）：只放异步 `tick*` / flush——组存在性等用注册表助手（`catalogOffersServiceRoutes`、`catalogHasDRAKind`…），不要再硬编码组名。
+  4. **测试**：catalog 位次与既有域测试保持绿；为新 rule 补一条注册表单测。
 
 ---
 

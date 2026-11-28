@@ -67,27 +67,55 @@ func isNonWatchKind(name string) bool {
 	return capsOf(name).NonWatch
 }
 
-// catalogGroupRule places a dynamic API group as its own catalog heading.
+// catalogIconID names a sidebar group glyph in icons.go (not a file path).
+const (
+	catalogIconNetwork = "network"
+	catalogIconDevices = "devices"
+)
+
+// catalogGroupRule places a dynamic API group as its own catalog heading and
+// declares static UI contributions for that group. Async work (Service route
+// listings, DRA claim/slice ticks) stays in gateway.go / dra.go — register
+// only metadata and capability flags here.
 type catalogGroupRule struct {
 	Name  string
 	After string // insert immediately after this group name when both exist
+	Icon  string // catalogIcon* key; empty keeps the icons.go default switch
+
+	// ServiceRoutes: Service detail may offer a Routes tab when the catalog
+	// includes a Gateway API route kind from this group.
+	ServiceRoutes bool
+	// DRA: Device Resources kinds (ResourceClaim, ResourceSlice, …) live here;
+	// presence checks for ticks and detail sections use this flag.
+	DRA bool
 }
 
-// catalogGroupRules is the GroupOrder registry. Gateway API sits beside
-// Network; Device Resources beside Storage. Own headings are implied: these
-// groups are never folded under Custom Resources (see catalogDynamic).
+// catalogGroupRules is the GroupOrder + static domain registry. Gateway API
+// sits beside Network; Device Resources beside Storage. Own headings are
+// implied: these groups are never folded under Custom Resources.
 var catalogGroupRules = []catalogGroupRule{
-	{Name: kube.GroupGatewayAPI, After: kube.GroupNetwork},
-	{Name: kube.GroupDeviceResources, After: kube.GroupStorage},
+	{
+		Name: kube.GroupGatewayAPI, After: kube.GroupNetwork,
+		Icon: catalogIconNetwork, ServiceRoutes: true,
+	},
+	{
+		Name: kube.GroupDeviceResources, After: kube.GroupStorage,
+		Icon: catalogIconDevices, DRA: true,
+	},
+}
+
+func catalogGroupRuleOf(group string) (catalogGroupRule, bool) {
+	for _, rule := range catalogGroupRules {
+		if rule.Name == group {
+			return rule, true
+		}
+	}
+	return catalogGroupRule{}, false
 }
 
 func catalogGroupOwnsHeading(group string) bool {
-	for _, rule := range catalogGroupRules {
-		if rule.Name == group {
-			return true
-		}
-	}
-	return false
+	_, ok := catalogGroupRuleOf(group)
+	return ok
 }
 
 // catalogDynamic reports whether a kind is filed under Custom Resources.
@@ -101,4 +129,43 @@ func applyCatalogGroupOrder(groups []kindGroup) []kindGroup {
 		groups = placeGroupAfter(groups, rule.Name, rule.After)
 	}
 	return groups
+}
+
+// catalogOffersServiceRoutes reports whether any catalog kind is a Gateway API
+// route that can target a Service (drives the Service detail Routes tab).
+func catalogOffersServiceRoutes(kinds []kube.Kind) bool {
+	for _, kind := range kinds {
+		rule, ok := catalogGroupRuleOf(kind.Group)
+		if ok && rule.ServiceRoutes && kube.IsGatewayRoute(kind.KindName) {
+			return true
+		}
+	}
+	return false
+}
+
+// catalogHasDRAKind reports whether the catalog includes a Device Resources
+// kind with the given API kind name (e.g. ResourceClaim).
+func catalogHasDRAKind(kinds []kube.Kind, apiKind string) bool {
+	for _, kind := range kinds {
+		rule, ok := catalogGroupRuleOf(kind.Group)
+		if ok && rule.DRA && kind.KindName == apiKind {
+			return true
+		}
+	}
+	return false
+}
+
+// detailAPIKind declares static detail-panel sections for an API KindName
+// (the object's Kind field, not the sidebar plural). Tick hooks stay out.
+type detailAPIKind struct {
+	DRADevicesSection string // Overview heading when Detail.DRADevices is drawn
+}
+
+var detailAPIKindByName = map[string]detailAPIKind{
+	"ResourceClaim": {DRADevicesSection: "ALLOCATION"},
+	"ResourceSlice": {DRADevicesSection: "DEVICES"},
+}
+
+func detailAPIOf(apiKind string) detailAPIKind {
+	return detailAPIKindByName[apiKind]
 }
