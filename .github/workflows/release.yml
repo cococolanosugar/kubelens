@@ -55,6 +55,10 @@ jobs:
           want="${GITHUB_REF_NAME#v}"
           got="$(jq -r '.version' mygo.json)"
           if [ "$got" != "$want" ]; then
+            if [[ "$GITHUB_REF_NAME" == v0.0.* ]]; then
+              echo "::warning::Test tag $GITHUB_REF_NAME differs from mygo.json version ($got); continuing anyway"
+              exit 0
+            fi
             echo "::error::mygo.json version ($got) does not match tag ($GITHUB_REF_NAME)"
             exit 1
           fi
