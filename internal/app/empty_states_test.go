@@ -86,7 +86,7 @@ func TestTheTerminalTakesTheWindowsSide(t *testing.T) {
 	tt := ui.NewTester(s.View, 1440, 900)
 
 	s.followSystem = false
-	s.themeChoice = themePaper
+	s.themeChoice = themeLight
 	tt.Frame()
 	if s.themeDark {
 		t.Fatal("the paper theme draws as dark")
@@ -95,7 +95,7 @@ func TestTheTerminalTakesTheWindowsSide(t *testing.T) {
 		t.Error("the terminal takes no theme from the window")
 	}
 
-	s.themeChoice = themeGraphite
+	s.themeChoice = themeDark
 	tt.Frame()
 	if !s.themeDark {
 		t.Fatal("the graphite theme draws as light")

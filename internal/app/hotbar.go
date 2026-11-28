@@ -208,7 +208,7 @@ func (s *State) hotbarClusterTile(c *ui.Context, i int, name string) {
 		}
 		tile := ui.Column(c).Width(40).Height(40).Radius(9).Border(1.5, borderColor).
 			Background(avatarBg).AlignItems(ui.Center).Justify(ui.Center).Gap(1).Children(func() {
-			ui.Text(c, clusterMonogram(s.clusterDisplayName(name))).FontSize(11).Bold().TextColor(avatarFg).SingleLine()
+			s.clusterBadgeMark(c, name, avatarFg, 11, 16)
 			ui.Text(c, "●").FontSize(6).TextColor(dot)
 		})
 		tile.Tooltip(s.contextTooltip(ctx, health))
@@ -249,6 +249,39 @@ func (s *State) hotbarClusterMenu(m *ui.Menu, idx int, name string) {
 			s.status = "copied " + server
 		})
 	}
+	m.Separator()
+	curColor := strings.ToLower(strings.TrimSpace(s.clusterPref(name).Color))
+	m.Submenu(s.tr("Badge color"), func(sub *ui.Menu) {
+		for _, choice := range clusterBadgeColorChoices {
+			ch := choice
+			on := strings.EqualFold(curColor, ch.val) || (ch.val == "" && curColor == "")
+			s.checkItem(sub, s.tr(ch.label), on, false, func(*ui.Context) {
+				s.setClusterBadgeColor(name, ch.val)
+			})
+		}
+		sub.Separator()
+		s.menuItem(sub, s.tr("Random"), false, 0, 0, func(*ui.Context) {
+			s.randomizeClusterBadgeColor(name)
+		})
+	})
+	curEmoji := clusterBadgeEmoji(s.clusterPref(name).Icon)
+	m.Submenu(s.tr("Badge emoji"), func(sub *ui.Menu) {
+		for _, choice := range clusterBadgeIconChoices {
+			ch := choice
+			on := ch.val == curEmoji || (ch.val == "" && curEmoji == "")
+			label := ch.label
+			if ch.val == "" {
+				label = s.tr(ch.label)
+			}
+			s.checkItem(sub, label, on, false, func(*ui.Context) {
+				s.setClusterBadgeIcon(name, ch.val)
+			})
+		}
+		sub.Separator()
+		s.menuItem(sub, s.tr("Random"), false, 0, 0, func(*ui.Context) {
+			s.randomizeClusterBadgeIcon(name)
+		})
+	})
 	m.Separator()
 	s.menuItem(m, s.tr("Remove from Hotbar"), len(s.hotbar) <= 1, 0, 0, func(*ui.Context) {
 		s.unpinCluster(name)

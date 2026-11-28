@@ -178,7 +178,7 @@ func TestClusterOverviewAndDetailVisualShot(t *testing.T) {
 		},
 	}
 	s.followSystem = false
-	s.themeChoice = themeMidnight
+	s.themeChoice = themeDark
 	s.openView(kindClusterOverview, allNamespaces)
 	shot(t, base+"-overview-midnight.png", s)
 
@@ -189,7 +189,7 @@ func TestClusterOverviewAndDetailVisualShot(t *testing.T) {
 		{Label: "Controlled by", Kind: "ReplicaSet", Namespace: "default", Name: "api-7d9f2c"},
 		{Label: "Node", Kind: "Node", Name: "worker-1"},
 	}
-	s.themeChoice = themePaper
+	s.themeChoice = themeLight
 	shot(t, base+"-detail-paper.png", s)
 }
 

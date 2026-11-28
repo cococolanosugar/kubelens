@@ -9,15 +9,15 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-// TestThemeShots renders the same window in the three presets, to look at
+// TestThemeShots renders the same window in Light and Dark Modern, to look at
 // without a display: the names are fixed, and KUBELENS_SHOT only says where
 // they go (its directory), so a normal test run skips it:
 //
-//	KUBELENS_SHOT=build/theme-paper.png go test ./internal/app -run TestThemeShots
+//	KUBELENS_SHOT=build/theme-light.png go test ./internal/app -run TestThemeShots
 func TestThemeShots(t *testing.T) {
 	out := os.Getenv("KUBELENS_SHOT")
 	if out == "" {
-		t.Skip("set KUBELENS_SHOT=<file.png> to render the three themes beside it")
+		t.Skip("set KUBELENS_SHOT=<file.png> to render Light/Dark themes beside it")
 	}
 	dir := filepath.Dir(out)
 	server := fakeAPIServer(t, testClusterPods(), []string{"default", "kube-system"})

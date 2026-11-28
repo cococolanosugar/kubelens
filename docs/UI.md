@@ -98,8 +98,9 @@
 - **Device Resources**（`resource.k8s.io/v1`，Kubernetes 1.34+ 的稳定 DRA）不进 Custom Resources：discovery 能 list+watch、并且这次连接的 list 没有被拒绝时，单独成组、紧挨 STORAGE。只认稳定 `v1`；集群只有 `v1beta1` / `v1beta2` 时整组不出现。四个 kind 任一可列就出现对应项，全部被拒绝则整组不出现。重连会重新 discovery。驱动还没发布设备时表格可以为空。
 
 **Hotbar（Lens 经典集群快捷栏）**：
-- 位于窗口最左侧竖条，**只允许固定集群**（不混入资源类型/命名空间书签），每个集群显示双字母 Monogram 方块与连接状态圆点
+- 位于窗口最左侧竖条，**只允许固定集群**（不混入资源类型/命名空间书签），每个集群显示徽标方块与连接状态圆点；默认双字母 Monogram，也可换成 emoji
 - **添加/管理**：点击底部 `＋` 选择 kubeconfig 中的集群固定到 Hotbar（或导入新 kubeconfig）；右键可重连/断开/移出 Hotbar
+- **颜色 / 表情**：右键方块 → **Badge color** / **Badge emoji**（含 **Random** 一键抽取；或进 Cluster settings）；颜色与 emoji 按 context 写入 `clusterPrefs`，重启后保留；别名同在 Cluster settings
 - **排序**：按住集群方块拖到另一方块上落到其前方，或拖到底部空白落到末尾；键盘 `Alt+↑` / `Alt+↓` 移动当前集群在 Hotbar 中的顺序。顺序存本地 JSON 配置（`internal/store` `hotbarClusters`），重启后保留
 
 ---
@@ -345,7 +346,7 @@ Pod 引用了 ResourceClaim 或 ResourceClaimTemplate 时，详情 Overview 多�
 |---|---|---|
 | Catalog 分类导航 | ✅ | 分组导航 + 动态 CR；Overview 下有 Applications；集群有 Gateway API CRD 时另有 Gateway API 组；集群提供 `resource.k8s.io/v1` 时另有 Device Resources 组 |
 | Applications | ✅ | 按 `app.kubernetes.io/instance` 聚合工作负载（Helm 为 managed-by）；不含 Security Center |
-| **Hotbar**（自定义/彩色/拖拽） | ✅ | 拖拽排序 + `Alt+↑↓`，本地 JSON 配置，按集群区分；图标/颜色/名称与数量徽标未做 |
+| **Hotbar**（自定义/彩色/拖拽） | ✅ | 拖拽排序 + `Alt+↑↓`；右键/集群设置改徽标颜色与 emoji、别名；本地 JSON（`hotbarClusters` + `clusterPrefs`）；数量徽标未做 |
 | 多标签页 | ✅ | 开/切/关与新标签；拖拽重排与中键关闭已做 |
 | 标签拖出为新窗口 | ✅ | mygo 多窗口原生支持 |
 | 分屏（并排两组标签） | ✅ v1.8 | `ui.SplitPercent`：两组标签各看各的资源，拖动中间的分隔条改比例；同一资源两个 pane 只有一个 watch，两边读到的行是同一份。窄 pane 按列优先级收起放不下的列（不再压缩列宽），标签可拖到另一侧（`Ctrl+Shift+←/→` 是键盘等价物），左右各自记住资源与命名空间，Dock 标签带颜色点标明来自哪个 pane、点它切回那个 pane。**单 pane 的窄窗口用同一套列策略**：窗口拖窄时也按优先级收列，而不是把每列压到截断 |
@@ -527,7 +528,7 @@ status.ok / warn / danger / neutral
 - [x] 右键菜单覆盖表格行、事件行、标签、Catalog 与表格空白处（§6.2）
 - [x] 设置页可改 Prometheus 地址并即时 `Test connection`；配置文件路径可复制；可重置
 - [x] 首次启动显示欢迎页，Start / Skip 都写 `onboarded`，之后不再出现
-- [ ] Hotbar 可拖拽排序、改色、改名（重启后保留已实现；拖拽/改色留到 M4 之后的打磨）
+- [x] Hotbar 可拖拽排序、改色、改 emoji、改名（顺序/`clusterPrefs` 重启后保留）
 - [ ] 表格列可开关，配置按资源类型记忆
 - [ ] 详情抽屉切对象内容即时替换，滚动复位
 - [ ] 新建资源走模板 → dry-run → 创建成功
@@ -542,21 +543,23 @@ status.ok / warn / danger / neutral
 
 ---
 
-## 配色与主题（v1.10）
+## 配色与主题（v1.12 · VS Code Modern）
 
-三套预设都在 `internal/app/theme.go`，走 `c.SetTheme` 每帧应用；设置页 `APPEARANCE` 里选，写进 `%APPDATA%\Kubelens\config.json`（`theme` + `followSystem`）。跟随系统时浅色桌面取 Paper、深色取 Graphite；关掉跟随就用选定那套。
+两套预设在 `internal/app/theme.go`（Light / Dark Modern），走 `c.SetTheme` 每帧应用；设置页 `APPEARANCE` 里选，写进 `%APPDATA%\Kubelens\config.json`（`theme` + `followSystem` + `darkTheme`）。跟随系统时浅色桌面取 Light、深色取 Dark；关掉跟随就用选定那套。旧配置里的 `paper` / `graphite` / `slate` / `midnight` 会映射到 Light / Dark。
 
-| | Paper（浅，默认） | Graphite（深） | Slate（深，高对比） |
-|---|---|---|---|
-| 页面底 | `#F3F3F0` 暖白 | `#14161A` 近黑带冷调 | `#202428` 中性深灰 |
-| 卡片面 | `#FFFFFF` | `#1B1E24` | `#272C31` |
-| 边框 | `#E2E2E6` | `#2A2F39` | `#3B424A` |
-| 正文 | `#1C1E22` | `#E6E8EE` | `#F1F4F6` |
-| 次要文字 | `#6B7280` | `#98A0AE` | `#AEB6BE` |
-| 强调 | `#4C5A8A` 低饱和靛蓝 | `#7483B8` | `#4FB3A4` 青绿 |
-| 危险 / 警告 / 成功 | `#B4433E` / `#A6721C` / `#2F7D57` | `#D9706B` / `#D0A059` / `#63B189` | `#EE7A72` / `#E0B341` / `#63BE8C` |
+| | Light Modern | Dark Modern |
+|---|---|---|
+| 页面底 | `#F3F3F3` | `#181818` |
+| 卡片面 | `#FFFFFF` | `#1F1F1F` |
+| Hover | `#E8E8E8` | `#2A2A2A` |
+| 边框 | `#E5E5E5` | `#2B2B2B` |
+| 正文 | `#3B3B3B` | `#CCCCCC` |
+| 次要文字 | `#616161` | `#9D9D9D` |
+| 强调 | `#005FB8` | `#0078D4` |
+| 危险 / 警告 / 成功 | `#C72E0F` / `#9D6D00` / `#388A34` | `#F14C4C` / `#CCA700` / `#89D185` |
+| 圆角 | 4 | 4 |
 
-**对比度**（WCAG，正文 4.5:1、大字/次要 3:1）：Paper 正文对页面 13.6:1、次要 4.8:1；Graphite 正文 13.2:1、次要 6.6:1；Slate 正文 13.9:1、次要 6.9:1。三套的强调色对各自卡片面都在 4.5:1 以上，用作按钮底时 `AccentText` 取反色（Paper 白字、Graphite/Slate 近黑字）。
+**对比度**：正文与次要对各自背景按 WCAG AA 选取（对齐 VS Code Modern）。按钮底上的 `AccentText` 为白字。
 
 **选中态**：`ui.Table` / `ui.List` 的选中行会用主题 Accent 整块填充（`ui.Selected`，v0.10.0 没有 per-row 钩子）。侧栏的 context 行与 kind 行是自绘行，直接在行上铺 `tint(Surface, Accent, 0.15)` 并加 2px 强调色左缘条。表格行不行——行是控件画的，所以整张表在 `ui.Themed` 的子树里构建，那份主题把 Accent 换成它的 tint（26%）、`AccentText` 换成正文色，于是选中行是淡底 + 正文色文字；名字列前面另画 2px 真实强调色竖条（每行都留位、选中才上色，所以文字不会因为选中而左右跳）。窗口失焦时用同一 tint 的更淡版（约 12%），仍然看得清。副作用：表头的排序箭头与列宽拖拽边也用的是 Accent，在这份子树里一起变淡——这是 v0.10.0 单 Accent 字段的限制，已在 `DESIGN.md` 记录。
 

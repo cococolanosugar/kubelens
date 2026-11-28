@@ -722,7 +722,7 @@ func newState(load func() ([]kube.Context, string, error), dial Fetcher) *State 
 		switchTarget:   -1,
 	}
 	s.nsOptions = []string{allNamespaces}
-	s.themeChoice, s.darkChoice, s.followSystem = themePaper, themeGraphite, true
+	s.themeChoice, s.darkChoice, s.followSystem = themeLight, themeDark, true
 	s.views, s.tabIdx = newViews(), 0
 	s.viewState = s.views[0]
 	s.splitPct, s.lastSplitPct = 50, 50

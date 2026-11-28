@@ -11,20 +11,33 @@ import (
 func TestThemeFollowSystemRemembersPreferredDarkPreset(t *testing.T) {
 	s := settingsState(t)
 	s.useSettings(store.Config{
-		Theme:        "paper",
-		DarkTheme:    "midnight",
+		Theme:        "light",
+		DarkTheme:    "midnight", // legacy name still maps to Dark
 		FollowSystem: new(true),
 	})
-	if s.darkChoice != themeMidnight {
-		t.Fatalf("darkChoice = %q, want midnight", s.darkChoice)
+	if s.darkChoice != themeDark {
+		t.Fatalf("darkChoice = %q, want dark", s.darkChoice)
 	}
 	light := s.currentTheme(false)
 	dark := s.currentTheme(true)
-	if light.Dark || light.Background != paperTheme().Background {
-		t.Errorf("light system theme did not use Paper")
+	if light.Dark || light.Background != lightModernTheme().Background {
+		t.Errorf("light system theme did not use Light Modern")
 	}
-	if !dark.Dark || dark.Background != midnightTheme().Background {
-		t.Errorf("dark system theme did not use Midnight: got %v", dark.Background)
+	if !dark.Dark || dark.Background != darkModernTheme().Background {
+		t.Errorf("dark system theme did not use Dark Modern: got %v", dark.Background)
+	}
+}
+
+func TestThemeNamedMapsLegacyPresets(t *testing.T) {
+	cases := map[string]themeChoice{
+		"light": themeLight, "paper": themeLight,
+		"dark": themeDark, "graphite": themeDark, "slate": themeDark, "midnight": themeDark,
+		"": themeLight, "unknown": themeLight,
+	}
+	for name, want := range cases {
+		if got := themeNamed(name); got != want {
+			t.Errorf("themeNamed(%q) = %q, want %q", name, got, want)
+		}
 	}
 }
 
@@ -33,17 +46,17 @@ func TestPickingDarkThemeInSettingsUpdatesDarkChoiceAndPersists(t *testing.T) {
 	kept := keepSettings(s)
 	s.openSettings()
 	tt := ui.NewTester(s.View, 1440, 900)
-	if err := tt.Click("Midnight"); err != nil {
+	if err := tt.Click("Dark"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if s.themeChoice != themeMidnight || s.darkChoice != themeMidnight {
-		t.Fatalf("themeChoice=%q darkChoice=%q, want midnight", s.themeChoice, s.darkChoice)
+	if s.themeChoice != themeDark || s.darkChoice != themeDark {
+		t.Fatalf("themeChoice=%q darkChoice=%q, want dark", s.themeChoice, s.darkChoice)
 	}
 	if s.followSystem {
 		t.Errorf("followSystem stayed true after manual preset pick")
 	}
-	if len(*kept) == 0 || (*kept)[len(*kept)-1].DarkTheme != "midnight" {
+	if len(*kept) == 0 || (*kept)[len(*kept)-1].DarkTheme != "dark" {
 		t.Errorf("DarkTheme not persisted: %+v", *kept)
 	}
 }

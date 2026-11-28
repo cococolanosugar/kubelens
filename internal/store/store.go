@@ -111,6 +111,7 @@ type HotbarProfile struct {
 type ClusterPrefs struct {
 	Alias                string   `json:"alias,omitempty"`
 	Color                string   `json:"color,omitempty"`
+	Icon                 string   `json:"icon,omitempty"`
 	PrometheusURL        string   `json:"prometheusUrl,omitempty"`
 	DefaultNamespace     string   `json:"defaultNamespace,omitempty"`
 	AccessibleNamespaces []string `json:"accessibleNamespaces,omitempty"`

@@ -1,6 +1,7 @@
 package app
 
 import (
+	"math/rand/v2"
 	"os"
 	"slices"
 	"sort"
@@ -16,12 +17,128 @@ import (
 type clusterPrefsForm struct {
 	alias                string
 	color                string
+	icon                 string
 	prometheusURL        string
 	defaultNamespace     string
 	accessibleNamespaces string
 	localShell           string
 	proxyURL             string
 	insecureSkipTLS      bool
+}
+
+// clusterBadgeColorChoices are the named Hotbar / cluster badge colors a person
+// can pick. Empty means the deterministic hash tint from the context name.
+var clusterBadgeColorChoices = []struct {
+	val   string
+	label string
+}{
+	{"", "Auto"},
+	{"blue", "Blue"},
+	{"green", "Green"},
+	{"amber", "Amber"},
+	{"red", "Red"},
+	{"teal", "Teal"},
+}
+
+// clusterBadgeIconChoices are emoji badges for Hotbar tiles. Empty keeps the
+// two-letter monogram. val is stored as-is in clusterPrefs.icon.
+var clusterBadgeIconChoices = []struct {
+	val   string
+	label string
+}{
+	{"", "Letters"},
+	{"☸️", "☸️"},
+	{"🚀", "🚀"},
+	{"⚓", "⚓"},
+	{"🖥️", "🖥️"},
+	{"📦", "📦"},
+	{"🌐", "🌐"},
+	{"💾", "💾"},
+	{"🛡️", "🛡️"},
+	{"📱", "📱"},
+	{"📂", "📂"},
+	{"⏱️", "⏱️"},
+	{"⭐", "⭐"},
+	{"🔥", "🔥"},
+	{"🎯", "🎯"},
+	{"🍀", "🍀"},
+}
+
+// legacyClusterBadgeIcons maps the previous SVG key names onto emoji so older
+// configs keep a sensible badge after the switch.
+var legacyClusterBadgeIcons = map[string]string{
+	"clusters":    "☸️",
+	"grid":        "☸️",
+	"nodes":       "🖥️",
+	"workloads":   "📦",
+	"network":     "🌐",
+	"storage":     "💾",
+	"helm":        "⚓",
+	"access":      "🛡️",
+	"shield":      "🛡️",
+	"apps":        "📱",
+	"namespaces":  "📂",
+	"events":      "⏱️",
+	"clock":       "⏱️",
+}
+
+// clusterBadgeEmoji returns the emoji to draw for a stored icon preference.
+// Empty means draw the monogram instead.
+func clusterBadgeEmoji(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return ""
+	}
+	if emoji, ok := legacyClusterBadgeIcons[strings.ToLower(raw)]; ok {
+		return emoji
+	}
+	for _, ch := range clusterBadgeIconChoices {
+		if ch.val == raw {
+			return raw
+		}
+	}
+	// Non-ASCII values (already an emoji or similar) keep working if someone
+	// edited the config by hand; old ASCII SVG keys that we do not know fall back.
+	for _, r := range raw {
+		if r > 127 {
+			return raw
+		}
+	}
+	return ""
+}
+
+// randomClusterBadgeColor picks one named color (never Auto).
+func randomClusterBadgeColor() string {
+	named := make([]string, 0, len(clusterBadgeColorChoices))
+	for _, ch := range clusterBadgeColorChoices {
+		if ch.val != "" {
+			named = append(named, ch.val)
+		}
+	}
+	if len(named) == 0 {
+		return ""
+	}
+	return named[rand.IntN(len(named))]
+}
+
+// randomClusterBadgeIcon picks one emoji badge (never Letters).
+func randomClusterBadgeIcon() string {
+	named := make([]string, 0, len(clusterBadgeIconChoices))
+	for _, ch := range clusterBadgeIconChoices {
+		if ch.val != "" {
+			named = append(named, ch.val)
+		}
+	}
+	if len(named) == 0 {
+		return ""
+	}
+	return named[rand.IntN(len(named))]
+}
+
+func clusterPrefsEmpty(p store.ClusterPrefs) bool {
+	return p.Alias == "" && p.Color == "" && p.Icon == "" && p.PrometheusURL == "" &&
+		p.DefaultNamespace == "" && len(p.AccessibleNamespaces) == 0 &&
+		!p.InsecureSkipTLS && p.ProxyURL == "" && p.LocalShell == ""
 }
 
 func (s *State) clusterAvatarColorsFor(t *ui.Theme, name string) (ui.Color, ui.Color) {
@@ -151,6 +268,7 @@ func (s *State) openClusterPrefs(ctxName string) {
 	s.clusterPrefsDraft = clusterPrefsForm{
 		alias:                p.Alias,
 		color:                p.Color,
+		icon:                 p.Icon,
 		prometheusURL:        p.PrometheusURL,
 		defaultNamespace:     p.DefaultNamespace,
 		accessibleNamespaces: strings.Join(p.AccessibleNamespaces, ", "),
@@ -166,6 +284,65 @@ func (s *State) closeClusterPrefs() {
 	s.clusterPrefsTarget = ""
 }
 
+// putClusterPrefs writes prefs for ctxName and persists them. Empty prefs are removed.
+func (s *State) putClusterPrefs(ctxName string, next store.ClusterPrefs) {
+	if ctxName == "" {
+		return
+	}
+	if s.clusterPrefs == nil {
+		s.clusterPrefs = map[string]store.ClusterPrefs{}
+	}
+	if clusterPrefsEmpty(next) {
+		delete(s.clusterPrefs, ctxName)
+	} else {
+		s.clusterPrefs[ctxName] = next
+	}
+	s.persist()
+}
+
+func (s *State) setClusterBadgeColor(ctxName, color string) {
+	next := s.clusterPref(ctxName)
+	next.Color = strings.TrimSpace(color)
+	s.putClusterPrefs(ctxName, next)
+	s.status = "badge color for " + s.clusterDisplayName(ctxName)
+	s.requestFrame()
+}
+
+func (s *State) setClusterBadgeIcon(ctxName, icon string) {
+	next := s.clusterPref(ctxName)
+	next.Icon = strings.TrimSpace(icon)
+	s.putClusterPrefs(ctxName, next)
+	s.status = "badge emoji for " + s.clusterDisplayName(ctxName)
+	s.requestFrame()
+}
+
+func (s *State) randomizeClusterBadgeColor(ctxName string) {
+	color := randomClusterBadgeColor()
+	s.setClusterBadgeColor(ctxName, color)
+	s.status = "random badge color " + color + " for " + s.clusterDisplayName(ctxName)
+}
+
+func (s *State) randomizeClusterBadgeIcon(ctxName string) {
+	icon := randomClusterBadgeIcon()
+	s.setClusterBadgeIcon(ctxName, icon)
+	s.status = "random badge emoji " + icon + " for " + s.clusterDisplayName(ctxName)
+}
+
+// clusterBadgeMark draws the Hotbar / manager avatar face: a chosen emoji, or
+// the two-letter monogram when no icon is set. iconSize is kept for call-site
+// compatibility and unused for emoji glyphs.
+func (s *State) clusterBadgeMark(c *ui.Context, ctxName string, fg ui.Color, fontSize float32, iconSize float32) {
+	if emoji := clusterBadgeEmoji(s.clusterPref(ctxName).Icon); emoji != "" {
+		size := fontSize + 3
+		if iconSize > 0 {
+			size = iconSize * 0.9
+		}
+		ui.Text(c, emoji).FontSize(size).SingleLine()
+		return
+	}
+	ui.Text(c, clusterMonogram(s.clusterDisplayName(ctxName))).FontSize(fontSize).Bold().TextColor(fg).SingleLine()
+}
+
 func (s *State) saveClusterPrefs() {
 	target := s.clusterPrefsTarget
 	if target == "" {
@@ -176,6 +353,7 @@ func (s *State) saveClusterPrefs() {
 	next := store.ClusterPrefs{
 		Alias:                strings.TrimSpace(s.clusterPrefsDraft.alias),
 		Color:                strings.TrimSpace(s.clusterPrefsDraft.color),
+		Icon:                 strings.TrimSpace(s.clusterPrefsDraft.icon),
 		PrometheusURL:        strings.TrimSpace(s.clusterPrefsDraft.prometheusURL),
 		DefaultNamespace:     strings.TrimSpace(s.clusterPrefsDraft.defaultNamespace),
 		AccessibleNamespaces: parseNamespaceCSV(s.clusterPrefsDraft.accessibleNamespaces),
@@ -186,8 +364,7 @@ func (s *State) saveClusterPrefs() {
 	if s.clusterPrefs == nil {
 		s.clusterPrefs = map[string]store.ClusterPrefs{}
 	}
-	if next.Alias == "" && next.Color == "" && next.PrometheusURL == "" && next.DefaultNamespace == "" &&
-		len(next.AccessibleNamespaces) == 0 && !next.InsecureSkipTLS && next.ProxyURL == "" && next.LocalShell == "" {
+	if clusterPrefsEmpty(next) {
 		delete(s.clusterPrefs, target)
 	} else {
 		s.clusterPrefs[target] = next
@@ -239,17 +416,7 @@ func (s *State) clusterPrefsModal(c *ui.Context) {
 				Placeholder(s.clusterPrefsTarget).FillWidth().AutoFocus()
 			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, s.tr("Badge color")).FontSize(11).TextColor(t.TextMuted)
-				for _, choice := range []struct {
-					val   string
-					label string
-				}{
-					{"", "Auto"},
-					{"blue", "Blue"},
-					{"green", "Green"},
-					{"amber", "Amber"},
-					{"red", "Red"},
-					{"teal", "Teal"},
-				} {
+				for _, choice := range clusterBadgeColorChoices {
 					ch := choice
 					selected := strings.EqualFold(s.clusterPrefsDraft.color, ch.val)
 					var clicked bool
@@ -262,7 +429,36 @@ func (s *State) clusterPrefsModal(c *ui.Context) {
 						s.clusterPrefsDraft.color = ch.val
 					}
 				}
+				if ui.Button(c, s.tr("Random")).Tooltip(s.tr("Pick a random badge color")).Clicked() {
+					s.clusterPrefsDraft.color = randomClusterBadgeColor()
+				}
 			})
+			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, s.tr("Badge emoji")).FontSize(11).TextColor(t.TextMuted)
+				for _, choice := range clusterBadgeIconChoices {
+					ch := choice
+					selected := clusterBadgeEmoji(s.clusterPrefsDraft.icon) == ch.val ||
+						(ch.val == "" && strings.TrimSpace(s.clusterPrefsDraft.icon) == "")
+					label := ch.label
+					if ch.val == "" {
+						label = s.tr(ch.label)
+					}
+					var clicked bool
+					if selected {
+						clicked = ui.PrimaryButton(c, label).Clicked()
+					} else {
+						clicked = ui.Button(c, label).Clicked()
+					}
+					if clicked {
+						s.clusterPrefsDraft.icon = ch.val
+					}
+				}
+				if ui.Button(c, s.tr("Random")).Tooltip(s.tr("Pick a random badge emoji")).Clicked() {
+					s.clusterPrefsDraft.icon = randomClusterBadgeIcon()
+				}
+			})
+			ui.Text(c, s.tr("Hotbar tiles use the badge color and emoji; Letters keeps the two-letter monogram. Random picks once and keeps it until you change it.")).
+				FontSize(10.5).TextColor(t.TextMuted).MaxWidth(480)
 			ui.TextInput(c, &s.clusterPrefsDraft.prometheusURL).Label(s.tr("Prometheus URL override")).
 				Placeholder("http://127.0.0.1:9090").FillWidth()
 			ui.TextInput(c, &s.clusterPrefsDraft.defaultNamespace).Label(s.tr("Default namespace")).

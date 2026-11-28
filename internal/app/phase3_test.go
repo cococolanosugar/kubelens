@@ -85,12 +85,29 @@ func TestHotbarProfilesCustomColorAndDetachWindow(t *testing.T) {
 		t.Fatalf("expected DevGroup to load [dev], got %v active=%q", s.hotbar, s.currentHotbarName())
 	}
 
-	// Custom cluster color inside Cluster Settings
+	// Custom cluster color + emoji inside Cluster Settings
 	s.openClusterPrefs("prod")
 	s.clusterPrefsDraft.color = "teal"
+	s.clusterPrefsDraft.icon = "⚓"
 	s.saveClusterPrefs()
-	if s.clusterPref("prod").Color != "teal" {
-		t.Fatalf("expected cluster color teal saved, got %+v", s.clusterPref("prod"))
+	if s.clusterPref("prod").Color != "teal" || s.clusterPref("prod").Icon != "⚓" {
+		t.Fatalf("expected cluster color teal + emoji ⚓ saved, got %+v", s.clusterPref("prod"))
+	}
+	s.setClusterBadgeIcon("prod", "🖥️")
+	s.setClusterBadgeColor("prod", "red")
+	if s.clusterPref("prod").Icon != "🖥️" || s.clusterPref("prod").Color != "red" {
+		t.Fatalf("expected hotbar quick badge setters, got %+v", s.clusterPref("prod"))
+	}
+	if clusterBadgeEmoji("nodes") != "🖥️" || clusterBadgeEmoji("") != "" {
+		t.Fatal("expected legacy SVG keys to map to emoji and Letters to stay monogram")
+	}
+	s.randomizeClusterBadgeColor("prod")
+	s.randomizeClusterBadgeIcon("prod")
+	if s.clusterPref("prod").Color == "" || s.clusterPref("prod").Icon == "" {
+		t.Fatalf("expected random badge color/emoji to pick named values, got %+v", s.clusterPref("prod"))
+	}
+	if clusterBadgeEmoji(s.clusterPref("prod").Icon) == "" {
+		t.Fatalf("random emoji %q did not resolve", s.clusterPref("prod").Icon)
 	}
 
 	// Dock tab detach to independent window

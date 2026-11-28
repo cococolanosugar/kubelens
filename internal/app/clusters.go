@@ -73,7 +73,7 @@ func (s *State) clustersSidebar(c *ui.Context) {
 		card := ui.Row(c).Gap(7).Padding(4, 6).Radius(6).Background(subtleSurface(t)).AlignItems(ui.Center).Children(func() {
 			ui.Row(c).Width(22).Height(22).Radius(5).AlignItems(ui.Center).Justify(ui.Center).
 				Background(avatarBg).Shrink(0).Children(func() {
-				ui.Text(c, clusterMonogram(ctx.Name)).FontSize(9.5).Bold().TextColor(avatarFg)
+				s.clusterBadgeMark(c, ctx.Name, avatarFg, 9.5, 12)
 			})
 			col := ui.Column(c).Gap(0).Grow(1)
 			col.Children(func() {
@@ -252,7 +252,7 @@ func (s *State) clusterManagerCard(c *ui.Context, i int) {
 		AlignItems(ui.Center).FillWidth().Children(func() {
 		ui.Row(c).Width(28).Height(28).Radius(6).AlignItems(ui.Center).Justify(ui.Center).
 			Background(avatarBg).Shrink(0).Children(func() {
-			ui.Text(c, clusterMonogram(s.clusterDisplayName(ctx.Name))).FontSize(10.5).Bold().TextColor(avatarFg)
+			s.clusterBadgeMark(c, ctx.Name, avatarFg, 10.5, 14)
 		})
 		ui.Column(c).Gap(2).Grow(1).Children(func() {
 			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {

@@ -262,17 +262,16 @@ func (s *State) settingsBody(c *ui.Context) {
 	t := c.Theme()
 	// The appearance comes first: it is what the rest of the page is drawn in.
 	s.pageSection(c, s.tr("APPEARANCE"))
-	ui.Text(c, "The theme the window draws in. While Follow system is on, a light desktop uses Paper and a dark desktop uses "+
-		themeLabel(s.darkChoice)+".").
+	ui.Text(c, "VS Code Light / Dark Modern. While Follow system is on, a light desktop uses Light and a dark desktop uses Dark.").
 		FontSize(11).TextColor(t.TextMuted).MaxWidth(480)
 	pick := themeIndex(s.themeChoice)
-	// Picking a preset switches to it; picking a dark preset also updates the
-	// dark counterpart used when Follow system is enabled.
-	if ui.Segmented(c, &pick, "Paper", "Graphite", "Slate", "Midnight").Changed() {
+	// Picking a preset switches to it; picking Dark also updates the dark
+	// counterpart used when Follow system is enabled.
+	if ui.Segmented(c, &pick, "Light", "Dark").Changed() {
 		chosen := themeChoices[pick]
 		s.themeChoice = chosen
 		if isDarkTheme(chosen) {
-			s.darkChoice = chosen
+			s.darkChoice = themeDark
 		}
 		s.followSystem = false
 		s.persist()

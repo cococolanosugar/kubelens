@@ -316,7 +316,7 @@
 | 详情面板卡片化 | `TestDetailPanelOpensOnEnter`、`TestDetailPanelShowsAnotherKindsFields`（断言 CONTAINERS / CONDITIONS / 镜像行） | 字段两列网格、容器卡片带边框、条件带状态点；截图 | ✅ 截图 |
 | 空态统一 | `empty_states_test.go`：空 kind 给 `Create one`（点开 create 对话框）、过滤无结果给 `Clear the filter`（点了真清空并恢复行）、无 Prometheus 给 `Open settings`（点了真开设置页）；终端断线给 `Reconnect`（逻辑随 `TestNoTerminal…` 覆盖） | 测试通过 | ✅ 逻辑，界面人眼待看 |
 | 窄栏 More 菜单 | 表格宽度 < 1000 DIP 时换紧凑过滤条（与分屏同一套） | 截图里开详情面板后看不到被挤出的按钮 | ✅ 截图 |
-| 终端跟随明暗 | `TestTheTerminalTakesTheWindowsSide`：Paper → `themeDark=false`，Graphite → `themeDark=true`，`terminalOptions` 带主题 | 测试通过；终端窗口本身没人眼看 | ⚠️ 逻辑 |
+| 终端跟随明暗 | `TestTheTerminalTakesTheWindowsSide`：Light → `themeDark=false`，Dark → `themeDark=true`，`terminalOptions` 带主题 | 测试通过；终端窗口本身没人眼看 | ⚠️ 逻辑 |
 | 表头样式 | 确认 `ui.Table` 没有公开的表头字体/颜色 API（`HeaderCell` 只在标题后追加内容） | 结论写进 `docs/UI.md` | ❌ 无法做 |
 | 内存 | 真窗口连集群，三次独立启动，6/10/15 秒取样 | **97.8 / 97.8 / 98.5 MB**（线是 100，余量约 1.5 MB） | ⚠️ 账上最紧的一项 |
 

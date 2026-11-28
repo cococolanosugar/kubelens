@@ -255,11 +255,11 @@ func TestClusterSidebarVisualShot(t *testing.T) {
 	waitLive(t, s)
 	s.clusterStatus["prod-us-east"] = clusterHealth{phase: phaseError, err: "dial tcp: i/o timeout"}
 	s.followSystem = false
-	s.themeChoice = themePaper
-	shot(t, base+"-sidebar-paper.png", s)
-	s.themeChoice = themeGraphite
-	shot(t, base+"-sidebar-graphite.png", s)
-	s.themeChoice = themePaper
+	s.themeChoice = themeLight
+	shot(t, base+"-sidebar-light.png", s)
+	s.themeChoice = themeDark
+	shot(t, base+"-sidebar-dark.png", s)
+	s.themeChoice = themeLight
 	s.openClusters()
-	shot(t, base+"-manager-paper.png", s)
+	shot(t, base+"-manager-light.png", s)
 }

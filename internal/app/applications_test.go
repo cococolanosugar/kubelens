@@ -207,12 +207,12 @@ func TestApplicationsNamespaceFilterAndLanguages(t *testing.T) {
 
 	s.lang = langZH
 	s.followSystem = false
-	s.themeChoice = themePaper
+	s.themeChoice = themeLight
 	tt = ui.NewTester(s.View, 1440, 900)
 	if !tt.HasText("应用") {
 		t.Fatalf("zh-CN catalog label missing; texts %q", tt.Texts())
 	}
-	s.themeChoice = themeGraphite
+	s.themeChoice = themeDark
 	tt = ui.NewTester(s.View, 1440, 900)
 	if !tt.HasText("应用") {
 		t.Fatalf("dark theme did not draw Applications; texts %q", tt.Texts())

@@ -3,56 +3,43 @@ package app
 import "github.com/egoist/mygo/ui"
 
 // themeChoice is the appearance the window draws in, named in the settings
-// file. Paper is the light preset; Graphite, Slate and Midnight are dark.
+// file. Only two presets remain: VS Code Light Modern and Dark Modern.
 type themeChoice string
 
 const (
-	themePaper    themeChoice = "paper"
-	themeGraphite themeChoice = "graphite"
-	themeSlate    themeChoice = "slate"
-	themeMidnight themeChoice = "midnight"
+	themeLight themeChoice = "light"
+	themeDark  themeChoice = "dark"
 )
 
 // themeChoices is the order the settings page offers them in.
-var themeChoices = []themeChoice{themePaper, themeGraphite, themeSlate, themeMidnight}
+var themeChoices = []themeChoice{themeLight, themeDark}
 
 // themeLabel names a preset for the settings page.
 func themeLabel(choice themeChoice) string {
-	switch choice {
-	case themeGraphite:
-		return "Graphite"
-	case themeSlate:
-		return "Slate"
-	case themeMidnight:
-		return "Midnight"
-	default:
-		return "Paper"
+	if isDarkTheme(choice) {
+		return "Dark"
 	}
+	return "Light"
 }
 
-// isDarkTheme reports whether choice is one of the dark presets.
+// isDarkTheme reports whether choice is the dark preset.
 func isDarkTheme(choice themeChoice) bool {
-	return choice == themeGraphite || choice == themeSlate || choice == themeMidnight
+	return choice == themeDark
 }
 
-// themeNamed reads the settings file's name, falling back to Paper: a file
-// written before themes existed, or one naming a preset this build does not
-// have, opens in the light theme.
+// themeNamed reads the settings file's name. Legacy Paper / Graphite / Slate /
+// Midnight names map onto Light / Dark so older config.json still opens.
 func themeNamed(name string) themeChoice {
 	switch themeChoice(name) {
-	case themeGraphite:
-		return themeGraphite
-	case themeSlate:
-		return themeSlate
-	case themeMidnight:
-		return themeMidnight
+	case themeDark, "graphite", "slate", "midnight":
+		return themeDark
 	default:
-		return themePaper
+		return themeLight
 	}
 }
 
-// darkThemeNamed picks the dark preset for FollowSystem: an explicit DarkTheme
-// wins, otherwise a dark ThemeChoice, otherwise Graphite.
+// darkThemeNamed picks the dark preset for FollowSystem. There is only one
+// dark theme now; any legacy dark name still resolves to it.
 func darkThemeNamed(dark string, fallback themeChoice) themeChoice {
 	if dark != "" {
 		if c := themeNamed(dark); isDarkTheme(c) {
@@ -62,7 +49,7 @@ func darkThemeNamed(dark string, fallback themeChoice) themeChoice {
 	if isDarkTheme(fallback) {
 		return fallback
 	}
-	return themeGraphite
+	return themeDark
 }
 
 // themeIndex is the preset's place in themeChoices, for the settings page's
@@ -82,152 +69,77 @@ func (s *State) currentTheme(systemDark bool) *ui.Theme {
 	choice := s.themeChoice
 	if s.followSystem {
 		if systemDark {
-			if isDarkTheme(s.darkChoice) {
-				choice = s.darkChoice
-			} else {
-				choice = themeGraphite
-			}
+			choice = themeDark
 		} else {
-			choice = themePaper
+			choice = themeLight
 		}
 	}
-	switch choice {
-	case themeGraphite:
-		return graphiteTheme()
-	case themeSlate:
-		return slateTheme()
-	case themeMidnight:
-		return midnightTheme()
-	default:
-		return paperTheme()
+	if isDarkTheme(choice) {
+		return darkModernTheme()
 	}
+	return lightModernTheme()
 }
 
-// paperTheme is the light preset: crisp cool studio canvas, white cards,
-// subtle borders and a clear indigo-blue accent.
-func paperTheme() *ui.Theme {
-	accent := ui.Hex("#3B5BDB")
+// lightModernTheme matches VS Code Light Modern: cool gray canvas, white
+// panels, and the Windows/VS blue accent.
+func lightModernTheme() *ui.Theme {
+	accent := ui.Hex("#005FB8")
 	return &ui.Theme{
-		Background:     ui.Hex("#F1F2F4"),
+		Background:     ui.Hex("#F3F3F3"),
 		Surface:        ui.Hex("#FFFFFF"),
-		SurfaceHover:   ui.Hex("#F4F5F8"),
-		SurfacePressed: ui.Hex("#EAECEF"),
-		Border:         ui.Hex("#E0E3E9"),
-		Text:           ui.Hex("#1A1D24"),
-		TextMuted:      ui.Hex("#646C7A"),
+		SurfaceHover:   ui.Hex("#E8E8E8"),
+		SurfacePressed: ui.Hex("#DADADA"),
+		Border:         ui.Hex("#E5E5E5"),
+		Text:           ui.Hex("#3B3B3B"),
+		TextMuted:      ui.Hex("#616161"),
 		Accent:         accent,
-		AccentHover:    ui.Hex("#4C6EF5"),
-		AccentPressed:  ui.Hex("#364FC7"),
+		AccentHover:    ui.Hex("#0C71C3"),
+		AccentPressed:  ui.Hex("#004E99"),
 		AccentText:     ui.Hex("#FFFFFF"),
-		InactiveAccent: ui.Hex("#9AA5C4"),
-		Danger:         ui.Hex("#B83B37"),
-		Warning:        ui.Hex("#A16A12"),
-		Success:        ui.Hex("#257A52"),
-		Selection:      ui.Hex("#D8E2FE"),
+		InactiveAccent: ui.Hex("#8AABB8"),
+		Danger:         ui.Hex("#C72E0F"),
+		Warning:        ui.Hex("#9D6D00"),
+		Success:        ui.Hex("#388A34"),
+		Selection:      ui.Hex("#CDE6F7"),
 		Focus:          accent,
 		FocusRingWidth: 2,
-		Inverse:        ui.Hex("#1F232B"),
-		InverseText:    ui.Hex("#F5F7FA"),
-		Scrollbar:      ui.Hex("#C9CED8"),
+		Inverse:        ui.Hex("#1F1F1F"),
+		InverseText:    ui.Hex("#F3F3F3"),
+		Scrollbar:      ui.Hex("#C2C2C2"),
 		ScrollbarWidth: 6,
-		Radius:         6,
+		Radius:         4,
 	}
 }
 
-// graphiteTheme is the neutral dark preset: deep charcoal canvas, elevated
-// slate cards, and a brighter periwinkle accent that reads crisply on dark
-// surfaces.
-func graphiteTheme() *ui.Theme {
-	accent := ui.Hex("#7C93E6")
+// darkModernTheme matches VS Code Dark Modern: near-black chrome, slightly
+// raised editor surface, and #0078D4 accent.
+func darkModernTheme() *ui.Theme {
+	accent := ui.Hex("#0078D4")
 	return &ui.Theme{
 		Dark:           true,
-		Background:     ui.Hex("#121419"),
-		Surface:        ui.Hex("#191C23"),
-		SurfaceHover:   ui.Hex("#222630"),
-		SurfacePressed: ui.Hex("#2A2F3B"),
-		Border:         ui.Hex("#2A2F3B"),
-		Text:           ui.Hex("#E6E8EE"),
-		TextMuted:      ui.Hex("#959DAE"),
+		Background:     ui.Hex("#181818"),
+		Surface:        ui.Hex("#1F1F1F"),
+		SurfaceHover:   ui.Hex("#2A2A2A"),
+		SurfacePressed: ui.Hex("#323232"),
+		Border:         ui.Hex("#2B2B2B"),
+		Text:           ui.Hex("#CCCCCC"),
+		TextMuted:      ui.Hex("#9D9D9D"),
 		Accent:         accent,
-		AccentHover:    ui.Hex("#8FA4EE"),
-		AccentPressed:  ui.Hex("#657AD6"),
-		AccentText:     ui.Hex("#0D1017"),
-		InactiveAccent: ui.Hex("#3B4357"),
-		Danger:         ui.Hex("#E0746F"),
-		Warning:        ui.Hex("#D8A657"),
-		Success:        ui.Hex("#5FB88B"),
-		Selection:      ui.Hex("#2B3759"),
+		AccentHover:    ui.Hex("#1F8AE3"),
+		AccentPressed:  ui.Hex("#0066B5"),
+		AccentText:     ui.Hex("#FFFFFF"),
+		InactiveAccent: ui.Hex("#3A4A5C"),
+		Danger:         ui.Hex("#F14C4C"),
+		Warning:        ui.Hex("#CCA700"),
+		Success:        ui.Hex("#89D185"),
+		Selection:      ui.Hex("#04395E"),
 		Focus:          accent,
 		FocusRingWidth: 2,
-		Inverse:        ui.Hex("#EDEFF3"),
-		InverseText:    ui.Hex("#14161B"),
-		Scrollbar:      ui.Hex("#383F50"),
+		Inverse:        ui.Hex("#F3F3F3"),
+		InverseText:    ui.Hex("#181818"),
+		Scrollbar:      ui.Hex("#5A5A5A"),
 		ScrollbarWidth: 6,
-		Radius:         6,
-	}
-}
-
-// slateTheme is the high-contrast neutral dark preset for bright rooms or
-// remote desktops: balanced gray surfaces and a crisp teal accent.
-func slateTheme() *ui.Theme {
-	accent := ui.Hex("#4FD1C5")
-	return &ui.Theme{
-		Dark:           true,
-		Background:     ui.Hex("#1D2126"),
-		Surface:        ui.Hex("#252A30"),
-		SurfaceHover:   ui.Hex("#2F353D"),
-		SurfacePressed: ui.Hex("#383F48"),
-		Border:         ui.Hex("#3A414A"),
-		Text:           ui.Hex("#F1F4F6"),
-		TextMuted:      ui.Hex("#AEB6BE"),
-		Accent:         accent,
-		AccentHover:    ui.Hex("#68DDD2"),
-		AccentPressed:  ui.Hex("#3AB8AC"),
-		AccentText:     ui.Hex("#091414"),
-		InactiveAccent: ui.Hex("#47585B"),
-		Danger:         ui.Hex("#EE7A72"),
-		Warning:        ui.Hex("#E0B341"),
-		Success:        ui.Hex("#63BE8C"),
-		Selection:      ui.Hex("#264B4A"),
-		Focus:          accent,
-		FocusRingWidth: 2,
-		Inverse:        ui.Hex("#EFF3F5"),
-		InverseText:    ui.Hex("#181C1F"),
-		Scrollbar:      ui.Hex("#444C56"),
-		ScrollbarWidth: 6,
-		Radius:         6,
-	}
-}
-
-// midnightTheme is the Lens-inspired deep navy-slate preset: cool ocean dark
-// surfaces and a crisp sky-cyan accent.
-func midnightTheme() *ui.Theme {
-	accent := ui.Hex("#38BDF8")
-	return &ui.Theme{
-		Dark:           true,
-		Background:     ui.Hex("#171B22"),
-		Surface:        ui.Hex("#1E242E"),
-		SurfaceHover:   ui.Hex("#272F3C"),
-		SurfacePressed: ui.Hex("#303948"),
-		Border:         ui.Hex("#2E3746"),
-		Text:           ui.Hex("#E8EEF5"),
-		TextMuted:      ui.Hex("#94A3B8"),
-		Accent:         accent,
-		AccentHover:    ui.Hex("#5CCBF9"),
-		AccentPressed:  ui.Hex("#1CA9EA"),
-		AccentText:     ui.Hex("#09131C"),
-		InactiveAccent: ui.Hex("#2D4859"),
-		Danger:         ui.Hex("#F27474"),
-		Warning:        ui.Hex("#E8B84B"),
-		Success:        ui.Hex("#52C78E"),
-		Selection:      ui.Hex("#1E3A52"),
-		Focus:          accent,
-		FocusRingWidth: 2,
-		Inverse:        ui.Hex("#F1F5F9"),
-		InverseText:    ui.Hex("#0F172A"),
-		Scrollbar:      ui.Hex("#3B475A"),
-		ScrollbarWidth: 6,
-		Radius:         6,
+		Radius:         4,
 	}
 }
 
@@ -269,5 +181,5 @@ func selectionTheme(t *ui.Theme) *ui.Theme {
 	return &sel
 }
 
-// selectionTint balances chosen-row visibility across Paper and dark presets.
+// selectionTint balances chosen-row visibility across Light and Dark Modern.
 const selectionTint float32 = 0.20

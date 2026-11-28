@@ -100,20 +100,20 @@ func TestFullScreenShot(t *testing.T) {
 
 	s.followSystem = false
 	tt.SetWindowActive(true)
-	for _, choice := range []themeChoice{themePaper, themeGraphite} {
+	for _, choice := range []themeChoice{themeLight, themeDark} {
 		s.themeChoice = choice
 		s.status = "rendered in " + themeLabel(choice)
 		tt.Frame()
-		name := "paper-full.png"
-		if choice == themeGraphite {
-			name = "graphite-full.png"
+		name := "light-full.png"
+		if choice == themeDark {
+			name = "dark-full.png"
 		}
 		save(tt.Image(), name)
 	}
 	// The catalog as it opens, and with one group opened by a click: the
 	// headings fold by default (catalog_test.go), so the sidebar shows groups
 	// rather than every kind the cluster has.
-	s.themeChoice = themePaper
+	s.themeChoice = themeLight
 	s.expanded, s.catalogWalk = nil, false
 	s.status = "the catalog folded, as the window opens"
 	tt.Frame()
@@ -127,7 +127,7 @@ func TestFullScreenShot(t *testing.T) {
 
 	// The same chosen row in a window that does not have the keyboard: the tint
 	// fades, and a person must still see which row is chosen.
-	s.status = "rendered in Paper, window not focused"
+	s.status = "rendered in Light, window not focused"
 	tt.SetWindowActive(false)
 	tt.Frame()
 	save(tt.Image(), "paper-full-unfocused.png")
