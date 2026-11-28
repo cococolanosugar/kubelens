@@ -352,6 +352,7 @@ type Row struct {
 - **watch**：`Kind.Dynamic` 标记的 kind 用 `dynamic.Interface` 建 `ListWatch`，仍走 `listWatchOf`（显式关掉 watch-list 协议）。
 - **写**：`Connection.Resource(kind)` 给出 GVR，apply 与 delete 都按它走 dynamic client，所以 CRD 对象也能 YAML 编辑 → dry run → diff → apply、也能删除。
 - **时机**：discovery 在拨号（后台 goroutine）里做，连接成功时目录已经完整——第一帧就能画出整个侧栏，不必在窗口还没起来时再请求一帧（那样会多分配一整块后备缓冲，见 §10）。
+- **Gateway API**：`gateway.networking.k8s.io` 里 Kubelens 认识的 kind（标准通道 Gateway、GatewayClass、HTTPRoute、GRPCRoute、ReferenceGrant、BackendTLSPolicy，实验通道 TCPRoute、UDPRoute、TLSRoute、ListenerSet）在 discovery 时改挂到侧栏分组 **Gateway API**，紧挨 Network，不进 Custom Resources。没装或不能 list+watch 的 kind 不出现；重连会重新 discovery。对象仍是 dynamic client 上的 unstructured，watch / YAML / apply / delete 与其它 CRD 相同。列按 Lens 的表手写（Gateway 的 Class、Addresses、Programmed、Listeners 等），不用 CRD 自带的、往往只剩 Age 的 printer columns。同组里不认识的 kind 仍走原来的 API group 分区。另一个 API group 的同名 kind（例如 `gateway.solo.io` 的 Gateway）让出短名字，标准 kind 保留 Lens 的「Gateways」。Service 详情的 Routes 标签用这条连接的 dynamic client 列出把该 Service 当作 backendRef 的路由。
 - **约束**：Secret 不进通用表（值需要专门的安全视图，见 §9）。
 
 ### 7.6 本地偏好（internal/store）
