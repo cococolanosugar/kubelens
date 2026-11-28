@@ -250,12 +250,20 @@ func (s *State) paletteCommands() []paletteCommand {
 		})
 	}
 	if live {
-		cmds = append(cmds, paletteCommand{
-			id:    "action:refresh",
-			title: "Refresh the table",
-			hint:  "re-read the rows",
-			run:   func() { s.rowsDirty = true; s.refresh(); s.status = "refreshed " + s.kind },
-		})
+		cmds = append(cmds,
+			paletteCommand{
+				id:    "action:refresh",
+				title: "Refresh the table",
+				hint:  "re-read the rows",
+				run:   func() { s.rowsDirty = true; s.refresh(); s.status = "refreshed " + s.kind },
+			},
+			paletteCommand{
+				id:    "action:rbac-check",
+				title: "Check my RBAC permissions…",
+				hint:  "SelfSubjectRulesReview",
+				run:   func() { s.openRBACCheck() },
+			},
+		)
 		if s.kind == kindHelm {
 			cmds = append(cmds,
 				paletteCommand{id: "action:install", title: "Install a release…", hint: "from a chart repository", run: func() { s.openInstall() }},

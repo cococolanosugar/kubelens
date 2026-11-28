@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
 
 	"github.com/xushc/kubelens/internal/app"
 	"github.com/xushc/kubelens/internal/crashlog"
@@ -78,5 +79,29 @@ func wireDesktop(state *app.State) {
 	state.SetOpenURL(openURL)
 	state.SetPickPaths(pickPaths)
 	state.SetSaveFile(saveFile)
+	state.SetDetachWindow(detachWindow)
 	crashlog.SetNotify(announceCrash)
+}
+
+func detachWindow(title string, draw func(*ui.Context), onClose func()) func() {
+	win := mygo.NewWindow(mygo.WindowOptions{
+		Title:     title,
+		Width:     960,
+		Height:    600,
+		MinWidth:  540,
+		MinHeight: 360,
+		Content:   ui.View(draw),
+	})
+	win.OnClose(func(*mygo.CloseEvent) {
+		if onClose != nil {
+			onClose()
+		}
+	})
+	return func() {
+		mygo.RunOnMain(func() {
+			if !win.IsDestroyed() {
+				win.Close()
+			}
+		})
+	}
 }

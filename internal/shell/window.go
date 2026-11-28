@@ -23,8 +23,20 @@ func NewMainWindow(state *app.State) *mygo.Window {
 		Content:   ui.View(state.View),
 	})
 	// Watch events come from a goroutine of its own: the request for a frame
-	// hops to the main thread, where the frame will take the rows.
-	state.SetWake(func() { mygo.RunOnMain(win.Invalidate) })
+	// hops to the main thread, where the frame will take the rows. Invalidate
+	// detached windows too so popped-out logs and terminals stay live.
+	state.SetWake(func() {
+		mygo.RunOnMain(func() {
+			for _, w := range mygo.Windows() {
+				if !w.IsDestroyed() {
+					w.Invalidate()
+				}
+			}
+			if !win.IsDestroyed() {
+				win.Invalidate()
+			}
+		})
+	})
 	// The log folder and the crash notification are the desktop's business,
 	// which is this package's.
 	wireDesktop(state)

@@ -128,6 +128,10 @@ func (s *State) rowMenu(m *ui.Menu, row int) {
 			s.openRow(row)
 			s.askEvict()
 		})
+		s.menuItem(m, s.tr("Copy files…"), !live, 0, 0, func(c *ui.Context) {
+			s.openRow(row)
+			s.openPodCopy(s.shown[row].Namespace, s.shown[row].Name)
+		})
 	}
 	if s.kind == kube.KindServices {
 		// A service has no pod to forward to directly: the dock finds a ready

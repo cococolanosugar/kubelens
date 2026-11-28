@@ -1,6 +1,8 @@
 package app
 
 import (
+	"github.com/egoist/mygo/ui"
+
 	"github.com/xushc/kubelens/internal/crashlog"
 )
 
@@ -33,6 +35,12 @@ func (s *State) SetPickPaths(pick pickPaths) { s.pickPaths = pick }
 
 // SetSaveFile names the desktop's save dialog, for writing a log down.
 func (s *State) SetSaveFile(save saveFile) { s.saveFile = save }
+
+// SetDetachWindow configures the shell callback that opens a detached native window
+// and returns an optional close handle.
+func (s *State) SetDetachWindow(fn func(title string, draw func(*ui.Context), onClose func()) func()) {
+	s.detachWindow = fn
+}
 
 // browseKubeconfig asks for the kubeconfig files to read, in the desktop's own
 // picker. The files a person picks are added to the list, not written into it:
@@ -119,6 +127,21 @@ func (s *State) applyDialog(a dialogAnswer) {
 			return // the dialog was dismissed
 		}
 		s.status = "log saved to " + a.path
+	case "cp-upload-pick":
+		if a.err == nil && len(a.paths) > 0 && a.paths[0] != "" {
+			s.cpLocalPath = a.paths[0]
+		}
+	case "cp-save-file":
+		if a.err != nil {
+			s.cpErr = a.err.Error()
+			crashlog.Errorf("saving pod file: %v", a.err)
+			return
+		}
+		if a.path == "" {
+			return
+		}
+		s.cpMsg = "saved to " + a.path
+		s.status = "copied file to " + a.path
 	}
 }
 

@@ -663,11 +663,11 @@ func (s *State) flushStreams() {
 			drained = true
 		}
 	}
-	for _, tab := range s.tabs {
+	s.eachTab(func(tab dockTab) {
 		if log, ok := tab.(*logTab); ok {
 			log.drain()
 		}
-	}
+	})
 	s.flushTerminals()
 	s.flushForwards()
 	s.flushActions()

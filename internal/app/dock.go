@@ -40,6 +40,11 @@ func (s *State) dockView(c *ui.Context) {
 				}
 			}
 			ui.Spacer(c)
+			if s.detachWindow != nil && s.currentTab() != nil {
+				if ui.Button(c, "↗").Tooltip(s.tr("Pop out tab to independent window")).Clicked() {
+					s.detachTab(s.tab)
+				}
+			}
 			// The dock takes the window, or folds away; the tabs stay either
 			// way, as the log page asks for 折叠/全屏.
 			if ui.Button(c, s.tr(dockFullLabel(s.dockFull))).Tooltip(dockFullTip(s.dockFull)).Clicked() {
@@ -101,6 +106,12 @@ func (s *State) dockTabRow(c *ui.Context, i int, tab dockTab) {
 			s.closeTab(i)
 		}
 	})
+	if s.detachWindow != nil {
+		row.ContextMenu(func(m *ui.Menu) {
+			s.menuItem(m, s.tr("Pop out to window"), false, 0, 0, func(*ui.Context) { s.detachTab(i) })
+			s.menuItem(m, s.tr("Close"), false, 0, 0, func(*ui.Context) { s.closeTab(i) })
+		})
+	}
 	// A row of the dock is nobody's list row: RowClicked speaks for those, and
 	// a plain row reports its own click, which the ✕ takes before the row.
 	if row.Clicked() {
@@ -150,14 +161,35 @@ func (s *State) currentLogTab() *logTab {
 	return tab
 }
 
-// hasTab reports whether a tab is still open.
+// detachedTab tracks a dock tab popped out into its own native window.
+type detachedTab struct {
+	tab      dockTab
+	closeWin func()
+}
+
+// hasTab reports whether a tab is still open in the dock or a detached window.
 func (s *State) hasTab(tab dockTab) bool {
 	for _, open := range s.tabs {
 		if open == tab {
 			return true
 		}
 	}
+	for _, dt := range s.detachedTabs {
+		if dt.tab == tab {
+			return true
+		}
+	}
 	return false
+}
+
+// eachTab calls fn for every dock tab, whether docked or detached into a window.
+func (s *State) eachTab(fn func(dockTab)) {
+	for _, tab := range s.tabs {
+		fn(tab)
+	}
+	for _, dt := range s.detachedTabs {
+		fn(dt.tab)
+	}
 }
 
 // closeTab stops a tab's stream or program and forgets it.
@@ -187,7 +219,58 @@ func (s *State) closeAllTabs() {
 	for _, tab := range s.tabs {
 		tab.stop()
 	}
-	s.tabs, s.tab, s.dockOpen, s.dockFull = nil, 0, false, false
+	detached := s.detachedTabs
+	s.tabs, s.detachedTabs, s.tab, s.dockOpen, s.dockFull = nil, nil, 0, false, false
+	for _, dt := range detached {
+		dt.tab.stop()
+		if dt.closeWin != nil {
+			dt.closeWin()
+		}
+	}
+}
+
+// detachTab pops the dock tab at i out into its own independent window without
+// stopping its stream or terminal session.
+func (s *State) detachTab(i int) {
+	if s.detachWindow == nil || i < 0 || i >= len(s.tabs) {
+		return
+	}
+	tab := s.tabs[i]
+	if _, ok := tab.(*createTab); ok {
+		s.creating, s.createErr = false, ""
+	}
+	s.tabs = append(s.tabs[:i:i], s.tabs[i+1:]...)
+	if s.tab >= len(s.tabs) {
+		s.tab = max(len(s.tabs)-1, 0)
+	}
+	if len(s.tabs) == 0 {
+		s.dockOpen, s.dockFull = false, false
+	}
+	title := "Kubelens · " + tab.tabLabel()
+	s.status = "detached " + tab.tabLabel()
+	entry := detachedTab{tab: tab}
+	s.detachedTabs = append(s.detachedTabs, entry)
+	idx := len(s.detachedTabs) - 1
+	closeWin := s.detachWindow(title, func(c *ui.Context) {
+		c.SetTheme(s.currentTheme(c.Theme().Dark))
+		s.themeDark = c.Theme().Dark
+		s.flush()
+		t := c.Theme()
+		ui.Column(c).Fill().Background(t.Background).Children(func() {
+			tab.draw(c, s)
+		})
+	}, func() {
+		tab.stop()
+		for j, dt := range s.detachedTabs {
+			if dt.tab == tab {
+				s.detachedTabs = append(s.detachedTabs[:j], s.detachedTabs[j+1:]...)
+				break
+			}
+		}
+	})
+	if idx < len(s.detachedTabs) && s.detachedTabs[idx].tab == tab {
+		s.detachedTabs[idx].closeWin = closeWin
+	}
 }
 
 // toggleDock shows or hides the dock, as Ctrl+J does.

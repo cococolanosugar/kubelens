@@ -502,6 +502,31 @@ func (s *State) dialogs(c *ui.Context) {
 		}
 		return
 	}
+	if s.pasteKubeOpen {
+		ui.Modal(c, &s.pasteKubeOpen, func() { s.pasteKubeconfigModal(c) })
+		if !s.pasteKubeOpen {
+			s.closePasteKubeconfig()
+		}
+		return
+	}
+	if s.hotbarProfileOpen {
+		ui.Modal(c, &s.hotbarProfileOpen, func() { s.hotbarProfileModal(c) })
+		return
+	}
+	if s.rbacOpen {
+		ui.Modal(c, &s.rbacOpen, func() { s.rbacModal(c) })
+		if !s.rbacOpen {
+			s.closeRBACCheck()
+		}
+		return
+	}
+	if s.cpOpen {
+		ui.Modal(c, &s.cpOpen, func() { s.podCopyModal(c) })
+		if !s.cpOpen {
+			s.closePodCopy()
+		}
+		return
+	}
 	// The settings page sits over the table, and under the dialogs of a change.
 	if s.settingsOpen {
 		ui.Modal(c, &s.settingsOpen, func() { s.settingsPage(c) })
@@ -1154,27 +1179,40 @@ func (s *State) actionButtons(c *ui.Context) {
 		})
 		return
 	}
+	if s.kind == kube.KindPods {
+		ui.Column(c).Padding(0, 12, 8, 12).Gap(5).FillWidth().Children(func() {
+			ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
+				if ui.Button(c, "Logs").Tooltip("Read the pod's logs (Ctrl+Shift+L)").Clicked() {
+					s.openLogsSelected()
+				}
+				if ui.Button(c, "Terminal").Tooltip("Run a shell in the pod").Clicked() {
+					s.openTerminalSelected()
+				}
+				if ui.Button(c, "Attach").Tooltip("Attach to the running container").Clicked() {
+					s.openAttachSelected()
+				}
+				if ui.Button(c, "Forward").Tooltip("Forward a pod port locally").Clicked() {
+					s.openForwardSelected()
+				}
+			})
+			ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
+				if ui.Button(c, s.tr("Debug")).Tooltip("Attach an ephemeral debug container and open a shell").Clicked() {
+					s.askDebug()
+				}
+				if ui.Button(c, s.tr("Evict")).Tooltip("Evict this pod via the Eviction API").Clicked() {
+					s.askEvict()
+				}
+				if ui.Button(c, s.tr("Files…")).Tooltip(s.tr("Download or upload files with this pod")).Clicked() {
+					s.openPodCopy(detail.Namespace, detail.Name)
+				}
+				if ui.Button(c, "Delete").Tooltip("Remove the object from the cluster").Clicked() {
+					s.askDelete()
+				}
+			})
+		})
+		return
+	}
 	ui.Row(c).FillWidth().Wrap().Padding(0, 12, 8, 12).Gap(5).AlignItems(ui.Center).Children(func() {
-		if s.kind == kube.KindPods {
-			if ui.Button(c, "Logs").Tooltip("Read the pod's logs (Ctrl+Shift+L)").Clicked() {
-				s.openLogsSelected()
-			}
-			if ui.Button(c, "Terminal").Tooltip("Run a shell in the pod").Clicked() {
-				s.openTerminalSelected()
-			}
-			if ui.Button(c, "Attach").Tooltip("Attach to the running container").Clicked() {
-				s.openAttachSelected()
-			}
-			if ui.Button(c, "Forward").Tooltip("Forward a pod port locally").Clicked() {
-				s.openForwardSelected()
-			}
-			if ui.Button(c, s.tr("Debug")).Tooltip("Attach an ephemeral debug container and open a shell").Clicked() {
-				s.askDebug()
-			}
-			if ui.Button(c, s.tr("Evict")).Tooltip("Evict this pod via the Eviction API").Clicked() {
-				s.askEvict()
-			}
-		}
 		if s.kind == kube.KindServices {
 			if ui.Button(c, "Forward").Tooltip("Forward a service port through a pod").Clicked() {
 				s.openForwardSelected()

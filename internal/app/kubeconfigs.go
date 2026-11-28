@@ -51,8 +51,9 @@ func (s *State) moveKubeconfig(i, delta int) {
 // an empty window with no reason.
 func (s *State) setKubeconfigs(paths []string) {
 	s.kubeconfigs = paths
-	kube.UseKubeconfigs(paths)
-	s.kubeProblems = kube.KubeconfigProblems(paths)
+	effective, probs := s.effectiveKubeconfigPaths()
+	kube.UseKubeconfigs(effective)
+	s.kubeProblems = probs
 	s.persist()
 
 	previous := s.active
@@ -74,6 +75,102 @@ func (s *State) setKubeconfigs(paths []string) {
 	}
 	s.ensureHotbar()
 	s.connect(s.active)
+}
+
+func (s *State) effectiveKubeconfigPaths() (paths, problems []string) {
+	seen := map[string]bool{}
+	for _, p := range s.kubeconfigs {
+		p = strings.TrimSpace(p)
+		if p != "" && !seen[p] {
+			seen[p] = true
+			paths = append(paths, p)
+		}
+	}
+	problems = append(problems, kube.KubeconfigProblems(s.kubeconfigs)...)
+	dirFiles, dirProbs := kube.ScanKubeconfigDirs(s.kubeDirs)
+	for _, p := range dirFiles {
+		if !seen[p] {
+			seen[p] = true
+			paths = append(paths, p)
+		}
+	}
+	problems = append(problems, dirProbs...)
+	return paths, problems
+}
+
+func (s *State) addKubeconfigDir() {
+	dir := strings.TrimSpace(s.kubeDirNew)
+	if dir == "" || hasPath(s.kubeDirs, dir) {
+		s.kubeDirNew = ""
+		return
+	}
+	s.kubeDirNew = ""
+	s.kubeDirs = append(append([]string{}, s.kubeDirs...), dir)
+	s.setKubeconfigs(s.kubeconfigs)
+	s.status = "synced kubeconfig dir " + dir
+}
+
+func (s *State) removeKubeconfigDir(i int) {
+	if i < 0 || i >= len(s.kubeDirs) {
+		return
+	}
+	next := append([]string{}, s.kubeDirs[:i]...)
+	next = append(next, s.kubeDirs[i+1:]...)
+	s.kubeDirs = next
+	s.setKubeconfigs(s.kubeconfigs)
+}
+
+func (s *State) syncKubeconfigDirs() {
+	s.setKubeconfigs(s.kubeconfigs)
+	s.status = "re-scanned kubeconfig directories"
+}
+
+func (s *State) openPasteKubeconfig() {
+	s.pasteKubeOpen = true
+	s.pasteKubeName = "cluster"
+	s.pasteKubeYAML = ""
+	s.pasteKubeErr = ""
+}
+
+func (s *State) closePasteKubeconfig() {
+	s.pasteKubeOpen = false
+	s.pasteKubeErr = ""
+}
+
+func (s *State) importKubeconfigYAML() {
+	path, err := kube.ImportKubeconfigYAML(s.pasteKubeYAML, s.pasteKubeDir, s.pasteKubeName)
+	if err != nil {
+		s.pasteKubeErr = err.Error()
+		return
+	}
+	s.closePasteKubeconfig()
+	if !hasPath(s.kubeconfigs, path) {
+		s.setKubeconfigs(append(append([]string{}, s.kubeconfigs...), path))
+	} else {
+		s.setKubeconfigs(s.kubeconfigs)
+	}
+	s.status = "imported kubeconfig " + path
+}
+
+func (s *State) pasteKubeconfigModal(c *ui.Context) {
+	t := c.Theme()
+	ui.Text(c, s.tr("Paste kubeconfig YAML")).FontSize(16).Bold()
+	ui.Text(c, s.tr("Validates the kubeconfig, saves it with 0600 permissions, and loads its contexts.")).
+		FontSize(11).TextColor(t.TextMuted).MaxWidth(520)
+	ui.Divider(c)
+	ui.TextInput(c, &s.pasteKubeName).Label(s.tr("Name")).Placeholder("staging").Width(320).AutoFocus()
+	ui.TextInput(c, &s.pasteKubeYAML).Multiline(true).Label(s.tr("Kubeconfig YAML")).Width(520).Height(220)
+	if s.pasteKubeErr != "" {
+		ui.Text(c, s.pasteKubeErr).FontSize(11).TextColor(t.Danger).MaxWidth(520)
+	}
+	ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
+		if ui.Button(c, s.tr("Cancel")).Clicked() {
+			s.closePasteKubeconfig()
+		}
+		if ui.PrimaryButton(c, s.tr("Import")).Clicked() {
+			s.importKubeconfigYAML()
+		}
+	})
 }
 
 // kubeconfigSection is the KUBECONFIG section of the settings page.
@@ -113,7 +210,37 @@ func (s *State) kubeconfigSection(c *ui.Context) {
 		if ui.Button(c, "Browse…").Tooltip("Choose a kubeconfig file").Clicked() {
 			s.browseKubeconfig()
 		}
+		if ui.Button(c, s.tr("Paste YAML…")).Tooltip(s.tr("Paste raw kubeconfig YAML")).Clicked() {
+			s.openPasteKubeconfig()
+		}
+		if ui.Button(c, s.tr("Sync dirs…")).Tooltip(s.tr("Manage directories scanned for kubeconfig files")).Clicked() {
+			s.kubeDirsOpen = !s.kubeDirsOpen
+		}
 	})
+	if s.kubeDirsOpen || len(s.kubeDirs) > 0 {
+		ui.Text(c, s.tr("SYNC DIRECTORIES")).FontSize(10).Bold().LetterSpacing(0.8).TextColor(t.TextMuted).Padding(8, 0, 0, 0)
+		for i, dir := range s.kubeDirs {
+			idx := i
+			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, dir).FontSize(11).SingleLine().Grow(1).MaxWidth(410)
+				if ui.Button(c, "×").Width(26).Tooltip(s.tr("Remove directory")).Clicked() {
+					s.removeKubeconfigDir(idx)
+				}
+			})
+		}
+		ui.Row(c).Gap(8).AlignItems(ui.End).Children(func() {
+			ui.TextInput(c, &s.kubeDirNew).Label(s.tr("Add a directory to sync")).
+				Placeholder(`C:\Users\you\.kube\configs`).Width(360)
+			if ui.Button(c, s.tr("Add")).Clicked() {
+				s.addKubeconfigDir()
+			}
+			if len(s.kubeDirs) > 0 {
+				if ui.Button(c, s.tr("Sync now")).Clicked() {
+					s.syncKubeconfigDirs()
+				}
+			}
+		})
+	}
 	if len(s.kubeProblems) > 0 {
 		ui.Text(c, "The window cannot read these, and skips them as kubectl does:").
 			FontSize(11).TextColor(t.Danger).MaxWidth(480)

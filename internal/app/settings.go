@@ -40,17 +40,30 @@ func (s *State) useSettings(cfg store.Config) {
 	// The kubeconfig files come first: every context below is read from them.
 	// A list the window kept makes it read what it read last run, rather than
 	// whatever the environment named.
-	if len(cfg.Kubeconfigs) > 0 {
+	if len(cfg.Kubeconfigs) > 0 || len(cfg.KubeconfigDirs) > 0 {
 		s.kubeconfigs = append([]string(nil), cfg.Kubeconfigs...)
-		kube.UseKubeconfigs(s.kubeconfigs)
-		s.kubeProblems = kube.KubeconfigProblems(s.kubeconfigs)
+		s.kubeDirs = append([]string(nil), cfg.KubeconfigDirs...)
+		effective, probs := s.effectiveKubeconfigPaths()
+		kube.UseKubeconfigs(effective)
+		s.kubeProblems = probs
 		if s.loader != nil {
 			s.reload(s.loader)
 		}
 	}
+	if len(cfg.Hotbars) > 0 {
+		s.hotbarProfiles = make([]store.HotbarProfile, 0, len(cfg.Hotbars))
+		for _, hp := range cfg.Hotbars {
+			s.hotbarProfiles = append(s.hotbarProfiles, store.HotbarProfile{
+				Name:     hp.Name,
+				Clusters: append([]string(nil), hp.Clusters...),
+			})
+		}
+		s.activeHotbar = cfg.ActiveHotbar
+	}
 	if len(cfg.HotbarClusters) > 0 {
 		s.hotbar = append([]string(nil), cfg.HotbarClusters...)
 	}
+	s.syncHotbarProfileOnLoad()
 	if len(cfg.HiddenColumns) > 0 {
 		hidden := make(map[string]map[string]bool, len(cfg.HiddenColumns))
 		for kind, keys := range cfg.HiddenColumns {
@@ -150,6 +163,7 @@ func (s *State) settings() store.Config {
 		HelmBin:          s.helmPath,
 		Onboarded:        s.onboarded,
 		Kubeconfigs:      append([]string(nil), s.kubeconfigs...),
+		KubeconfigDirs:   append([]string(nil), s.kubeDirs...),
 		RecentCommands:   append([]string(nil), s.recentCommands...),
 		Split:            s.split,
 		SplitPct:         s.splitPct,
@@ -173,6 +187,17 @@ func (s *State) settings() store.Config {
 	}
 	if len(s.hotbar) > 0 {
 		cfg.HotbarClusters = append([]string(nil), s.hotbar...)
+	}
+	s.syncActiveHotbarToProfiles()
+	if len(s.hotbarProfiles) > 0 {
+		cfg.Hotbars = make([]store.HotbarProfile, 0, len(s.hotbarProfiles))
+		for _, hp := range s.hotbarProfiles {
+			cfg.Hotbars = append(cfg.Hotbars, store.HotbarProfile{
+				Name:     hp.Name,
+				Clusters: append([]string(nil), hp.Clusters...),
+			})
+		}
+		cfg.ActiveHotbar = s.activeHotbar
 	}
 	if len(s.savedForwards) > 0 {
 		cfg.PortForwards = append([]store.SavedForward(nil), s.savedForwards...)

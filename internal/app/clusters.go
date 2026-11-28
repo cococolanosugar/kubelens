@@ -42,7 +42,7 @@ func (s *State) clustersSidebar(c *ui.Context) {
 	}
 	health := s.contextHealth(ctx.Name)
 	dot := s.contextDotColor(t, ctx.Name, health)
-	avatarBg, avatarFg := clusterAvatarColors(t, ctx.Name)
+	avatarBg, avatarFg := s.clusterAvatarColorsFor(t, ctx.Name)
 
 	ui.Column(c).Gap(5).Padding(6, 8, 6, 10).Children(func() {
 		ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
@@ -241,7 +241,7 @@ func (s *State) clusterManagerCard(c *ui.Context, i int) {
 	active := ctx.Name == s.active
 	health := s.contextHealth(ctx.Name)
 	dot := s.contextDotColor(t, ctx.Name, health)
-	avatarBg, avatarFg := clusterAvatarColors(t, ctx.Name)
+	avatarBg, avatarFg := s.clusterAvatarColorsFor(t, ctx.Name)
 	border := t.Border
 	bg := t.Background
 	if active {
@@ -252,7 +252,7 @@ func (s *State) clusterManagerCard(c *ui.Context, i int) {
 		AlignItems(ui.Center).FillWidth().Children(func() {
 		ui.Row(c).Width(28).Height(28).Radius(6).AlignItems(ui.Center).Justify(ui.Center).
 			Background(avatarBg).Shrink(0).Children(func() {
-			ui.Text(c, clusterMonogram(ctx.Name)).FontSize(10.5).Bold().TextColor(avatarFg)
+			ui.Text(c, clusterMonogram(s.clusterDisplayName(ctx.Name))).FontSize(10.5).Bold().TextColor(avatarFg)
 		})
 		ui.Column(c).Gap(2).Grow(1).Children(func() {
 			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {

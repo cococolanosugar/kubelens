@@ -9,6 +9,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/xushc/kubelens/internal/kube"
+	"github.com/xushc/kubelens/internal/store"
 )
 
 const (
@@ -152,6 +153,8 @@ func (s *State) hotbarRail(c *ui.Context) {
 		if ui.Button(c, "⊞").Width(38).Tooltip(s.tr("Manage all clusters & kubeconfigs")).Clicked() {
 			s.openClusters()
 		}
+		ui.MenuButton(c, hotbarProfileShort(s.currentHotbarName()), func(m *ui.Menu) { s.hotbarProfilesMenu(m) }).
+			Width(42).Tooltip(s.tr("Switch or manage Hotbar groups") + ": " + s.currentHotbarName())
 		ui.Divider(c)
 		ui.Scroll(c).Grow(1).FillWidth().Children(func() {
 			ui.Column(c).FillWidth().AlignItems(ui.Center).Gap(6).Children(func() {
@@ -192,7 +195,7 @@ func (s *State) hotbarClusterTile(c *ui.Context, i int, name string) {
 	active := name == s.active
 	health := s.contextHealth(name)
 	dot := s.contextDotColor(t, name, health)
-	avatarBg, avatarFg := clusterAvatarColors(t, name)
+	avatarBg, avatarFg := s.clusterAvatarColorsFor(t, name)
 	borderColor := t.Border
 	if active {
 		borderColor = t.Accent
@@ -289,4 +292,173 @@ func shortContextLabel(name string) string {
 		return "no cluster"
 	}
 	return name
+}
+
+func hotbarProfileShort(name string) string {
+	r := []rune(strings.TrimSpace(name))
+	if len(r) == 0 {
+		return "Def"
+	}
+	if len(r) > 4 {
+		return string(r[:4])
+	}
+	return string(r)
+}
+
+func (s *State) currentHotbarName() string {
+	if strings.TrimSpace(s.activeHotbar) != "" {
+		return s.activeHotbar
+	}
+	if len(s.hotbarProfiles) > 0 {
+		return s.hotbarProfiles[0].Name
+	}
+	return "Default"
+}
+
+func (s *State) ensureHotbarProfiles() {
+	if len(s.hotbarProfiles) == 0 {
+		s.hotbarProfiles = []store.HotbarProfile{{Name: "Default", Clusters: slices.Clone(s.hotbar)}}
+		s.activeHotbar = "Default"
+		return
+	}
+	if s.activeHotbar == "" {
+		s.activeHotbar = s.hotbarProfiles[0].Name
+	}
+}
+
+func (s *State) syncHotbarProfileOnLoad() {
+	if len(s.hotbarProfiles) == 0 {
+		s.hotbarProfiles = []store.HotbarProfile{{Name: "Default", Clusters: slices.Clone(s.hotbar)}}
+		s.activeHotbar = "Default"
+		return
+	}
+	if s.activeHotbar == "" {
+		s.activeHotbar = s.hotbarProfiles[0].Name
+	}
+	// Migrate legacy config where Default profile was persisted empty alongside HotbarClusters.
+	if len(s.hotbarProfiles) == 1 && s.hotbarProfiles[0].Name == "Default" && len(s.hotbarProfiles[0].Clusters) == 0 && len(s.hotbar) > 0 {
+		s.hotbarProfiles[0].Clusters = slices.Clone(s.hotbar)
+		return
+	}
+	for _, p := range s.hotbarProfiles {
+		if p.Name == s.activeHotbar {
+			s.hotbar = slices.Clone(p.Clusters)
+			return
+		}
+	}
+	s.activeHotbar = s.hotbarProfiles[0].Name
+	s.hotbar = slices.Clone(s.hotbarProfiles[0].Clusters)
+}
+
+func (s *State) syncActiveHotbarToProfiles() {
+	s.ensureHotbarProfiles()
+	name := s.currentHotbarName()
+	for i := range s.hotbarProfiles {
+		if s.hotbarProfiles[i].Name == name {
+			s.hotbarProfiles[i].Clusters = slices.Clone(s.hotbar)
+			return
+		}
+	}
+	s.hotbarProfiles = append(s.hotbarProfiles, store.HotbarProfile{Name: name, Clusters: slices.Clone(s.hotbar)})
+}
+
+func (s *State) switchHotbarProfile(name string) {
+	s.syncActiveHotbarToProfiles()
+	for _, p := range s.hotbarProfiles {
+		if p.Name == name {
+			s.activeHotbar = name
+			s.hotbar = slices.Clone(p.Clusters)
+			s.ensureHotbar()
+			s.status = "switched Hotbar to " + name
+			s.persist()
+			return
+		}
+	}
+}
+
+func (s *State) createHotbarProfile(name string) {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return
+	}
+	s.syncActiveHotbarToProfiles()
+	for _, p := range s.hotbarProfiles {
+		if strings.EqualFold(p.Name, name) {
+			s.switchHotbarProfile(p.Name)
+			return
+		}
+	}
+	var initial []string
+	if s.active != "" {
+		initial = []string{s.active}
+	}
+	s.hotbarProfiles = append(s.hotbarProfiles, store.HotbarProfile{Name: name, Clusters: initial})
+	s.activeHotbar = name
+	s.hotbar = initial
+	s.ensureHotbar()
+	s.status = "created Hotbar group " + name
+	s.persist()
+}
+
+func (s *State) deleteHotbarProfile(name string) {
+	if len(s.hotbarProfiles) <= 1 {
+		return
+	}
+	for i, p := range s.hotbarProfiles {
+		if p.Name == name {
+			s.hotbarProfiles = append(s.hotbarProfiles[:i], s.hotbarProfiles[i+1:]...)
+			if s.activeHotbar == name {
+				s.activeHotbar = s.hotbarProfiles[0].Name
+				s.hotbar = slices.Clone(s.hotbarProfiles[0].Clusters)
+				s.ensureHotbar()
+			}
+			s.status = "deleted Hotbar group " + name
+			s.persist()
+			return
+		}
+	}
+}
+
+func (s *State) hotbarProfilesMenu(m *ui.Menu) {
+	s.ensureHotbarProfiles()
+	cur := s.currentHotbarName()
+	for _, p := range s.hotbarProfiles {
+		name := p.Name
+		s.checkItem(m, name, name == cur, false, func(*ui.Context) {
+			s.switchHotbarProfile(name)
+		})
+	}
+	m.Separator()
+	s.menuItem(m, s.tr("New Hotbar group…"), false, 0, 0, func(*ui.Context) {
+		s.hotbarProfileNew = ""
+		s.hotbarProfileOpen = true
+	})
+	if len(s.hotbarProfiles) > 1 {
+		s.menuItem(m, s.tr("Delete")+" "+cur, false, 0, 0, func(*ui.Context) {
+			s.deleteHotbarProfile(cur)
+		})
+	}
+}
+
+func (s *State) hotbarProfileModal(c *ui.Context) {
+	t := c.Theme()
+	ui.Text(c, s.tr("New Hotbar group")).FontSize(16).Bold()
+	ui.Text(c, s.tr("Group clusters by environment or team and switch from the Hotbar rail.")).
+		FontSize(11).TextColor(t.TextMuted).MaxWidth(420)
+	ui.Divider(c)
+	field := ui.TextInput(c, &s.hotbarProfileNew).AutoFocus().Label(s.tr("Group name")).Placeholder("Production").Width(320)
+	if field.Submitted() && strings.TrimSpace(s.hotbarProfileNew) != "" {
+		s.createHotbarProfile(s.hotbarProfileNew)
+		s.hotbarProfileOpen = false
+		return
+	}
+	ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
+		if ui.Button(c, s.tr("Cancel")).Clicked() {
+			s.hotbarProfileOpen = false
+		}
+		if ui.PrimaryButton(c, s.tr("Create")).Clicked() {
+			s.createHotbarProfile(s.hotbarProfileNew)
+			s.hotbarProfileOpen = false
+		}
+	})
 }

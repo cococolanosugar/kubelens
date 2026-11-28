@@ -606,10 +606,10 @@ func (s *State) flushForwards() {
 			drained = true
 		}
 	}
-	for _, tab := range s.tabs {
+	s.eachTab(func(tab dockTab) {
 		forward, ok := tab.(*forwardTab)
 		if !ok {
-			continue
+			return
 		}
 		for _, session := range forward.sessions {
 			if session.forward == nil || session.ended || session.stopped {
@@ -625,5 +625,5 @@ func (s *State) flushForwards() {
 			default:
 			}
 		}
-	}
+	})
 }

@@ -222,8 +222,13 @@ type State struct {
 	// kind the cluster has (settings.go keeps them).
 	expanded map[string]bool
 
-	// Cluster Hotbar: ordered context names pinned to the leftmost vertical rail.
-	hotbar []string
+	// Cluster Hotbar: ordered context names pinned to the leftmost vertical rail,
+	// with named Hotbar profiles for grouping clusters.
+	hotbar            []string
+	hotbarProfiles    []store.HotbarProfile
+	activeHotbar      string
+	hotbarProfileOpen bool
+	hotbarProfileNew  string
 
 	// Sidebar catalog search box state.
 	catalogSearchOpen bool
@@ -254,11 +259,19 @@ type State struct {
 	// The kubeconfig files the window reads, in the order it reads them, as the
 	// settings page lists them; loader reads the context list again after a
 	// change, so a path added takes effect without a restart.
-	kubeconfigs  []string
-	kubeNew      string
-	kubeProblems []string
-	kubeErr      string
-	loader       func() ([]kube.Context, string, error)
+	kubeconfigs   []string
+	kubeNew       string
+	kubeDirs      []string
+	kubeDirNew    string
+	kubeDirsOpen  bool
+	kubeProblems  []string
+	kubeErr       string
+	loader        func() ([]kube.Context, string, error)
+	pasteKubeOpen bool
+	pasteKubeName string
+	pasteKubeYAML string
+	pasteKubeDir  string
+	pasteKubeErr  string
 
 	// The Helm releases of the cluster: helm runs on demand rather than watching
 	// the cluster, so a tab reads them when it comes forward and after a change,
@@ -458,7 +471,29 @@ type State struct {
 	// and answers on a channel the frame drains.
 	pickPaths     func(title string, multiple bool) ([]string, error)
 	saveFile      func(name string, data []byte) (string, error)
+	detachWindow  func(title string, draw func(*ui.Context), onClose func()) func()
+	detachedTabs  []detachedTab
 	dialogAnswers chan dialogAnswer
+
+	// Phase 3: Pod file copy & RBAC inspector dialogs.
+	rbacAnswers    chan rbacAnswer
+	rbacOpen       bool
+	rbacNamespace  string
+	rbacRules      []kube.AccessRule
+	rbacIncomplete bool
+	rbacLoading    bool
+	rbacErr        string
+	cpAnswers      chan cpAnswer
+	cpOpen         bool
+	cpNamespace    string
+	cpPod          string
+	cpContainer    string
+	cpRemotePath   string
+	cpLocalPath    string
+	cpUploadMode   bool
+	cpBusy         bool
+	cpErr          string
+	cpMsg          string
 
 	// focusFilter and focusCatalog ask the next frame to put the keyboard in
 	// the filter field or in the catalog, which Ctrl+F and Ctrl+T set.
@@ -666,6 +701,8 @@ func newState(load func() ([]kube.Context, string, error), dial Fetcher) *State 
 		helmManifestEd: editor.State{Label: "Manifest", ReadOnly: true, Buffer: editor.NewBuffer("")},
 		rolloutAnswers: make(chan rolloutAnswer, 4),
 		dialogAnswers:  make(chan dialogAnswer, 4),
+		rbacAnswers:    make(chan rbacAnswer, 2),
+		cpAnswers:      make(chan cpAnswer, 4),
 		dockPct:        67,
 		hidden:         map[string]map[string]bool{},
 		savedNS:        map[string]string{},
@@ -1209,6 +1246,7 @@ func (s *State) flush() {
 	s.flushHelm()
 	s.flushRollout()
 	s.flushLiveMetrics()
+	s.flushPhase3()
 	// Non-watch pages (Helm, Overview, Metrics, Port Forwarding) read via their
 	// own sources rather than the informer watch.
 	if s.src != nil && !isNonWatchKind(s.kind) {

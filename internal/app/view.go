@@ -629,6 +629,11 @@ func (s *State) filterBar(c *ui.Context) {
 					s.openCreate()
 				}
 			}
+			if info, ok := s.kindInfo(s.kind); ok && info.Group == kube.GroupAccess && s.phase == phaseLive {
+				if ui.Button(c, s.tr("My RBAC…")).Tooltip(s.tr("Check my permissions via SelfSubjectRulesReview")).Clicked() {
+					s.openRBACCheck()
+				}
+			}
 			if s.kind == kube.KindPods && s.phase == phaseLive {
 				if s.iconActionButton(c, iconLogs, "Logs", "Read the chosen pod's logs (Ctrl+Shift+L)") {
 					s.openLogsSelected()

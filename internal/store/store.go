@@ -42,6 +42,9 @@ type Config struct {
 	Pins map[string][]Pin `json:"pins,omitempty"`
 	// HotbarClusters lists context names pinned to the left Cluster Hotbar rail, in display order.
 	HotbarClusters []string `json:"hotbarClusters,omitempty"`
+	// Hotbars stores named Hotbar profiles (e.g. Prod, Dev) so users can switch groups.
+	Hotbars      []HotbarProfile `json:"hotbars,omitempty"`
+	ActiveHotbar string          `json:"activeHotbar,omitempty"`
 	// HiddenColumns maps a kind to the keys of the columns it hides, sorted.
 	HiddenColumns map[string][]string `json:"hiddenColumns,omitempty"`
 	// PrometheusURL is where the metrics read from, empty for none.
@@ -73,6 +76,8 @@ type Config struct {
 	// reads them, as kubectl reads KUBECONFIG: empty means the default of the
 	// machine.
 	Kubeconfigs []string `json:"kubeconfigs,omitempty"`
+	// KubeconfigDirs lists directories scanned for kubeconfig files.
+	KubeconfigDirs []string `json:"kubeconfigDirs,omitempty"`
 	// RecentCommands are the palette commands run lately, newest first, as the
 	// palette names them. A palette that opens on where a person goes all day
 	// asks for less typing. It is bounded by the window, not by this file.
@@ -96,9 +101,16 @@ type Config struct {
 	ClusterPrefs map[string]ClusterPrefs `json:"clusterPrefs,omitempty"`
 }
 
+// HotbarProfile represents a named group of pinned clusters on the Hotbar.
+type HotbarProfile struct {
+	Name     string   `json:"name"`
+	Clusters []string `json:"clusters,omitempty"`
+}
+
 // ClusterPrefs holds non-sensitive per-cluster preferences keyed by context name.
 type ClusterPrefs struct {
 	Alias                string   `json:"alias,omitempty"`
+	Color                string   `json:"color,omitempty"`
 	PrometheusURL        string   `json:"prometheusUrl,omitempty"`
 	DefaultNamespace     string   `json:"defaultNamespace,omitempty"`
 	AccessibleNamespaces []string `json:"accessibleNamespaces,omitempty"`

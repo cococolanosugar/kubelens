@@ -774,10 +774,10 @@ func (s *State) flushTerminals() {
 			drained = true
 		}
 	}
-	for _, tab := range s.tabs {
+	s.eachTab(func(tab dockTab) {
 		term, ok := tab.(*termTab)
 		if !ok || term.session == nil || term.ended {
-			continue
+			return
 		}
 		select {
 		case <-term.session.Done():
@@ -790,5 +790,5 @@ func (s *State) flushTerminals() {
 			}
 		default:
 		}
-	}
+	})
 }
