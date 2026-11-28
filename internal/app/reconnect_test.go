@@ -20,6 +20,8 @@ type unsyncedSource struct{ *fakeSource }
 
 func (u *unsyncedSource) Synced() bool { return false }
 
+func (u *unsyncedSource) SyncedOf(string, string) bool { return false }
+
 func TestF5StartsTheConnectionOver(t *testing.T) {
 	refused := true
 	release := make(chan struct{})

@@ -137,7 +137,7 @@ func TestTheCatalogHeadsEveryGroupOnce(t *testing.T) {
 			t.Errorf("the catalog heads %q %d times, want once", name, n)
 		}
 	}
-	for _, want := range []string{kindClusterOverview, kindClusterMetrics, kube.KindNodes, kube.KindNamespaces, kube.KindEvents} {
+	for _, want := range []string{kindClusterOverview, kindApplications, kindClusterMetrics, kube.KindNodes, kube.KindNamespaces, kube.KindEvents} {
 		if !slices.Contains(directKinds, want) {
 			t.Errorf("direct top-level items %v missing %q", directKinds, want)
 		}
@@ -169,7 +169,7 @@ func TestCatalogMatchesLensOrderAndNames(t *testing.T) {
 		{
 			name:   kube.GroupCluster,
 			direct: true,
-			kinds:  []string{kindClusterOverview, kindClusterMetrics, kube.KindNodes},
+			kinds:  []string{kindClusterOverview, kindApplications, kindClusterMetrics, kube.KindNodes},
 		},
 		{
 			name: kube.GroupWorkloads,

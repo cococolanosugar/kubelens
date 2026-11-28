@@ -133,7 +133,9 @@ func (s *State) navigateToObject(apiVersion, kindName, namespace, name string, o
 	if s.kind != target.Name {
 		return true
 	}
-	s.pendingSelect, s.pendingOpenDetail, s.pendingSince = rowNS+"/"+name, openPanel, time.Now()
+	// Logs is opted into by the caller after this returns. A jump that only
+	// opens the object must not keep a previous request to open logs.
+	s.pendingSelect, s.pendingOpenDetail, s.pendingLogs, s.pendingSince = rowNS+"/"+name, openPanel, false, time.Now()
 	s.status = "opened " + kindName + " " + name
 	s.requestFrame()
 	return true
@@ -153,15 +155,19 @@ func (s *State) resolvePending() {
 		s.rowIdx, s.lastRowIdx = i, i
 		s.selectedID = s.pendingSelect
 		openPanel := s.pendingOpenDetail
-		s.pendingSelect, s.pendingOpenDetail = "", false
+		logs := s.pendingLogs
+		s.pendingSelect, s.pendingOpenDetail, s.pendingLogs = "", false, false
 		if openPanel {
 			s.openDetail()
+		}
+		if logs {
+			s.openLogsSelected()
 		}
 		s.status = "chose " + s.shown[i].Name
 		return
 	}
 	if time.Since(s.pendingSince) > 5*time.Second {
-		s.pendingSelect, s.pendingOpenDetail = "", false
+		s.pendingSelect, s.pendingOpenDetail, s.pendingLogs = "", false, false
 		s.status = "the object of that event is not in this list"
 	}
 }

@@ -343,6 +343,11 @@ func (s *State) globalObjectCommands() []paletteCommand {
 	}
 	collectViews := func(views []*viewState) {
 		for _, v := range views {
+			// An application row is an instance, not one API object: jumping
+			// to Kind Application would miss. The catalog entry is enough.
+			if v.kind == kindApplications {
+				continue
+			}
 			if info, ok := s.kindInfo(v.kind); ok && info.KindName != "" {
 				addRows(info.KindName, info.Name, v.rows)
 			}

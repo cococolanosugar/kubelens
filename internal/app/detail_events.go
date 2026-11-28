@@ -13,10 +13,10 @@ import (
 // detailAllowsEvents reports whether the object shown in the detail panel has
 // Kubernetes events of its own to filter and show.
 func (s *State) detailAllowsEvents() bool {
-	if s.detail == nil || s.kind == kindHelm || s.kind == kube.KindEvents {
+	if s.detail == nil || s.kind == kindHelm || s.kind == kindApplications || s.kind == kube.KindEvents {
 		return false
 	}
-	return s.detail.Kind != "Event" && s.detail.Kind != "Helm release"
+	return s.detail.Kind != "Event" && s.detail.Kind != "Helm release" && s.detail.Kind != "Application"
 }
 
 // detailLinks draws clickable links to related Kubernetes objects (node, owner
