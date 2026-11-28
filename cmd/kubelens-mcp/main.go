@@ -22,7 +22,9 @@ import (
 	"github.com/xushc/kubelens/internal/store"
 )
 
-const serverVersion = "0.0.1"
+// serverVersion is overwritten at link time in release builds:
+// go build -ldflags "-X main.serverVersion=<ver>"
+var serverVersion = "0.0.1"
 
 func main() {
 	if err := run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr); err != nil {

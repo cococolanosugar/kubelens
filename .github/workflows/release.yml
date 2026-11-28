@@ -6,7 +6,7 @@
 # What it does:
 #   1) gate          — verify tag == mygo.json version, then `make ci` (fmt / vet / test)
 #   2) build-windows — signed NSIS installer via tools/build-signed.ps1
-#   3) build-macos   — universal .dmg (notarize when Apple secrets are set)
+#   3) build-macos   — universal .dmg (Apple secrets → prepare keychain before mygo build)
 #   4) build-linux   — .deb (primary), .rpm, .tar.gz via `mygo build`
 #   5) build-mcp     — kubelens-mcp stdio CLI for linux/windows/darwin
 #   6) release       — draft GitHub Release + SHA256SUMS.txt + uploaded artifacts
@@ -148,6 +148,20 @@ jobs:
           chmod +x tools/ci-prepare-update-key.sh
           tools/ci-prepare-update-key.sh
 
+      # Import Developer ID + notary profile and patch mygo.json BEFORE mygo
+      # build so .app / .dmg / update archives are signed (not ad-hoc then re-signed).
+      - name: Prepare Apple signing (optional)
+        env:
+          APPLE_CERTIFICATE_BASE64: ${{ secrets.APPLE_CERTIFICATE_BASE64 }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          chmod +x tools/ci-macos-prepare-signing.sh
+          tools/ci-macos-prepare-signing.sh prepare
+
       - name: Build macOS app (mygo)
         env:
           MYGO_UPDATER_PRIVATE_KEY: ${{ secrets.MYGO_UPDATER_PRIVATE_KEY }}
@@ -169,17 +183,11 @@ jobs:
             exit 1
           fi
 
-      - name: Codesign and notarize (optional)
-        env:
-          APPLE_CERTIFICATE_BASE64: ${{ secrets.APPLE_CERTIFICATE_BASE64 }}
-          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
-          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
-          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
-          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+      - name: Cleanup Apple keychain
+        if: always()
         run: |
-          chmod +x tools/ci-macos-notarize.sh
-          tools/ci-macos-notarize.sh
+          chmod +x tools/ci-macos-prepare-signing.sh
+          tools/ci-macos-prepare-signing.sh cleanup
 
       - uses: actions/upload-artifact@v4
         with:
@@ -268,8 +276,13 @@ jobs:
           mkdir -p dist/mcp
           ext=""
           if [ "$GOOS" = windows ]; then ext=".exe"; fi
+          if [[ "${GITHUB_REF:-}" == refs/tags/v* ]]; then
+            ver="${GITHUB_REF_NAME#v}"
+          else
+            ver="$(jq -r '.version' mygo.json)"
+          fi
           out="dist/mcp/kubelens-mcp-${GOOS}-${GOARCH}${ext}"
-          mise exec -- go build -trimpath -ldflags "-s -w" -o "$out" ./cmd/kubelens-mcp
+          mise exec -- go build -trimpath -ldflags "-s -w -X main.serverVersion=${ver}" -o "$out" ./cmd/kubelens-mcp
           ls -la dist/mcp
 
       - uses: actions/upload-artifact@v4

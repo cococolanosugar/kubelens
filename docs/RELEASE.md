@@ -21,7 +21,9 @@ How Kubelens ships installers and signed updates. Secrets never belong in git.
 | `APPLE_API_ISSUER` | Optional. Issuer UUID. |
 | `APPLE_TEAM_ID` | Optional. Team id used when signing/notarizing. |
 
-Unset update / codesign secrets still produce builds: update archives are unsigned, Windows uses a **self-signed** cert (SmartScreen warns), macOS stays ad-hoc / soft-fail until Apple secrets are wired.
+Unset update / codesign secrets still produce builds: update archives are unsigned, Windows uses a **self-signed** cert (SmartScreen warns), macOS stays ad-hoc / soft-fail until Apple secrets are wired. Partial `WINDOWS_CODESIGN_*` or `APPLE_*` sets fail the job instead of silently degrading.
+
+When all `APPLE_*` secrets are set, `tools/ci-macos-prepare-signing.sh prepare` runs **before** `mygo build`: it imports the Developer ID `.p12` into a temporary keychain, stores a `notarytool` profile, and injects `macos.signingIdentity` + `macos.notarize` into the workspace `mygo.json` so mygo signs the `.app` (including nested code), notarizes+staples it, then packs/signs/notarizes the `.dmg`. Cleanup deletes the keychain (`if: always()`).
 
 ## `mygo.json` updates feed
 
@@ -36,7 +38,7 @@ Unset update / codesign secrets still produce builds: update archives are unsign
 | Windows | signed NSIS `*-setup-*.exe` | zip / update archive / `update-*.json` |
 | macOS | universal `.dmg` (notarize when Apple secrets present) | zip fallback |
 | Linux | **`.deb`** (documented primary) | `.rpm`, `.tar.gz`, AppImage if mygo emits it |
-| MCP | `kubelens-mcp` binaries (linux/windows/darwin amd64 + darwin arm64) | attached to the same draft Release |
+| MCP | `kubelens-mcp` binaries (linux amd64/arm64, windows amd64, darwin amd64/arm64); version from tag / `mygo.json` via `-X main.serverVersion` | attached to the same draft Release |
 
 ## Checklist before a public tag
 
