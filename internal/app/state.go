@@ -436,6 +436,9 @@ type State struct {
 	metrics         metricCharts
 	metricAsk       chan metricAnswer
 	metricGen       int
+	// routeAsk carries Gateway API route listings back to the main thread.
+	// Each tab keeps the listing it asked for.
+	routeAsk chan serviceRouteAnswer
 	// metricsWindowIdx is the window the charts cover, an index into
 	// metricsWindows; the settings file keeps its label.
 	metricsWindowIdx int
@@ -687,6 +690,7 @@ func newState(load func() ([]kube.Context, string, error), dial Fetcher) *State 
 		batches:        make(chan batchProgress, 16),
 		applies:        make(chan applyOutcome, 4),
 		metricAsk:      make(chan metricAnswer, 2),
+		routeAsk:       make(chan serviceRouteAnswer, 4),
 		clusterAsk:     make(chan clusterAnswer, 2),
 		liveAsk:        make(chan liveMetricsAnswer, 2),
 		promTests:      make(chan promTest, 2),
@@ -793,17 +797,54 @@ func kindGroups(kinds []kube.Kind) []kindGroup {
 		}
 		if i, ok := at[kind.Group]; ok {
 			groups[i].kinds = append(groups[i].kinds, kind)
-			if kind.Dynamic {
+			if catalogDynamic(kind) {
 				groups[i].dynamic = true
 			}
 			continue
 		}
 		at[kind.Group] = len(groups)
-		groups = append(groups, kindGroup{name: kind.Group, dynamic: kind.Dynamic, idx: -1, last: -1, kinds: []kube.Kind{kind}})
+		groups = append(groups, kindGroup{name: kind.Group, dynamic: catalogDynamic(kind), idx: -1, last: -1, kinds: []kube.Kind{kind}})
 	}
+	// Gateway API is a first-class heading next to Network. The pointer into
+	// each group's selection is taken after the move, so it addresses the
+	// group where the sidebar actually draws it.
+	groups = placeGatewayAPIGroup(groups)
 	for i := range groups {
 		groups[i].list.Selected = &groups[i].idx
 	}
+	return groups
+}
+
+// catalogDynamic reports whether a kind is filed under Custom Resources.
+// Gateway API kinds are dynamic objects, but Lens gives them their own heading.
+func catalogDynamic(kind kube.Kind) bool {
+	return kind.Dynamic && kind.Group != kube.GroupGatewayAPI
+}
+
+// placeGatewayAPIGroup puts Gateway API immediately after Network.
+func placeGatewayAPIGroup(groups []kindGroup) []kindGroup {
+	idx := -1
+	for i, group := range groups {
+		if group.name == kube.GroupGatewayAPI {
+			idx = i
+			break
+		}
+	}
+	if idx < 0 {
+		return groups
+	}
+	gw := groups[idx]
+	groups = append(groups[:idx], groups[idx+1:]...)
+	at := len(groups)
+	for i, group := range groups {
+		if group.name == kube.GroupNetwork {
+			at = i + 1
+			break
+		}
+	}
+	groups = append(groups, kindGroup{})
+	copy(groups[at+1:], groups[at:])
+	groups[at] = gw
 	return groups
 }
 
@@ -966,6 +1007,7 @@ func (s *State) connect(name string) {
 	// The metrics of the cluster left behind are not the new one's, and neither
 	// is what its own page answered.
 	s.forgetMetrics()
+	s.invalidateAllServiceRoutes()
 	s.cluster = clusterMetrics{}
 	s.liveMetrics, s.liveAsked, s.liveBusy = model.ClusterMetricsSnapshot{}, time.Time{}, false
 	s.promAutoLabel, s.promAutoGen, s.promDiscovering = "", 0, false
@@ -1235,6 +1277,14 @@ func (s *State) flush() {
 	}
 	for drained := false; !drained; {
 		select {
+		case answer := <-s.routeAsk:
+			s.applyServiceRoutes(answer)
+		default:
+			drained = true
+		}
+	}
+	for drained := false; !drained; {
+		select {
 		case answer := <-s.clusterAsk:
 			s.applyClusterMetrics(answer)
 		default:
@@ -1269,6 +1319,7 @@ func (s *State) flush() {
 	s.tickMetrics()
 	s.tickClusterMetrics()
 	s.tickLiveMetrics()
+	s.tickServiceRoutes()
 }
 
 // refresh applies the filter and the sort, when either or the rows changed.
@@ -1646,9 +1697,16 @@ func (s *State) openDetail() {
 		s.status = row.Name + " is gone from the cluster"
 		return
 	}
+	sameObject := s.detail != nil &&
+		s.detail.Kind == detail.Kind &&
+		s.detail.Namespace == detail.Namespace &&
+		s.detail.Name == detail.Name
 	s.detail, s.detailOpen = &detail, true
 	s.secretRevealed = nil
 	s.yaml.Buffer.Reset(detail.YAML)
+	if !sameObject {
+		s.invalidateServiceRoutes()
+	}
 }
 
 // refreshDetail follows the open object as the watch brings new versions of it,
@@ -1681,6 +1739,7 @@ func (s *State) closeDetail() {
 	s.secretRevealed = nil
 	s.detailEventsFor = ""
 	s.forgetMetrics()
+	s.invalidateServiceRoutes()
 }
 
 // ── The columns ──────────────────────────────────────────────────────────

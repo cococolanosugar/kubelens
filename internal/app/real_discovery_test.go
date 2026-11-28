@@ -179,8 +179,9 @@ func TestRealClusterDiscovery(t *testing.T) {
 	if columns["col:wide"].Priority != 1 {
 		t.Fatalf("the wide column is not marked as wide: %+v", columns["col:wide"])
 	}
-	// The Gloo operator's kinds come along for free, and none of them
-	// declares columns: they keep the name and age kubectl shows.
+	// A Gateway kind comes along when the cluster has one: Gloo's
+	// gateway.solo.io, or Gateway API when those CRDs are installed.
+	// Gateway API keeps the name "Gateways"; another group's Gateway is qualified.
 	if _, ok := s.kindInfo("Gateways"); !ok {
 		t.Fatalf("the cluster's own kinds are missing: %v", kindNames(s))
 	}

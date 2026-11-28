@@ -285,10 +285,11 @@ func (s *State) sidebar(c *ui.Context) {
 	})
 }
 
-// catalog lists the cluster navigation items in Lens 2024 order: direct
+// catalog lists the cluster navigation items in Lens order: direct
 // top-level items (Overview, Cluster metrics, Nodes at top; Namespaces, Events
-// below Storage), collapsible sections (Workloads, Config, Network, Storage,
-// Helm, Access Control), and discovered CRD API groups under Custom Resources.
+// below Storage), collapsible sections (Workloads, Config, Network, Gateway API
+// when the cluster serves it, Storage, Helm, Access Control), and discovered
+// CRD API groups under Custom Resources.
 func (s *State) catalog(c *ui.Context) {
 	t := c.Theme()
 	q := strings.ToLower(strings.TrimSpace(s.catalogQuery))
@@ -1148,21 +1149,10 @@ func (s *State) detailPanel(c *ui.Context) {
 		// The metrics page is the third: the first two keep their places, so a
 		// test and a habit that point at YAML point at the same page. Object
 		// events sit at the end for Kubernetes objects.
-		tabs := []string{s.tr("Overview"), "YAML"}
+		tabs, eventsTab, manifestTab, routesTab := s.detailTabPlan()
 		hasMetrics := false
 		if _, _, _, ok := s.metricsFor(); ok {
-			tabs = append(tabs, s.tr("Metrics"))
 			hasMetrics = true
-		}
-		eventsTab := -1
-		if s.detailAllowsEvents() {
-			eventsTab = len(tabs)
-			tabs = append(tabs, s.tr("Events"))
-		}
-		manifestTab := -1
-		if s.kind == kindHelm && detail.Kind == "Helm release" {
-			manifestTab = len(tabs)
-			tabs = append(tabs, s.tr("Manifest"))
 		}
 		ui.Tabs(c, &s.detailTab, tabs...)
 		ui.Divider(c)
@@ -1175,6 +1165,8 @@ func (s *State) detailPanel(c *ui.Context) {
 			s.detailEventsTab(c)
 		case manifestTab >= 0 && s.detailTab == manifestTab:
 			s.manifestTab(c)
+		case routesTab >= 0 && s.detailTab == routesTab:
+			s.serviceRoutesTab(c)
 		default:
 			s.overview(c)
 		}
