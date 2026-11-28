@@ -653,7 +653,8 @@ func (t *logTab) send(b logBatch, wake func()) { sendLog(t.chunks, b, wake) }
 
 // flushStreams opens the streams the background brought, applies the lines they
 // read and takes the sessions it opened: once per frame, though a fast container
-// can write many batches in one.
+// can write many batches in one. Action / apply / dialog drains run from
+// State.flush after this so edit workflows are not buried in the dock helper.
 func (s *State) flushStreams() {
 	for drained := false; !drained; {
 		select {
@@ -670,9 +671,6 @@ func (s *State) flushStreams() {
 	})
 	s.flushTerminals()
 	s.flushForwards()
-	s.flushActions()
-	s.flushApplies()
-	s.takeDialogResults()
 }
 
 // drain applies what one stream read since the last frame. A paused tab drops

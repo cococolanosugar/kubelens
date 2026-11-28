@@ -203,7 +203,7 @@ type DetailContribution struct {
 |---|---|---|
 | PR0 | DESIGN/AGENTS：纠正 `mygo/ui` 口径、单活跃连接定位、**MCP 复用红线**；对照最新 main 去重已写内容 | 小 · **已执行** |
 | PR1 | `State` 分区 + **按域拆 `flush*`** + Hotbar/Catalog 收敛；**不破坏** `view_state` / `split` 交换契约 | 中 |
-| PR2 | Dock / Helm / Edit 文件与状态块收敛；`state.go` 目标可导航（约 ≤1200 行） | 中 |
+| PR2 | Dock / Helm / Edit 文件与状态块收敛；`state.go` 目标可导航（约 ≤1200 行） | 中 · **进行中 / 本机** |
 | PR3 | `GroupOrder` / `KindCapabilities` 元数据注册表 + **Applications** 收敛（消掉分散 `if`） | 中 |
 | PR4 | Gateway API & DRA **静态声明**迁入同一注册表；`tick*` 保留为域 hook | 中 |
 | PR5 | （并行）发布信任链：真签名、`MYGO_UPDATER_PRIVATE_KEY`、真实 `updates.url`、是否纳入 `kubelens-mcp`、mac 公证 / Linux 实机 | 中 |

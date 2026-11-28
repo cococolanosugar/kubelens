@@ -16,7 +16,6 @@ import (
 	"github.com/egoist/mygo/ui/editor"
 
 	"github.com/xushc/kubelens/internal/crashlog"
-	"github.com/xushc/kubelens/internal/helm"
 	"github.com/xushc/kubelens/internal/kube"
 	"github.com/xushc/kubelens/internal/metrics"
 	"github.com/xushc/kubelens/internal/model"
@@ -203,14 +202,14 @@ type State struct {
 	lastNoticedStatus  string
 	lastNoticedConnErr string
 
-	// Cluster Hotbar (state_hotbar.go) and the resource catalog
-	// (state_catalog.go). Embedded so s.hotbar, s.kinds, and the other fields
-	// stay promoted.
+	// Cluster Hotbar (state_hotbar.go), resource catalog (state_catalog.go),
+	// Helm pages (state_helm.go), bottom dock (state_dock.go), and
+	// create/YAML edit (state_edit.go). Embedded so the fields stay promoted.
 	stateHotbar
 	stateCatalog
-
-	// chartsQuery filters the Helm charts page, not the sidebar catalog.
-	chartsQuery string
+	stateHelm
+	stateDock
+	stateEdit
 
 	// Columns the column menu hid, by kind and key, and the count of the
 	// changes to them: the table's column list is cached against it.
@@ -249,96 +248,6 @@ type State struct {
 	pasteKubeYAML string
 	pasteKubeDir  string
 	pasteKubeErr  string
-
-	// The Helm releases of the cluster: helm runs on demand rather than watching
-	// the cluster, so a tab reads them when it comes forward and after a change,
-	// and keeps what each release was given for the panel and the upgrade page.
-	helm           HelmSource
-	helmPath       string
-	helmErr        string
-	helmReady      bool
-	helmLoading    bool
-	helmListErr    string
-	helmListedFor  string
-	helmReleases   []helm.Release
-	helmValues     map[string]string
-	helmManifests  map[string]string
-	helmNotes      map[string]string
-	helmManifestEd editor.State
-	helmAt         time.Time
-	helmAnswers    chan helmAnswer
-
-	// The chart repositories helm knows, and the page that adds and removes
-	// them: what the last read answered, and what the page is doing now.
-	helmRepos      []helm.Repo
-	helmReposReady bool
-	helmReposAt    time.Time
-	helmReposErr   string
-	helmReposBusy  bool
-	reposOpen      bool
-	repoNewName    string
-	repoNewURL     string
-	repoErr        string
-	repoNote       string
-	repoBusy       bool
-	// repoConfirm is the repository the page asks about removing: helm has no
-	// undo for a removal, so it asks once.
-	repoConfirm string
-
-	// The install page: the repository and chart a new release comes from, the
-	// release to make, and the values to render it with.
-	installOpen       bool
-	installRepo       string
-	installChart      string
-	installVersion    string
-	installName       string
-	installNamespace  string
-	installValues     editor.State
-	installCharts     []helm.ChartEntry
-	installVersions   []helm.ChartEntry
-	installErr        string
-	installSearching  bool
-	installChecked    string
-	installResult     helm.Result
-	installReadme     string
-	installPreviewing bool
-	installChecking   bool
-	installBusy       bool
-
-	// The upgrade page's way into a repository: the chart its release came
-	// from, the versions a repository offers of it, and the version chosen.
-	upgradeVersion   string
-	upgradeRepo      string
-	upgradeVersions  []helm.ChartEntry
-	upgradePickErr   string
-	upgradeSearching bool
-
-	// The upgrade page: the release, the chart to render it from, the values
-	// edited, and what the dry run said about them.
-	upgradeOpen     bool
-	upgradeTarget   helm.Release
-	upgradeChart    string
-	upgradeValues   editor.State
-	upgradeDiff     editor.DiffState
-	upgradeDiffOpen bool
-	upgradeText     string
-	upgradeErr      string
-	upgradeChecked  string
-	upgradeResult   helm.Result
-	upgradePassed   bool
-	upgradeChecking bool
-	upgradeBusy     bool
-
-	// The history page: a release's revisions, and the revision the page asks to
-	// confirm when it was opened to roll back.
-	historyOpen     bool
-	historyTarget   helm.Release
-	historyRevs     []helm.Revision
-	historyErr      string
-	historyLoading  bool
-	historyRollback bool
-	historyConfirm  int
-	historyBusy     bool
 
 	// The rollout history of the deployment the panel shows: the revisions its
 	// ReplicaSets remember, read from the background because the watch does not
@@ -486,27 +395,11 @@ type State struct {
 	// which Ctrl+F sets. Catalog focus lives on stateCatalog.
 	focusFilter bool
 
-	// The bottom dock: a tab per stream, the tab shown, whether the dock is
-	// open and whether it takes the window, and the share of the window the
-	// table keeps. Tabs live until they are closed, or the cluster they read is
-	// left.
-	tabs     []dockTab
-	tab      int
-	dockOpen bool
-	dockFull bool
-	dockPct  float32
-
 	// Cluster Overview dashboard filters (node scope & primary time-series metric).
 	overviewScope  string
 	overviewMetric int
 
-	// openings carries the streams the background opened back to the main
-	// thread, as results carries the dialled connections; execs carries the
-	// sessions a terminal runs in.
-	openings chan logOpened
-	execs    chan termOpened
-	forwards chan forwardOpened
-	actions  chan actionResult
+	actions chan actionResult
 	// batches carries the answers of a change over several chosen rows back to
 	// the main thread, one object at a time.
 	batches chan batchProgress
@@ -538,58 +431,6 @@ type State struct {
 	// recentCommands is what the palette was used for lately, newest first:
 	// the settings file keeps it, so the second run of the day is shorter.
 	recentCommands []string
-
-	// The create dialog: what to make, what to call it, and the template the
-	// form writes until the user edits it.
-	creating    bool
-	createKind  string
-	createName  string
-	createNS    string
-	createEdit  editor.State
-	createDirty bool
-	createErr   string
-
-	// The YAML tab's edit: the object being changed, the dry run that checked
-	// it, and the diff the user confirms before it is written.
-	yamlEdit   editor.State
-	editing    bool
-	yamlErr    string
-	previewing bool
-	// pending is the object the cluster checked, and pendingVerb and
-	// pendingWho say what writing it does and what to call it afterwards.
-	pending     kube.ApplyOptions
-	pendingVerb string
-	pendingWho  string
-	// diff is the change the user confirms: its two sides, whether the check
-	// passed (commit), and what the cluster said about it.
-	diff     editor.DiffState
-	diffOld  string
-	diffNew  string
-	diffOpen bool
-	diffErr  string
-	commit   bool
-	// conflict says the cluster refused the write because another manager owns
-	// fields of the object. The diff then offers to take them over, and only
-	// that offer forces the write (docs/UI.md §6.2).
-	conflict  bool
-	applyBusy bool
-	applies   chan applyOutcome
-	// editBase is the object the edit began from, and checkLive the cluster's
-	// version the check passed against: an object newer than either is a change
-	// that arrived meanwhile, which is merged rather than written over
-	// (merge.go).
-	editBase  map[string]any
-	checkLive map[string]any
-	// changed is the object that arrived while the edit was open, with the
-	// fields it changed; merge is the three-way merge of it with the edit, and
-	// the fields both sides changed differently.
-	changedOpen    bool
-	changedLive    map[string]any
-	changedFields  []string
-	mergeOpen      bool
-	mergeConflicts []kube.MergeConflict
-	mergeChoice    map[string]string
-	mergeErr       string
 }
 
 // New reads the kubeconfig and the settings of the last run, and returns the
@@ -1052,11 +893,52 @@ func (s *State) flushDials() {
 // flush applies what the background brought: the result of a dial and the rows
 // the watch collected. The view is the only writer of the state, so every write
 // happens on the main thread, and a storm of watch events costs one rebuild per
-// frame rather than one per event (DESIGN §4.2). Hotbar edits have no channel.
-// Catalog discovery that did not ride with the dial is drained by flushCatalog.
+// frame rather than one per event (DESIGN §4.2).
+//
+// Domain drains: Hotbar has no channel; Catalog → flushCatalog; Helm →
+// flushHelm; Dock streams → flushStreams; YAML apply → flushApplies.
 func (s *State) flush() {
 	s.flushDials()
 	s.flushCatalog()
+	s.flushDetailAsks()
+	s.flushPromTests()
+	s.flushUpdates()
+	s.flushHelm()
+	s.flushRollout()
+	s.flushLiveMetrics()
+	s.flushPhase3()
+	// Non-watch pages (Helm, Overview, Metrics, Port Forwarding) read via their
+	// own sources rather than the informer watch.
+	if s.src != nil && !isNonWatchKind(s.kind) {
+		if rows, changed := s.src.Take(); changed {
+			s.rows, s.rowsDirty = rows, true
+			// A split pane showing the same kind and namespace reads what the
+			// window read: both panes then live, one watch behind them.
+			s.mirrorRows()
+			// A panel left open follows its pod as the cluster changes it.
+			s.refreshDetail()
+		}
+	}
+	if s.nsValue != s.nsApplied || s.nsMultiVer != s.nsMultiApplied {
+		s.watchNamespace(false)
+	}
+	s.flushStreams()
+	s.flushActions()
+	s.flushApplies()
+	s.takeDialogResults()
+	s.flushBatch()
+	s.refresh()
+	s.resolvePending()
+	s.tickMetrics()
+	s.tickClusterMetrics()
+	s.tickLiveMetrics()
+	s.tickServiceRoutes()
+	s.tickDRA()
+}
+
+// flushDetailAsks drains detail-panel background answers (object metrics,
+// Service routes, DRA joins, cluster metrics) before Take rebuilds tables.
+func (s *State) flushDetailAsks() {
 	for drained := false; !drained; {
 		select {
 		case answer := <-s.metricAsk:
@@ -1091,36 +973,6 @@ func (s *State) flush() {
 			drained = true
 		}
 	}
-	s.flushPromTests()
-	s.flushUpdates()
-	s.flushHelm()
-	s.flushRollout()
-	s.flushLiveMetrics()
-	s.flushPhase3()
-	// Non-watch pages (Helm, Overview, Metrics, Port Forwarding) read via their
-	// own sources rather than the informer watch.
-	if s.src != nil && !isNonWatchKind(s.kind) {
-		if rows, changed := s.src.Take(); changed {
-			s.rows, s.rowsDirty = rows, true
-			// A split pane showing the same kind and namespace reads what the
-			// window read: both panes then live, one watch behind them.
-			s.mirrorRows()
-			// A panel left open follows its pod as the cluster changes it.
-			s.refreshDetail()
-		}
-	}
-	if s.nsValue != s.nsApplied || s.nsMultiVer != s.nsMultiApplied {
-		s.watchNamespace(false)
-	}
-	s.flushStreams()
-	s.flushBatch()
-	s.refresh()
-	s.resolvePending()
-	s.tickMetrics()
-	s.tickClusterMetrics()
-	s.tickLiveMetrics()
-	s.tickServiceRoutes()
-	s.tickDRA()
 }
 
 // refresh applies the filter and the sort, when either or the rows changed.
