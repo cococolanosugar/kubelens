@@ -34,7 +34,7 @@ Kubelens 是对标 Lens / OpenLens 的跨平台 Kubernetes 桌面客户端。去
 
 - **框架**：`github.com/egoist/mygo` **v0.10.0**（纯 Go 无 cgo，Metal / Direct3D 11 / OpenGL 渲染），本项目仅使用原生 UI 一侧。
 - **为什么用原生 UI 替代 WebView + React**：K8s 客户端高度数据密集与文本密集。去掉 WebView 可消除大列表每帧 JSON 序列化/反序列化 Tax 与百 MB 级浏览器进程，直接复用框架内置的 `ui.Table`、`ui/editor`、`ui/editor.DiffView`、`ui/chart` 与 `plugins/terminal`。
-- **权衡**：`mygo` 处于 `0.x` 阶段且锁定在 `v0.10.0`，所有框架级调用收敛在 `internal/shell` 隔离升级成本。
+- **权衡**：`mygo` 处于 `0.x` 阶段且锁定在 `v0.10.0`。**根包** `mygo`（窗口、托盘、更新器、桌面 API）收敛在 `internal/shell`；**`internal/app` 合法依赖 `mygo/ui`**（以及 editor/chart/terminal 插件），因为页面是即时模式 UI。升级 `mygo` 因此会同时触及 `shell` **与** `app` 的 UI 调用点，而不是只改 `shell`。在真实升级撞到破坏点之前，不要提前做一层 `uikit`。
 
 ---
 
@@ -74,14 +74,20 @@ Kubelens 是对标 Lens / OpenLens 的跨平台 Kubernetes 桌面客户端。去
 | 包 | 职责 |
 |---|---|
 | `main.go` | 入口、自检参数分发、启动主窗口 |
-| `internal/shell/` | 唯一允许引入 `mygo` 根包的层：窗口、菜单、托盘、文件对话框、主题同步、更新器、自检 |
-| `internal/app/` | `State`、标签页与分屏路由、Hotbar、命令面板、所有页面及 `ui.Tester` 视图测试 |
-| `internal/kube/` | 纯 K8s 数据层：kubeconfig、`Connection`、LRU 池、typed/dynamic 资源、日志、SPDY exec/attach、端口转发、SSA 与三方合并 |
+| `cmd/kubelens-mcp/` | 独立 stdio MCP CLI；**零** `mygo`/`ui`；经下方轻量路径复用 `kube`（以及对 `store` 的只读） |
+| `internal/shell/` | **唯一**允许引入 **根包** `mygo` 的层：窗口、菜单、托盘、文件对话框、主题同步、更新器、自检 |
+| `internal/app/` | `State`、标签页与分屏路由、Hotbar、命令面板、所有页面及 `ui.Tester` 视图测试；**使用 `mygo/ui`** |
+| `internal/kube/` | 纯 K8s 数据层：kubeconfig、`Connection`、LRU 池、typed/dynamic 资源、日志、SPDY exec/attach、端口转发、SSA 与三方合并；另含供 MCP 使用的 `NewTypedClient` |
 | `internal/model/` | 纯展示模型（`Row`、`Schema`、`Detail`、`Link`） |
 | `internal/store/` | 异步原子 JSON 持久化（`config.json`） |
 | `internal/helm/` | `helm` CLI 子进程封装（`-o json`） |
 | `internal/metrics/` | Prometheus `/api/v1/query_range` 直连 HTTP 客户端 |
 | `internal/crashlog/` | 轮转错误日志 `kubelens.log` 与帧崩溃报告 `crash-<ts>.log` |
+
+### 5.1 GUI 与 `kubelens-mcp` 复用边界
+- 桌面应用可打开完整 `Connection`（discovery、informer 池、watch）。
+- **`kubelens-mcp` 必须继续使用 `kube.NewTypedClient`**：轻量 clientset，**不做**集群级 CRD discovery，也**不**开 watch 流。重构 `internal/kube` 时不得把 MCP 逼上 GUI 的 connect 路径。
+- MCP 可通过 `store` **只读**读取 Kubelens `config.json`（如 kubeconfig 路径 / 上次 context），禁止调用 `Store.Save` 或改写用户设置。
 
 ---
 
@@ -98,7 +104,8 @@ Kubelens 是对标 Lens / OpenLens 的跨平台 Kubernetes 桌面客户端。去
 
 ### 7.1 连接与多集群生命周期
 - 通过 `clientcmd` 读取 `KUBECONFIG` 或 `~/.kube/config`，支持目录扫描与单集群 `InsecureSkipTLS` / `ProxyURL`。
-- **单活连接**：切换 context 时关闭旧连接（停 watch、回收 socket），不跨集群常驻缓存多个集群的 informer。
+- **单活连接（产品决策）**：切换 context 时关闭旧连接（停 watch、回收 socket），不跨集群常驻缓存多个集群的 informer。这是防止 socket/goroutine 泄漏、以及闲置集群静默弹出 exec 认证的主防线。
+- **近季路线图**：在打包信任链（真代码签名、更新源、macOS/Linux 实机验证）落地之前，**不做**后台多集群探活或第二套 live informer 缓存。若将来做探活，也只能停留在 version/health，不得走全量 watch 路径。
 - **独立 `http.Transport` 与 HTTP/1.1**：每个连接自建一个 `http.Transport` 供 typed / dynamic / discovery 共用（绕开 `client-go` 无上限的全局 `tlsCache`）。刻意**关闭 `ForceAttemptHTTP2`**：HTTP/2 下取消 watch 只关闭单条 stream，导致 `CloseIdleConnections` 无法释放连接（实测会残留 socket 与 `readLoop` goroutine）；HTTP/1.1 下切换 10 个 context 后 goroutine 维持 `14→14` 无泄漏。
 - **命名空间隔离**：切到缺少某标签所看命名空间的集群时，自动将其回退到 `All namespaces`（`dropForeignNamespaces`）。
 

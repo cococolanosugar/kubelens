@@ -74,8 +74,8 @@ Kubelens 是基于 Go + **mygo 原生 UI** 构建的跨平台 Kubernetes 桌面�
 main.go            入口：创建窗口、启动数据面
 cmd/kubelens-mcp/  独立 stdio MCP CLI（仅 Deployment 查看与改镜像，零 UI/mygo 依赖）
 internal/shell/    唯一允许 import mygo 根包的层（窗口、菜单、托盘、对话框、更新器、自检）
-internal/app/      根状态、路由、页面视图（仅使用 ui）
-internal/kube/     纯 K8s 数据层：kubeconfig、informer 池、日志/exec/端口转发/apply/合并
+internal/app/      根状态、路由、页面视图（使用 mygo/ui 与插件；不用根包 mygo）
+internal/kube/     纯 K8s 数据层：kubeconfig、informer 池、日志/exec/端口转发/apply/合并；MCP 用 NewTypedClient
 internal/model/    纯数据结构（Row、Schema、Detail 等），零 UI 依赖
 internal/store/    本地 JSON 持久化（config.json）
 internal/helm/     Helm CLI 封装
@@ -85,8 +85,10 @@ internal/crashlog/ 错误日志与帧级崩溃报告
 
 规则：
 - `internal/kube`、`internal/model`、`internal/store`、`internal/helm`、`internal/metrics` **不得** import `mygo` 或 `ui`。
-- `internal/app` 只能通过 `internal/shell` 访问窗口/系统级能力。
+- `internal/app` 可以使用 `mygo/ui`（以及 editor/chart/terminal 插件）；窗口/系统级能力只能经 `internal/shell`。
 - 跨层传递统一用 `internal/model` 结构体。
+- **`cmd/kubelens-mcp` 复用红线**：保持 `kube.NewTypedClient`（不做 CRD discovery / watch 池）；对 `store` **只读**；重构 `kube` 时不要把 MCP 接到 GUI 的 `Connection` dial 路径。
+- **`internal/app` 域落点**：新 UI/功能落到对应域文件旁（`hotbar_*.go`、`helm_*.go`、dock/logs/terminal/forward、catalog/gateway/dra、edit/yaml/merge…）。不要继续把无关字段与 flush 分支堆进单体 `state.go` / 单一 `flush()`——优先域助手（如 `flushHelm`），并保住 `view_state` / `split` 的分屏交换契约。
 
 ---
 
@@ -152,8 +154,9 @@ internal/crashlog/ 错误日志与帧级崩溃报告
 - `bootstrap` 生成的 `.agents/skills/`（`mygo-maintenance`、`mygo-native-modules`）包含内部细节。
 - **升级步骤**：
   1. 修改 `go.mod` 中的 `mygo` 版本（必要时同步 `mise.toml` 与 `go.mod` 的 Go 版本）。
-  2. 尽量只在 `internal/shell` 适配框架变更。
+  2. 在 `internal/shell` 适配**根包** `mygo`，并在 `internal/app` 适配 **`mygo/ui` 等**调用点变化；不要假设「只改 shell」。
   3. 跑通 `just ci` 并手工验证表格滚动、YAML 编辑器与终端输入，随后更新 `DESIGN.md` 与本文 §2。
+  4. 仅当真实升级迫使重复机械改动时，再抽薄封装——不要提前做。
 
 ---
 

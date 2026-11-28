@@ -34,7 +34,7 @@ Kubelens is a cross-platform Kubernetes desktop client modeled after Lens / Open
 
 - **Framework**: `github.com/egoist/mygo` **v0.10.0** (pure Go, no cgo; Metal / Direct3D 11 / OpenGL native rendering). Kubelens uses only the native UI side.
 - **Why native UI over WebView + React**: Kubernetes tools are data- and text-dense. Removing the WebView eliminates per-frame JSON serialization overhead on large tables, cuts idle RAM (no ~150+ MB browser renderer process), removes Node/Vite tooling, and leverages built-in `ui.Table`, `ui/editor`, `ui/editor.DiffView`, `ui/chart`, and `plugins/terminal`.
-- **Tradeoff**: `mygo` is `0.x` and pinned to `v0.10.0`. Framework calls are isolated in `internal/shell` so future upgrades do not leak into business pages.
+- **Tradeoff**: `mygo` is `0.x` and pinned to `v0.10.0`. **Root** `mygo` (window, tray, updater, native desktop APIs) is confined to `internal/shell`. **`internal/app` legitimately depends on `mygo/ui`** (and editor/chart/terminal plugins) because pages are immediate-mode UI. Upgrading `mygo` therefore touches `shell` **and** `app` UI call sites—not `shell` alone. Do not invent a premature `uikit` wrapper until a real upgrade forces breakage.
 
 ---
 
@@ -74,14 +74,20 @@ Kubelens is a cross-platform Kubernetes desktop client modeled after Lens / Open
 | Package | Responsibility |
 |---|---|
 | `main.go` | Startup, selftest CLI dispatch, window bootstrap |
-| `internal/shell/` | Only package importing root `mygo`: window lifecycle, menus, tray, file dialogs, theme sync, updater, selftests |
-| `internal/app/` | `State`, routing/tabs/split panes, Hotbar, command palette, all UI pages & headless `ui.Tester` tests |
-| `internal/kube/` | Pure K8s layer: kubeconfig loading, `Connection`, LRU watch pool, typed kinds, dynamic CRD discovery, logs, SPDY exec/attach, port-forward, SSA & 3-way merge |
+| `cmd/kubelens-mcp/` | Standalone stdio MCP CLI; **zero** `mygo`/`ui`; reuses `kube` (+ read-only `store`) via the light path below |
+| `internal/shell/` | **Only** package importing **root** `mygo`: window lifecycle, menus, tray, file dialogs, theme sync, updater, selftests |
+| `internal/app/` | `State`, routing/tabs/split panes, Hotbar, command palette, all UI pages & headless `ui.Tester` tests; **uses `mygo/ui`** |
+| `internal/kube/` | Pure K8s layer: kubeconfig loading, `Connection`, LRU watch pool, typed kinds, dynamic CRD discovery, logs, SPDY exec/attach, port-forward, SSA & 3-way merge; also `NewTypedClient` for MCP |
 | `internal/model/` | Pure display structs (`Row`, `Schema`, `Detail`, `Link`) |
 | `internal/store/` | Async atomic JSON persistence (`config.json`) |
 | `internal/helm/` | Subprocess `helm` CLI runner (`-o json`) |
 | `internal/metrics/` | Direct HTTP `/api/v1/query_range` Prometheus client |
 | `internal/crashlog/` | Rotating `kubelens.log` + frame-panic `crash-<ts>.log` |
+
+### 5.1 GUI vs `kubelens-mcp` reuse boundary
+- The desktop app may open a full `Connection` (discovery, informer pool, watches).
+- **`kubelens-mcp` must keep using `kube.NewTypedClient`**: a lightweight clientset **without** cluster-wide CRD discovery or watch streams. Refactors of `internal/kube` must not force MCP onto the GUI connect path.
+- MCP may read Kubelens `config.json` through `store` **read-only** (preferences such as kubeconfig paths / last context). It must never call `Store.Save` or otherwise mutate user settings.
 
 ---
 
@@ -98,7 +104,8 @@ Kubelens is a cross-platform Kubernetes desktop client modeled after Lens / Open
 
 ### 7.1 Connections & Multi-Cluster Lifecycle
 - Reads `KUBECONFIG` paths or `~/.kube/config` via `clientcmd`, plus optional directory scanning and per-cluster `InsecureSkipTLS` / `ProxyURL`.
-- **Single active connection**: Switching contexts closes the previous connection (stops watches, closes idle HTTP sockets) rather than caching live informers across 10+ clusters.
+- **Single active connection (product decision)**: Switching contexts closes the previous connection (stops watches, closes idle HTTP sockets) rather than caching live informers across 10+ clusters. This is the primary defense against socket/goroutine leaks and against silent exec-auth prompts from idle clusters.
+- **Near-term roadmap**: do **not** add background multi-cluster health probes or secondary live informer caches until packaging trust (real codesign, update feed, macOS/Linux verification) is solid. If probing is ever added, it must stay off the full watch path (version/health only).
 - **Per-connection `http.Transport` with HTTP/1.1**: Each connection owns one `http.Transport` shared by typed, dynamic, and discovery clients (avoiding `client-go`'s unbounded global `tlsCache`). `ForceAttemptHTTP2` is intentionally **disabled**: under HTTP/2, watch cancellation only closes a stream and `CloseIdleConnections` leaves sockets/readLoops hanging; HTTP/1.1 cleanly returns sockets on context switch (`goroutine 14→14` across 10 switches).
 - **Namespace isolation**: Switching to a cluster that lacks a tab's saved namespace resets that tab to `All namespaces` (`dropForeignNamespaces`).
 

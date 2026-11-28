@@ -201,7 +201,7 @@ type DetailContribution struct {
 
 | PR | 内容 | 预估 |
 |---|---|---|
-| PR0 | DESIGN/AGENTS：纠正 `mygo/ui` 口径、单活跃连接定位、**MCP 复用红线**；对照最新 main 去重已写内容 | 小 |
+| PR0 | DESIGN/AGENTS：纠正 `mygo/ui` 口径、单活跃连接定位、**MCP 复用红线**；对照最新 main 去重已写内容 | 小 · **已执行** |
 | PR1 | `State` 分区 + **按域拆 `flush*`** + Hotbar/Catalog 收敛；**不破坏** `view_state` / `split` 交换契约 | 中 |
 | PR2 | Dock / Helm / Edit 文件与状态块收敛；`state.go` 目标可导航（约 ≤1200 行） | 中 |
 | PR3 | `GroupOrder` / `KindCapabilities` 元数据注册表 + **Applications** 收敛（消掉分散 `if`） | 中 |
