@@ -5,8 +5,9 @@
 #   WINDOWS_CODESIGN_PFX_BASE64  — base64 of the .pfx bytes
 #   WINDOWS_CODESIGN_PASSWORD    — PFX password (also written to password.txt)
 #
-# When either secret is missing, this script is a no-op and build-signed.ps1
-# falls back to tools/new-signing-cert.ps1.
+# When both secrets are missing, this script is a no-op and build-signed.ps1
+# falls back to tools/new-signing-cert.ps1. If only one is set, fail loudly so
+# CI does not silently ship a self-signed installer.
 [CmdletBinding()]
 param()
 
@@ -16,9 +17,14 @@ if (-not $here) { $here = Split-Path -Parent (Resolve-Path -LiteralPath $PSComma
 $repo = Split-Path -Parent $here
 Set-Location $repo
 
-if (-not $env:WINDOWS_CODESIGN_PFX_BASE64 -or -not $env:WINDOWS_CODESIGN_PASSWORD) {
-    Write-Host 'WINDOWS_CODESIGN_PFX_BASE64 / WINDOWS_CODESIGN_PASSWORD not both set; self-signed cert will be used'
+$hasPfx = [bool]$env:WINDOWS_CODESIGN_PFX_BASE64
+$hasPassword = [bool]$env:WINDOWS_CODESIGN_PASSWORD
+if (-not $hasPfx -and -not $hasPassword) {
+    Write-Host 'WINDOWS_CODESIGN_PFX_BASE64 / WINDOWS_CODESIGN_PASSWORD not set; self-signed cert will be used'
     return
+}
+if ($hasPfx -xor $hasPassword) {
+    throw 'set both WINDOWS_CODESIGN_PFX_BASE64 and WINDOWS_CODESIGN_PASSWORD, or neither (partial config refuses to fall back to self-signed)'
 }
 
 $signing = Join-Path $repo 'build\signing'
