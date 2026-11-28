@@ -1,7 +1,7 @@
 {
   "name": "Kubelens",
   "identifier": "com.example.kubelens",
-  "version": "1.11.2",
+  "version": "0.0.1",
   "out": "build",
   "updates": {
     "publicKey": "AQcpugylHpyJUh30mrrpKTrO1y/KKIkkMyYaUk0OCdU=",
