@@ -19,6 +19,7 @@ var (
 	iconConfig     = ui.MustParseSVG([]byte(`<svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><line x1="2" y1="4.5" x2="14" y2="4.5"/><line x1="2" y1="11.5" x2="14" y2="11.5"/><circle cx="5.5" cy="4.5" r="1.5" fill="currentColor"/><circle cx="10.5" cy="11.5" r="1.5" fill="currentColor"/></svg>`))
 	iconNetwork    = ui.MustParseSVG([]byte(`<svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="3" r="1.5"/><circle cx="3.5" cy="12.5" r="1.5"/><circle cx="12.5" cy="12.5" r="1.5"/><path d="M8 4.5v3M8 7.5l-3.5 3.8M8 7.5l3.5 3.8"/></svg>`))
 	iconStorage    = ui.MustParseSVG([]byte(`<svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.4"><ellipse cx="8" cy="4" rx="5.5" ry="2"/><path d="M2.5 4v8c0 1.1 2.5 2 5.5 2s5.5-.9 5.5-2V4"/><path d="M2.5 8c0 1.1 2.5 2 5.5 2s5.5-.9 5.5-2"/></svg>`))
+	iconDevices    = ui.MustParseSVG([]byte(`<svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><rect x="4.2" y="4.2" width="7.6" height="7.6" rx="1.2"/><path d="M6.4 4.2V2.2M9.6 4.2V2.2M6.4 13.8V11.8M9.6 13.8V11.8M4.2 6.4H2.2M4.2 9.6H2.2M13.8 6.4H11.8M13.8 9.6H11.8"/></svg>`))
 	iconNamespaces = ui.MustParseSVG([]byte(`<svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M2 5.5L8 2l6 3.5-6 3.5L2 5.5z"/><path d="M2 9l6 3.5L14 9"/><path d="M2 12l6 3.2L14 12"/></svg>`))
 	iconEvents     = ui.MustParseSVG([]byte(`<svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="5.8"/><polyline points="8,4.8 8,8 10.6,9.5"/></svg>`))
 	iconHelm       = ui.MustParseSVG([]byte(`<svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><circle cx="8" cy="8" r="4.5"/><circle cx="8" cy="8" r="1.5"/><line x1="8" y1="1.5" x2="8" y2="14.5"/><line x1="1.5" y1="8" x2="14.5" y2="8"/></svg>`))
@@ -46,6 +47,8 @@ func catalogGroupIcon(group string) *ui.SVG {
 		return iconNetwork
 	case kube.GroupStorage:
 		return iconStorage
+	case kube.GroupDeviceResources:
+		return iconDevices
 	case "Helm":
 		return iconHelm
 	case kube.GroupAccess:

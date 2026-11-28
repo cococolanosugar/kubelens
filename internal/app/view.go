@@ -288,8 +288,9 @@ func (s *State) sidebar(c *ui.Context) {
 // catalog lists the cluster navigation items in Lens 2024 order: direct
 // top-level items (Overview, Applications, Cluster metrics, Nodes at top;
 // Namespaces, Events below Storage), collapsible sections (Workloads, Config,
-// Network, Gateway API when the cluster serves it, Storage, Helm, Access
-// Control), and discovered CRD API groups under Custom Resources.
+// Network, Gateway API when the cluster serves it, Storage, Device Resources
+// when the cluster serves stable DRA, Helm, Access Control), and discovered
+// CRD API groups under Custom Resources.
 func (s *State) catalog(c *ui.Context) {
 	t := c.Theme()
 	q := strings.ToLower(strings.TrimSpace(s.catalogQuery))
@@ -989,6 +990,11 @@ func (s *State) cell(c *ui.Context, row int, key string) {
 func (s *State) cellContent(c *ui.Context, row int, key string) {
 	value := s.shown[row].Value(key)
 	switch key {
+	case model.KeyDeviceHealth:
+		if value == "" {
+			return
+		}
+		ui.Text(c, value).FontSize(12).TextColor(c.Theme().Warning).SingleLine().Tooltip(value)
 	case model.KeyStatus:
 		t := c.Theme()
 		bg, fg := statusPillColors(t, value)
@@ -1285,6 +1291,15 @@ func (s *State) overview(c *ui.Context) {
 				for _, vol := range detail.Volumes {
 					s.detailVolumeRow(c, detail.Namespace, vol)
 				}
+			}
+
+			s.detailPodClaims(c)
+			s.detailNodeDevices(c)
+			if detail.Kind == "ResourceClaim" {
+				s.detailDRADevices(c, "ALLOCATION", detail.DRADevices)
+			}
+			if detail.Kind == "ResourceSlice" {
+				s.detailDRADevices(c, "DEVICES", detail.DRADevices)
 			}
 
 			if len(detail.Conditions) > 0 {
@@ -1623,6 +1638,9 @@ func statusColor(t *ui.Theme, status string) ui.Color {
 	case "Idle", "Suspended", "Unknown", "ClusterIP", "NodePort", "LoadBalancer", "ExternalName",
 		"Opaque", "Retain", "Delete", "Immediate", "WaitForFirstConsumer", "":
 		return t.TextMuted
+	}
+	if strings.HasPrefix(status, "Allocated") {
+		return t.Success
 	}
 	if strings.Contains(status, "/") {
 		// Secret types (kubernetes.io/tls, kubernetes.io/service-account-token)

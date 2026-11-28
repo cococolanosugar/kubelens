@@ -78,8 +78,17 @@ type viewState struct {
 	serviceRoutesFor  string
 	serviceRoutes     []kube.ServiceRoute
 	serviceRoutesErr  string
-	detailPodsFor     string
-	detailPods        []model.Row
+	// Device Resources the detail panel asked for: a pod's claim states, or
+	// the devices a node publishes. draKey is the object the request is for.
+	draReq         int
+	draBusy        bool
+	draKey         string
+	draErr         string
+	podClaimState  map[string]string
+	nodeDevices    []model.DRADevice
+	nodeDevicesFor string
+	detailPodsFor  string
+	detailPods     []model.Row
 
 	// The events page's own filters: the type and the reason shown, each
 	// "all" until chosen, and the reason menu the rows fill.
@@ -172,6 +181,13 @@ func (v *viewState) clearRows() {
 	v.serviceRoutesFor = ""
 	v.serviceRoutes = nil
 	v.serviceRoutesErr = ""
+	v.draReq++
+	v.draBusy = false
+	v.draKey = ""
+	v.draErr = ""
+	v.podClaimState = nil
+	v.nodeDevices = nil
+	v.nodeDevicesFor = ""
 	v.apps, v.appsListed, v.appsNS, v.appsHelmSig, v.appDetailSig = nil, false, "", "", ""
 }
 

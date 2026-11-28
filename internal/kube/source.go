@@ -49,6 +49,18 @@ func (p *resourceSource) put(obj any) {
 	p.changed = true
 }
 
+// touch marks the source changed so the next frame rebuilds its rows. The
+// objects are unchanged: a Resource Slice's Allocated count is read from
+// ResourceClaims, which are not this watch.
+func (p *resourceSource) touch() {
+	if p == nil {
+		return
+	}
+	p.mu.Lock()
+	p.changed = true
+	p.mu.Unlock()
+}
+
 func (p *resourceSource) drop(obj any) {
 	key, ok := objectKey(obj)
 	if !ok {

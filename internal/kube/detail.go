@@ -178,6 +178,7 @@ func podDetail(obj any) model.Detail {
 		})
 	}
 	detail.Volumes = podVolumes(pod)
+	detail.PodClaims = podResourceClaims(pod)
 	for _, v := range detail.Volumes {
 		switch v.Kind {
 		case "PersistentVolumeClaim":
