@@ -128,7 +128,7 @@ jobs:
   build-macos:
     name: Build macOS
     needs: gate
-    runs-on: macos-14
+    runs-on: macos-latest
     # Soft until Developer ID signing + notarization are wired; gate still required.
     continue-on-error: true
     steps:
