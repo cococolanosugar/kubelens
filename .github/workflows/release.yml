@@ -6,15 +6,15 @@
 # What it does:
 #   1) gate          — verify tag == mygo.json version, then `make ci` (fmt / vet / test)
 #   2) build-windows — signed NSIS installer via tools/build-signed.ps1
-#   3) build-macos   — universal .dmg (ad-hoc signed unless Developer ID / notarize are wired)
-#   4) build-linux   — .deb, .rpm, and .tar.gz via `mygo build`
-#   5) release       — draft GitHub Release + SHA256SUMS.txt + uploaded installers/archives
+#   3) build-macos   — universal .dmg (notarize when Apple secrets are set)
+#   4) build-linux   — .deb (primary), .rpm, .tar.gz via `mygo build`
+#   5) build-mcp     — kubelens-mcp stdio CLI for linux/windows/darwin
+#   6) release       — draft GitHub Release + SHA256SUMS.txt + uploaded artifacts
 #
-# Optional repository secrets:
-#   - MYGO_UPDATER_PRIVATE_KEY: contents of build/signing/mygo-update.key so update
-#     archives and update-<platform>.json manifests are signed for auto-updates.
-#     When unset, CI strips updates.privateKey from its local mygo.json copy so
-#     installers and archives still build without failing on a missing key file.
+# Secrets (see docs/RELEASE.md): MYGO_UPDATER_PRIVATE_KEY, optional
+# WINDOWS_CODESIGN_*, optional APPLE_* for notarization.
+# When MYGO_UPDATER_PRIVATE_KEY is set, CI writes build/signing/mygo-update.key
+# before mygo build. When unset, CI strips updates.privateKey from mygo.json.
 #
 # Manual dry-run: Actions -> Release -> Run workflow (no tag; builds and uploads
 # workflow artifacts, skips creating a GitHub Release).
@@ -78,23 +78,21 @@ jobs:
           install: true
           cache: true
 
-      - name: Prepare CI update signing config
+      - name: Prepare update signing key
         shell: pwsh
         env:
           MYGO_UPDATER_PRIVATE_KEY: ${{ secrets.MYGO_UPDATER_PRIVATE_KEY }}
-        run: |
-          if (-not $env:MYGO_UPDATER_PRIVATE_KEY -and -not (Test-Path 'build/signing/mygo-update.key')) {
-            Write-Host 'MYGO_UPDATER_PRIVATE_KEY secret not set; building without signed update archive'
-            $cfg = Get-Content mygo.json -Raw | ConvertFrom-Json
-            if ($cfg.updates -and $cfg.updates.PSObject.Properties['privateKey']) {
-              $cfg.updates.PSObject.Properties.Remove('privateKey')
-              $cfg | ConvertTo-Json -Depth 10 | Set-Content mygo.json -Encoding UTF8
-            }
-          }
+        run: pwsh -NoProfile -File tools/ci-prepare-update-key.ps1
 
-      # build-signed.ps1 will mint a local self-signed cert under build/signing/
-      # when none exists. For a real publisher, drop the pfx + password into
-      # repository secrets and copy them into build/signing/ before this step.
+      - name: Prepare Windows codesign cert
+        shell: pwsh
+        env:
+          WINDOWS_CODESIGN_PFX_BASE64: ${{ secrets.WINDOWS_CODESIGN_PFX_BASE64 }}
+          WINDOWS_CODESIGN_PASSWORD: ${{ secrets.WINDOWS_CODESIGN_PASSWORD }}
+        run: pwsh -NoProfile -File tools/ci-prepare-windows-codesign.ps1
+
+      # build-signed.ps1 mints a self-signed cert when no publisher PFX was
+      # prepared above. Prefer WINDOWS_CODESIGN_* secrets for public builds.
       - name: Build signed Windows installer
         shell: pwsh
         env:
@@ -143,15 +141,12 @@ jobs:
           install: true
           cache: true
 
-      - name: Prepare CI update signing config
+      - name: Prepare update signing key
         env:
           MYGO_UPDATER_PRIVATE_KEY: ${{ secrets.MYGO_UPDATER_PRIVATE_KEY }}
         run: |
-          if [ -z "${MYGO_UPDATER_PRIVATE_KEY:-}" ] && [ ! -f build/signing/mygo-update.key ]; then
-            echo "MYGO_UPDATER_PRIVATE_KEY secret not set; building without signed update archive"
-            jq 'if .updates then del(.updates.privateKey) else . end' mygo.json > mygo.json.tmp
-            mv mygo.json.tmp mygo.json
-          fi
+          chmod +x tools/ci-prepare-update-key.sh
+          tools/ci-prepare-update-key.sh
 
       - name: Build macOS app (mygo)
         env:
@@ -173,7 +168,18 @@ jobs:
             echo "no macOS artifacts collected" >&2
             exit 1
           fi
-          # TODO: Developer ID codesign + notarytool submit/staple
+
+      - name: Codesign and notarize (optional)
+        env:
+          APPLE_CERTIFICATE_BASE64: ${{ secrets.APPLE_CERTIFICATE_BASE64 }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          chmod +x tools/ci-macos-notarize.sh
+          tools/ci-macos-notarize.sh
 
       - uses: actions/upload-artifact@v4
         with:
@@ -195,15 +201,12 @@ jobs:
           install: true
           cache: true
 
-      - name: Prepare CI update signing config
+      - name: Prepare update signing key
         env:
           MYGO_UPDATER_PRIVATE_KEY: ${{ secrets.MYGO_UPDATER_PRIVATE_KEY }}
         run: |
-          if [ -z "${MYGO_UPDATER_PRIVATE_KEY:-}" ] && [ ! -f build/signing/mygo-update.key ]; then
-            echo "MYGO_UPDATER_PRIVATE_KEY secret not set; building without signed update archive"
-            jq 'if .updates then del(.updates.privateKey) else . end' mygo.json > mygo.json.tmp
-            mv mygo.json.tmp mygo.json
-          fi
+          chmod +x tools/ci-prepare-update-key.sh
+          tools/ci-prepare-update-key.sh
 
       - name: Build Linux app (mygo)
         env:
@@ -218,6 +221,9 @@ jobs:
             echo "no Linux artifacts collected" >&2
             exit 1
           fi
+          if [ -z "$(find dist/linux -maxdepth 1 -type f -name '*.deb')" ]; then
+            echo "::warning::no .deb produced; Linux primary package missing"
+          fi
 
       - uses: actions/upload-artifact@v4
         with:
@@ -226,9 +232,56 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+  build-mcp:
+    name: Build kubelens-mcp
+    needs: gate
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - goos: linux
+            goarch: amd64
+          - goos: linux
+            goarch: arm64
+          - goos: windows
+            goarch: amd64
+          - goos: darwin
+            goarch: amd64
+          - goos: darwin
+            goarch: arm64
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: jdx/mise-action@v2
+        with:
+          install: true
+          cache: true
+
+      - name: Cross-compile kubelens-mcp
+        env:
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+          CGO_ENABLED: "0"
+        run: |
+          mkdir -p dist/mcp
+          ext=""
+          if [ "$GOOS" = windows ]; then ext=".exe"; fi
+          out="dist/mcp/kubelens-mcp-${GOOS}-${GOARCH}${ext}"
+          mise exec -- go build -trimpath -ldflags "-s -w" -o "$out" ./cmd/kubelens-mcp
+          ls -la dist/mcp
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mcp-${{ matrix.goos }}-${{ matrix.goarch }}
+          path: dist/mcp/*
+          if-no-files-found: error
+          retention-days: 14
+
   release:
     name: Draft GitHub Release
-    needs: [gate, build-windows, build-macos, build-linux]
+    needs: [gate, build-windows, build-macos, build-linux, build-mcp]
     if: >-
       always() &&
       !cancelled() &&
@@ -279,11 +332,12 @@ jobs:
           body: |
             ## Kubelens ${{ github.ref_name }}
 
-            Draft release created by `.github/workflows/release.yml`.
+            Draft release created by `.github/workflows/release.yml` (see `docs/RELEASE.md`).
 
-            - **Windows**: signed NSIS installer from `tools/build-signed.ps1` (CI self-signed unless real cert secrets are wired).
-            - **macOS**: universal `.dmg` (ad-hoc signed — notarization still TODO).
-            - **Linux**: `.deb`, `.rpm`, and `.tar.gz` packages from `mygo build`.
+            - **Windows**: signed NSIS installer (`WINDOWS_CODESIGN_*` when set; otherwise CI self-signed).
+            - **macOS**: universal `.dmg` (notarized when `APPLE_*` secrets are set; otherwise ad-hoc).
+            - **Linux**: prefer `.deb`; also `.rpm` / `.tar.gz` when mygo emits them.
+            - **MCP**: `kubelens-mcp-<os>-<arch>` stdio CLI binaries.
             - Checksums: see `SHA256SUMS.txt`.
 
             Review the auto-generated notes below, edit if needed, then publish.

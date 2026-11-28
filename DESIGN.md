@@ -180,6 +180,6 @@ Key memory rules:
 
 ## 11. Packaging, Signing & Auto-Updates
 
-- **Code signing**: `tools/new-signing-cert.ps1` mints a self-signed cert in `build/signing/`; `tools/build-signed.ps1` signs `Kubelens.exe`, `ghostty-vt.dll`, installer, and uninstaller (`NSIS ≥ 3.08`), verifying thumbprints via `Get-AuthenticodeSignature`.
-- **Auto-updates**: `mygo` Ed25519 signed archives (`build/signing/mygo-update.key` + `updates.publicKey`). `internal/shell/update.go` wraps `mygo.Updater` and supports `KUBELENS_UPDATE_URL` overrides (`tools/feedserver` + `tools/verify-update.ps1` including `-ExpectFailure`).
+- **Code signing**: `tools/new-signing-cert.ps1` mints a self-signed cert in `build/signing/`; `tools/build-signed.ps1` signs `Kubelens.exe`, `ghostty-vt.dll`, installer, and uninstaller (`NSIS ≥ 3.08`), verifying thumbprints via `Get-AuthenticodeSignature`. CI can inject a real Authenticode PFX via `WINDOWS_CODESIGN_*` secrets (`tools/ci-prepare-windows-codesign.ps1`).
+- **Auto-updates**: `mygo` Ed25519 signed archives (`build/signing/mygo-update.key` + `updates.publicKey`). CI materializes the key from `MYGO_UPDATER_PRIVATE_KEY` (`tools/ci-prepare-update-key.*`). `updates.url` in `mygo.json` is a placeholder until a live feed is configured — see [docs/RELEASE.md](docs/RELEASE.md). `internal/shell/update.go` wraps `mygo.Updater` and supports `KUBELENS_UPDATE_URL` overrides (`tools/feedserver` + `tools/verify-update.ps1` including `-ExpectFailure`).
 - **Selftests**: Windowed Windows builds have no stdout, so `KUBELENS_SELFTEST={ghostty,exec,version,update}` writes results to `KUBELENS_SELFTEST_OUT` and exits with status codes (`tools/verify-install.ps1`).

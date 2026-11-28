@@ -7,7 +7,7 @@ A fast, Lens-style Kubernetes desktop client built with Go and [mygo](https://gi
 ## Install & Run
 
 - **Windows**: Run `kubelens-setup-<version>-amd64.exe` (installs `Kubelens.exe` + `ghostty-vt.dll` to `%LOCALAPPDATA%\Programs\Kubelens`). Self-signed builds require importing `build\signing\kubelens-codesign.cer` into Trusted Root CAs (or clicking **More info → Run anyway**). Keep `ghostty-vt.dll` next to `Kubelens.exe` for portable runs.
-- **macOS / Linux**: `.github/workflows/release.yml` builds universal `.dmg` and `.deb` / `.rpm` / `.tar.gz` artifacts (macOS notarization and Linux hardware verification pending).
+- **macOS / Linux**: `.github/workflows/release.yml` builds universal `.dmg` and Linux packages (**.deb** primary, plus `.rpm` / `.tar.gz`). macOS notarization and Windows publisher signing activate when repository secrets are set — see [docs/RELEASE.md](docs/RELEASE.md).
 - **Requirements**: A valid `kubeconfig` (`~/.kube/config`, `KUBECONFIG`, or Settings). Optional: `helm` CLI (`3.x`) for Helm views, Prometheus URL for Metrics charts.
 - **First run**: Pick a context on the Welcome screen (`Start` / `Skip`). Closing the window minimizes to the system tray (`Ctrl+Q` or tray **Quit Kubelens** exits).
 
