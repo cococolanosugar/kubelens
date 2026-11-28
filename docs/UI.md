@@ -70,6 +70,7 @@
 ```
 <cluster>
 ├─ Overview
+├─ Applications
 ├─ Cluster metrics
 ├─ Nodes
 ├─ ▸ WORKLOADS       Overview · Pods · Deployments · Daemon Sets · Stateful Sets · Replica Sets · Jobs · Cron Jobs
@@ -114,6 +115,19 @@
 - 告警：最近 20 条 Warning 事件
 - 异常汇总：CrashLoop / Pending / 未就绪工作负载，点击直达列表
 - 资源计数表（对应 Catalog 各类）
+
+### 4.2a Applications（Lens Applications）
+
+侧栏在 **Overview 正下方**、与 Overview 同级，标题 **Applications**。点开是应用实例工作区，不是某一种 Kind 的原始表。
+
+Lens 把「应用」定义成共享推荐标签的一组对象（[Applications view](https://docs.lenshq.io/k8slens/using-lens/applications/)）：一行是一个 **instance**（`app.kubernetes.io/instance`，没有时退回 `app.kubernetes.io/name`）。Helm 安装的 chart 通常把 instance 写成 release 名，并把 `app.kubernetes.io/managed-by` 写成 `Helm`。
+
+- 列：Instance、Namespace、Status、Managed by（Helm / 其它管理器 / Labels）、Version（`app.kubernetes.io/version`）、Health（就绪 Pod 与工作负载）、Age
+- 归入同一实例的对象：Deployments、StatefulSets、DaemonSets、Pods、Services。Jobs、CronJobs、ReplicaSets 在它们的 watch 已经开着时也会归进来。页面只常驻这前五种 watch：池子上限是 6，还要留住窗口上一个 kind，再多开就会每帧反复启停 informer。没有这些标签的对象（只有私有 `app=`）不单独成应用
+- 已经用 Helm 页读过的 release，即使工作负载还没带上标签，也会作为 Helm 实例出现
+- 双击或 Enter 打开详情，列出相关工作负载；点名字跳到该对象。Logs 打开其中第一个 Pod 的日志。应用不是一个 API 对象，所以行菜单和多选都不提供 Delete
+- 空态说明要有 `app.kubernetes.io/instance`。工作负载 list 尚未完成或被拒绝时是解释性空态（加载中 / 权限），不崩
+- 本页不请求 Prometheus。详情里说明健康来自 Pod 与工作负载状态；用量曲线需要在设置里配置 Prometheus。不做 Lens Security Center 的 Violations / 漏洞扫描
 
 ### 4.3 资源列表（核心）
 - 过滤条：命名空间下拉（多选）、名称过滤、Label selector、**列设置**
@@ -312,7 +326,8 @@ Service 详情在目录里至少有一种路由 kind 时多一个 **Routes** 标
 
 | Lens 能力 | Kubelens MVP | 说明 |
 |---|---|---|
-| Catalog 分类导航 | ✅ | 分组导航 + 动态 CR；集群有 Gateway API CRD 时另有 Gateway API 组 |
+| Catalog 分类导航 | ✅ | 分组导航 + 动态 CR；Overview 下有 Applications；集群有 Gateway API CRD 时另有 Gateway API 组 |
+| Applications | ✅ | 按 `app.kubernetes.io/instance` 聚合工作负载（Helm 为 managed-by）；不含 Security Center |
 | **Hotbar**（自定义/彩色/拖拽） | ✅ | 拖拽排序 + `Alt+↑↓`，本地 JSON 配置，按集群区分；图标/颜色/名称与数量徽标未做 |
 | 多标签页 | ✅ | 开/切/关与新标签；拖拽重排与中键关闭已做 |
 | 标签拖出为新窗口 | ✅ | mygo 多窗口原生支持 |

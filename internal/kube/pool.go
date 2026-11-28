@@ -139,6 +139,21 @@ func (c *Connection) Warm(kindName, namespace string) bool {
 	return true
 }
 
+// SyncedOf reports whether the watch for kind in namespace has listed. The
+// Applications page uses it to tell "still listing" from "the credentials
+// cannot list", without treating the window's current watch as that answer.
+func (c *Connection) SyncedOf(kindName, namespace string) bool {
+	kind, ok := c.kindNamed(kindName)
+	if !ok {
+		return false
+	}
+	if kind.ClusterScoped {
+		namespace = ""
+	}
+	w := c.watches[watchKey{kind: kindName, namespace: namespace}]
+	return w != nil && w.informer != nil && w.informer.HasSynced()
+}
+
 // TakeOf returns what a watch the window does not show holds, and whether it
 // changed since the last call: the rows of a split pane's kind, which the pool
 // keeps current without making it the watch the window reads.

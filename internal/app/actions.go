@@ -155,6 +155,10 @@ type actionResult struct {
 
 // askDelete asks before deleting the object the panel shows.
 func (s *State) askDelete() {
+	if s.kind == kindApplications {
+		s.status = "an application is a group of objects, not one to delete"
+		return
+	}
 	detail := s.detail
 	if detail == nil {
 		return
@@ -1154,6 +1158,14 @@ func (s *State) flushActions() {
 func (s *State) actionButtons(c *ui.Context) {
 	detail := s.detail
 	if detail == nil {
+		return
+	}
+	if s.kind == kindApplications {
+		ui.Row(c).Padding(0, 12, 8, 12).Gap(6).AlignItems(ui.Center).Children(func() {
+			if ui.Button(c, s.tr("Logs")).Tooltip("Open logs for a pod in this application").Clicked() {
+				s.openApplicationLogs()
+			}
+		})
 		return
 	}
 	if s.kind == kindHelm {
