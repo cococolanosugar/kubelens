@@ -1,0 +1,42 @@
+# PR / main continuous integration for Kubelens.
+#
+# Runs the same local gate as `make ci` / `just ci` (gofmt, go vet, mygo vet,
+# go test ./...), and confirms the standalone kubelens-mcp CLI still builds.
+
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  GOTOOLCHAIN: auto
+
+jobs:
+  ci:
+    name: fmt / vet / test / mcp build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: jdx/mise-action@v2
+        with:
+          install: true
+          cache: true
+
+      - name: CI checks
+        run: make ci
+
+      - name: Build kubelens-mcp
+        env:
+          CGO_ENABLED: "0"
+        run: mise exec -- go build -o /tmp/kubelens-mcp ./cmd/kubelens-mcp
