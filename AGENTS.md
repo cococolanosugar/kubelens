@@ -52,6 +52,7 @@ Keep `mise.toml` and `go.mod` as the single version source. Changing Go version 
 | Dev hot-restart | `just dev` | `make dev` |
 | Run directly | `just run` | `make run` |
 | Build signed installer (`build/`) | `just build` | `make build` |
+| Build standalone MCP CLI (`build/`) | `just build-mcp` | `make build-mcp` |
 | Tests | `just test` | `make test` |
 | Static checks (`go vet` + `mygo vet`) | `just vet` | `make vet` |
 | Format & tidy | `just fmt` | `make fmt` |
@@ -71,6 +72,7 @@ Keep `mise.toml` and `go.mod` as the single version source. Changing Go version 
 
 ```
 main.go            Entrypoint: create window, start data plane
+cmd/kubelens-mcp/  Standalone stdio MCP CLI (Deployments read + image update; zero UI/mygo deps)
 internal/shell/    ONLY package allowed to import root `mygo` (window, menu, tray, dialogs, updater, selftest)
 internal/app/      Root state, routing, views/pages (uses `ui` only)
 internal/kube/     Pure K8s data layer: kubeconfig, informer pool, logs/exec/port-forward/apply/merge
@@ -158,5 +160,5 @@ Rules:
 
 ## 11. Current State
 
-- Architecture: v0.2 native-first; current app version `1.11.2` (`mygo.json`), VS Code Light/Dark Modern themes (`v1.12`).
+- Architecture: v0.2 native-first; current app version `0.0.1` (`mygo.json`), VS Code Light/Dark Modern themes.
 - Core browser, CRDs, Gateway API, Applications, Tabs & Split Panes, Cluster Hotbar (profiles + badge color/emoji), Detail Drawer + Prometheus Metrics, Dock (Logs / Ghostty Terminal / Attach / Pod+Service Port-Forward), Safe YAML Edit (3-way merge + SSA), Helm CLI integration, Crash logs, Windows code signing, and signed auto-update pipeline are implemented. See [DESIGN.md](DESIGN.md) for architecture details and [docs/ACCEPTANCE.md](docs/ACCEPTANCE.md) for verification evidence.

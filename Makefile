@@ -6,7 +6,7 @@
 SHELL := sh
 .DEFAULT_GOAL := help
 
-.PHONY: help toolchain bootstrap dev run build build-app signing-cert feed doctor test vet fmt fmt-check ci clean
+.PHONY: help toolchain bootstrap dev run build build-app build-mcp signing-cert feed doctor test vet fmt fmt-check ci clean
 
 help: ## 列出所有目标
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-12s %s\n", $$1, $$2}'
@@ -33,6 +33,9 @@ build: ## 构建安装包并签名（产物在 build/）
 
 build-app: ## 只要应用与安装包，不跑 NSIS 安装程序
 	pwsh -NoProfile -File tools/build-signed.ps1 -SkipInstaller
+
+build-mcp: ## 构建独立的 kubelens-mcp CLI（产物在 build/）
+	mkdir -p build && go build -trimpath -ldflags "-s -w" -o build/ ./cmd/kubelens-mcp
 
 signing-cert: ## 生成/查看自签代码签名证书
 	pwsh -NoProfile -File tools/new-signing-cert.ps1

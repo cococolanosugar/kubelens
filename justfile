@@ -45,6 +45,10 @@ build:
 build-app:
     pwsh -NoProfile -File tools/build-signed.ps1 -SkipInstaller
 
+# 构建独立的 kubelens-mcp CLI（stdio MCP，产物在 build/）
+build-mcp:
+    mkdir -p build && go build -trimpath -ldflags "-s -w" -o build/ ./cmd/kubelens-mcp
+
 # 只生成/查看自签代码签名证书（同事要导入的 .cer 也在 build/signing/）
 signing-cert:
     pwsh -NoProfile -File tools/new-signing-cert.ps1

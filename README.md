@@ -44,6 +44,9 @@ mise install     # Go 1.27.4, helm 3.16.4, just 1.57.0
 just dev         # Hot-restart native UI dev mode
 just ci          # gofmt + go vet + mygo vet + go test ./...
 just build       # Signed Windows installer (build/)
+just build-mcp   # Standalone kubelens-mcp stdio MCP CLI (build/)
 ```
+
+**MCP CLI (`kubelens-mcp`)**: Standalone `stdio` MCP server (`--context`, `--kubeconfig`, `--read-only`, `--timeout`) exposing `list_deployments`, `get_deployment`, and `set_deployment_image`. Reads Kubelens `config.json` read-only by default.
 
 Docs: [AGENTS.md](AGENTS.md) · [DESIGN.md](DESIGN.md) · [docs/UI.md](docs/UI.md) · [docs/ACCEPTANCE.md](docs/ACCEPTANCE.md) (中文：[docs/zh-CN/](docs/zh-CN/AGENTS.md))

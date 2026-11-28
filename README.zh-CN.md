@@ -44,6 +44,9 @@ mise install     # 安装 Go 1.27.4、helm 3.16.4、just 1.57.0
 just dev         # 热重启开发模式
 just ci          # gofmt + go vet + mygo vet + go test ./...
 just build       # 构建并签名 Windows 安装包（build/）
+just build-mcp   # 构建独立的 kubelens-mcp stdio MCP CLI（build/）
 ```
+
+**MCP CLI（`kubelens-mcp`）**：独立 `stdio` MCP 服务（支持 `--context`、`--kubeconfig`、`--read-only`、`--timeout`），提供 `list_deployments`、`get_deployment` 与 `set_deployment_image`，默认只读复用 Kubelens `config.json`。
 
 文档：[AGENTS.md](docs/zh-CN/AGENTS.md) · [DESIGN.md](docs/zh-CN/DESIGN.md) · [UI.md](docs/zh-CN/UI.md) · [ACCEPTANCE.md](docs/zh-CN/ACCEPTANCE.md)（English：[AGENTS.md](AGENTS.md)）

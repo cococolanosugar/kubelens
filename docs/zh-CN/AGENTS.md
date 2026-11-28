@@ -52,6 +52,7 @@ Kubelens 是基于 Go + **mygo 原生 UI** 构建的跨平台 Kubernetes 桌面�
 | 热重启开发 | `just dev` | `make dev` |
 | 直接运行 | `just run` | `make run` |
 | 构建签名安装包（→ `build/`） | `just build` | `make build` |
+| 构建独立 MCP CLI（→ `build/`） | `just build-mcp` | `make build-mcp` |
 | 全部测试 | `just test` | `make test` |
 | 静态检查（`go vet` + `mygo vet`） | `just vet` | `make vet` |
 | 格式化并整理依赖 | `just fmt` | `make fmt` |
@@ -71,6 +72,7 @@ Kubelens 是基于 Go + **mygo 原生 UI** 构建的跨平台 Kubernetes 桌面�
 
 ```
 main.go            入口：创建窗口、启动数据面
+cmd/kubelens-mcp/  独立 stdio MCP CLI（仅 Deployment 查看与改镜像，零 UI/mygo 依赖）
 internal/shell/    唯一允许 import mygo 根包的层（窗口、菜单、托盘、对话框、更新器、自检）
 internal/app/      根状态、路由、页面视图（仅使用 ui）
 internal/kube/     纯 K8s 数据层：kubeconfig、informer 池、日志/exec/端口转发/apply/合并
@@ -157,5 +159,5 @@ internal/crashlog/ 错误日志与帧级崩溃报告
 
 ## 11. 当前状态
 
-- 架构为 v0.2 native-first；当前应用版本 `1.11.2`（`mygo.json`），主题为 VS Code Light/Dark Modern（`v1.12`）。
+- 架构为 v0.2 native-first；当前应用版本 `0.0.1`（`mygo.json`），主题为 VS Code Light/Dark Modern。
 - 浏览、CRD、Gateway API、Applications、多标签与分屏、集群 Hotbar（分组与徽标颜色/Emoji）、详情与 Prometheus 指标、Dock（日志/Ghostty 终端/Attach/Pod 与 Service 端口转发）、安全 YAML 编辑（三方合并 + SSA）、Helm CLI、崩溃日志、Windows 代码签名与自更新链路均已实现。详情见 [DESIGN.md](DESIGN.md) 与 [ACCEPTANCE.md](ACCEPTANCE.md)。
