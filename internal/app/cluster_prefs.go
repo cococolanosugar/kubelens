@@ -67,19 +67,19 @@ var clusterBadgeIconChoices = []struct {
 // legacyClusterBadgeIcons maps the previous SVG key names onto emoji so older
 // configs keep a sensible badge after the switch.
 var legacyClusterBadgeIcons = map[string]string{
-	"clusters":    "☸️",
-	"grid":        "☸️",
-	"nodes":       "🖥️",
-	"workloads":   "📦",
-	"network":     "🌐",
-	"storage":     "💾",
-	"helm":        "⚓",
-	"access":      "🛡️",
-	"shield":      "🛡️",
-	"apps":        "📱",
-	"namespaces":  "📂",
-	"events":      "⏱️",
-	"clock":       "⏱️",
+	"clusters":   "☸️",
+	"grid":       "☸️",
+	"nodes":      "🖥️",
+	"workloads":  "📦",
+	"network":    "🌐",
+	"storage":    "💾",
+	"helm":       "⚓",
+	"access":     "🛡️",
+	"shield":     "🛡️",
+	"apps":       "📱",
+	"namespaces": "📂",
+	"events":     "⏱️",
+	"clock":      "⏱️",
 }
 
 // clusterBadgeEmoji returns the emoji to draw for a stored icon preference.
