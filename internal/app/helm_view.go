@@ -93,6 +93,13 @@ func (s *State) upgradePage(c *ui.Context) {
 		FontSize(11).TextColor(t.TextMuted).MaxWidth(720)
 	editor.View(c, &s.upgradeValues).Width(900).Height(260).FillWidth()
 
+	if s.upgradeDiffOpen {
+		ui.Text(c, s.tr("Values diff (left: current release, right: edited)")).FontSize(11).TextColor(t.TextMuted).Padding(6, 0, 0, 0)
+		ui.Box(c).Width(900).Height(200).Children(func() {
+			editor.DiffView(c, &s.upgradeDiff).Fill()
+		})
+	}
+
 	if s.upgradeErr != "" {
 		ui.Text(c, s.upgradeErr).FontSize(11).TextColor(t.Danger).MaxWidth(900)
 	} else if s.upgradePassed {
@@ -107,6 +114,20 @@ func (s *State) upgradePage(c *ui.Context) {
 		}
 		if check.Clicked() {
 			s.checkUpgrade()
+		}
+		diffLabel := "Diff values"
+		if s.upgradeDiffOpen {
+			diffLabel = "Hide diff"
+		}
+		if ui.Button(c, s.tr(diffLabel)).Tooltip(s.tr("Compare edited values against the release's current values")).Clicked() {
+			s.upgradeDiffOpen = !s.upgradeDiffOpen
+			if s.upgradeDiffOpen {
+				s.upgradeDiff = editor.DiffState{
+					Old:    editor.NewBuffer(s.helmValues[s.upgradeTarget.ID()]),
+					New:    editor.NewBuffer(s.upgradeValuesNow()),
+					Layout: editor.DiffSplit,
+				}
+			}
 		}
 		if s.upgradeChecking {
 			ui.Text(c, "rendering…").FontSize(11).TextColor(t.TextMuted)
@@ -229,4 +250,8 @@ func (s *State) rollbackConfirm(c *ui.Context) {
 			s.runRollback(s.historyConfirm)
 		}
 	})
+}
+
+func (s *State) manifestTab(c *ui.Context) {
+	editor.View(c, &s.helmManifestEd).Grow(1).FillWidth()
 }

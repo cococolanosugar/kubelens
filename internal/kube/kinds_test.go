@@ -6,14 +6,18 @@ import (
 	"testing"
 	"time"
 
+	admissionv1 "k8s.io/api/admissionregistration/v1"
 	appsv1 "k8s.io/api/apps/v1"
 	autoscalingv2 "k8s.io/api/autoscaling/v2"
 	batchv1 "k8s.io/api/batch/v1"
+	coordinationv1 "k8s.io/api/coordination/v1"
 	corev1 "k8s.io/api/core/v1"
 	discoveryv1 "k8s.io/api/discovery/v1"
 	networkingv1 "k8s.io/api/networking/v1"
+	nodev1 "k8s.io/api/node/v1"
 	policyv1 "k8s.io/api/policy/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
+	schedulingv1 "k8s.io/api/scheduling/v1"
 	storagev1 "k8s.io/api/storage/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -262,6 +266,39 @@ func testObjects() map[string]any {
 				PodSelector: metav1.LabelSelector{MatchLabels: labels},
 				PolicyTypes: []networkingv1.PolicyType{networkingv1.PolicyTypeIngress},
 			},
+		},
+		KindIngressClasses: &networkingv1.IngressClass{
+			ObjectMeta: metav1.ObjectMeta{Name: "nginx", CreationTimestamp: created},
+			Spec:       networkingv1.IngressClassSpec{Controller: "k8s.io/ingress-nginx"},
+		},
+		KindPriorityClasses: &schedulingv1.PriorityClass{
+			ObjectMeta: metav1.ObjectMeta{Name: "high-priority", CreationTimestamp: created},
+			Value:      100000,
+		},
+		KindRuntimeClasses: &nodev1.RuntimeClass{
+			ObjectMeta: metav1.ObjectMeta{Name: "gvisor", CreationTimestamp: created},
+			Handler:    "runsc",
+		},
+		KindLeases: &coordinationv1.Lease{
+			ObjectMeta: meta("leader-lock"),
+			Spec:       coordinationv1.LeaseSpec{HolderIdentity: ptr("ctrl-0")},
+		},
+		KindMutatingWebhooks: &admissionv1.MutatingWebhookConfiguration{
+			ObjectMeta: metav1.ObjectMeta{Name: "inject-sidecar", CreationTimestamp: created},
+			Webhooks:   []admissionv1.MutatingWebhook{{Name: "sidecar.example.com"}},
+		},
+		KindValidatingWebhooks: &admissionv1.ValidatingWebhookConfiguration{
+			ObjectMeta: metav1.ObjectMeta{Name: "validate-policy", CreationTimestamp: created},
+			Webhooks:   []admissionv1.ValidatingWebhook{{Name: "policy.example.com"}},
+		},
+		KindVolumeAttachments: &storagev1.VolumeAttachment{
+			ObjectMeta: metav1.ObjectMeta{Name: "va-01", CreationTimestamp: created},
+			Spec: storagev1.VolumeAttachmentSpec{
+				Attacher: "ebs.csi.aws.com",
+				NodeName: "worker-1",
+				Source:   storagev1.VolumeAttachmentSource{PersistentVolumeName: ptr("pv-01")},
+			},
+			Status: storagev1.VolumeAttachmentStatus{Attached: true},
 		},
 	}
 }

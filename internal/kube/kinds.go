@@ -94,14 +94,21 @@ const (
 	KindLimitRanges         = "Limit Ranges"
 	KindHPAs                = "Horizontal Pod Autoscalers"
 	KindPDBs                = "Pod Disruption Budgets"
+	KindPriorityClasses     = "Priority Classes"
+	KindRuntimeClasses      = "Runtime Classes"
+	KindLeases              = "Leases"
+	KindMutatingWebhooks    = "Mutating Webhooks"
+	KindValidatingWebhooks  = "Validating Webhooks"
 	KindServices            = "Services"
 	KindEndpoints           = "Endpoints"
 	KindEndpointSlices      = "Endpoint Slices"
 	KindIngresses           = "Ingresses"
+	KindIngressClasses      = "Ingress Classes"
 	KindNetworkPolicies     = "Network Policies"
 	KindPVCs                = "Persistent Volume Claims"
 	KindPVs                 = "Persistent Volumes"
 	KindStorageClasses      = "Storage Classes"
+	KindVolumeAttachments   = "Volume Attachments"
 	KindServiceAccounts     = "Service Accounts"
 	KindClusterRoles        = "Cluster Roles"
 	KindRoles               = "Roles"
@@ -141,6 +148,16 @@ var kinds = []Kind{
 		Watch: watchHPAs, Row: hpaRow, Detail: hpaDetail},
 	{Name: KindPDBs, KindName: "PodDisruptionBudget", Group: GroupConfig, Object: pdbObject(), Resource: pdbGVR,
 		Watch: watchPDBs, Row: pdbRow, Detail: pdbDetail},
+	{Name: KindPriorityClasses, KindName: "PriorityClass", Group: GroupConfig, ClusterScoped: true, Object: priorityClassObject(), Resource: priorityClassGVR,
+		Watch: watchPriorityClasses, Row: priorityClassRow, Detail: priorityClassDetail},
+	{Name: KindRuntimeClasses, KindName: "RuntimeClass", Group: GroupConfig, ClusterScoped: true, Object: runtimeClassObject(), Resource: runtimeClassGVR,
+		Watch: watchRuntimeClasses, Row: runtimeClassRow, Detail: runtimeClassDetail},
+	{Name: KindLeases, KindName: "Lease", Group: GroupConfig, Object: leaseObject(), Resource: leaseGVR,
+		Watch: watchLeases, Row: leaseRow, Detail: leaseDetail},
+	{Name: KindMutatingWebhooks, KindName: "MutatingWebhookConfiguration", Group: GroupConfig, ClusterScoped: true, Object: mutatingWebhookObject(), Resource: mutatingWebhookGVR,
+		Watch: watchMutatingWebhooks, Row: mutatingWebhookRow, Detail: mutatingWebhookDetail},
+	{Name: KindValidatingWebhooks, KindName: "ValidatingWebhookConfiguration", Group: GroupConfig, ClusterScoped: true, Object: validatingWebhookObject(), Resource: validatingWebhookGVR,
+		Watch: watchValidatingWebhooks, Row: validatingWebhookRow, Detail: validatingWebhookDetail},
 
 	{Name: KindServices, KindName: "Service", Group: GroupNetwork, Object: &corev1.Service{}, Resource: corev1.SchemeGroupVersion.WithResource("services"),
 		Watch: watchServices, Row: serviceRow, Detail: serviceDetail},
@@ -150,6 +167,8 @@ var kinds = []Kind{
 		Watch: watchEndpointSlices, Row: endpointSliceRow, Detail: endpointSliceDetail},
 	{Name: KindIngresses, KindName: "Ingress", Group: GroupNetwork, Object: &networkingv1.Ingress{}, Resource: networkingv1.SchemeGroupVersion.WithResource("ingresses"),
 		Watch: watchIngresses, Row: ingressRow, Detail: ingressDetail},
+	{Name: KindIngressClasses, KindName: "IngressClass", Group: GroupNetwork, ClusterScoped: true, Object: ingressClassObject(), Resource: ingressClassGVR,
+		Watch: watchIngressClasses, Row: ingressClassRow, Detail: ingressClassDetail},
 	{Name: KindNetworkPolicies, KindName: "NetworkPolicy", Group: GroupNetwork, Object: &networkingv1.NetworkPolicy{}, Resource: networkingv1.SchemeGroupVersion.WithResource("networkpolicies"),
 		Watch: watchNetworkPolicies, Row: networkPolicyRow, Detail: networkPolicyDetail},
 
@@ -159,6 +178,8 @@ var kinds = []Kind{
 		Watch: watchPVs, Row: pvRow, Detail: pvDetail},
 	{Name: KindStorageClasses, KindName: "StorageClass", Group: GroupStorage, ClusterScoped: true, Object: storageClassObject(), Resource: storageClassGVR,
 		Watch: watchStorageClasses, Row: storageClassRow, Detail: storageClassDetail},
+	{Name: KindVolumeAttachments, KindName: "VolumeAttachment", Group: GroupStorage, ClusterScoped: true, Object: volumeAttachmentObject(), Resource: volumeAttachmentGVR,
+		Watch: watchVolumeAttachments, Row: volumeAttachmentRow, Detail: volumeAttachmentDetail},
 
 	{Name: KindNamespaces, KindName: "Namespace", Group: GroupCluster, ClusterScoped: true, Object: &corev1.Namespace{}, Resource: corev1.SchemeGroupVersion.WithResource("namespaces"),
 		Watch: watchNamespaces, Row: namespaceRow, Detail: namespaceDetail},

@@ -51,6 +51,14 @@ type HelmSource interface {
 	Install(ctx context.Context, o helm.InstallOptions) (helm.Result, error)
 }
 
+// HelmInspectSource provides optional manifest/notes/chart-preview capabilities.
+type HelmInspectSource interface {
+	Manifest(ctx context.Context, namespace, name string) (string, error)
+	Notes(ctx context.Context, namespace, name string) (string, error)
+	ShowValues(ctx context.Context, ref, version string) (string, error)
+	ShowReadme(ctx context.Context, ref, version string) (string, error)
+}
+
 // The command line client answers the interface above.
 var _ HelmSource = (*helm.Client)(nil)
 
@@ -67,6 +75,11 @@ func (s *State) connectHelm(contextName string) {
 	s.helmReady, s.helmListErr = false, ""
 	s.helmReleases, s.helmListedFor, s.helmAt = nil, "", time.Time{}
 	s.helmValues = map[string]string{}
+	s.helmManifests = map[string]string{}
+	s.helmNotes = map[string]string{}
+	if s.helmManifestEd.Buffer != nil {
+		s.helmManifestEd.Buffer.Reset("")
+	}
 	bin, err := helm.Find(s.helmPath)
 	if err != nil {
 		s.helmErr = err.Error()
@@ -121,6 +134,18 @@ func (s *State) askValues(release helm.Release) {
 		s.helmAnswers <- helmAnswer{gen: gen, kind: helmValued, id: release.ID(), values: values, err: err}
 		s.wakeUp()
 	}()
+	if inspect, ok := source.(HelmInspectSource); ok {
+		go func() {
+			manifest, err := inspect.Manifest(ctx, release.Namespace, release.Name)
+			s.helmAnswers <- helmAnswer{gen: gen, kind: helmManifestRead, id: release.ID(), values: manifest, err: err}
+			s.wakeUp()
+		}()
+		go func() {
+			notes, err := inspect.Notes(ctx, release.Namespace, release.Name)
+			s.helmAnswers <- helmAnswer{gen: gen, kind: helmNotesRead, id: release.ID(), values: notes, err: err}
+			s.wakeUp()
+		}()
+	}
 }
 
 // helmAnswer is what the background brought: a list of releases, the values of
@@ -161,6 +186,10 @@ const (
 	helmUpgradeVersionsRead
 	helmInstallChecked
 	helmInstalled
+	helmManifestRead
+	helmNotesRead
+	helmChartValuesRead
+	helmChartReadmeRead
 )
 
 // applyHelmAnswer takes what the background brought for the helm of this window.
@@ -296,7 +325,71 @@ func (s *State) applyHelmAnswer(a helmAnswer) {
 
 	case helmInstalled:
 		s.applyInstalled(a)
+
+	case helmManifestRead:
+		if s.helmManifests == nil {
+			s.helmManifests = map[string]string{}
+		}
+		text := a.values
+		if a.err != nil {
+			text = "# Could not read manifest: " + a.err.Error() + "\n"
+		}
+		s.helmManifests[a.id] = text
+		if s.detailOpen && s.detail != nil && s.detail.Kind == "Helm release" && s.detail.Namespace+"/"+s.detail.Name == a.id {
+			if a.err == nil {
+				s.detail.Links = helmManifestLinks(text)
+			}
+			if s.helmManifestEd.Buffer != nil {
+				s.helmManifestEd.Buffer.Reset(text)
+			}
+		}
+
+	case helmNotesRead:
+		if s.helmNotes == nil {
+			s.helmNotes = map[string]string{}
+		}
+		if a.err == nil {
+			s.helmNotes[a.id] = a.values
+			if s.detailOpen && s.detail != nil && s.detail.Kind == "Helm release" && s.detail.Namespace+"/"+s.detail.Name == a.id {
+				s.detail.ReleaseNotes = a.values
+			}
+		}
+
+	case helmChartValuesRead:
+		s.installPreviewing = false
+		if a.err != nil {
+			s.installErr = a.err.Error()
+			return
+		}
+		if s.installOpen && s.installValues.Buffer != nil {
+			s.installValues.Buffer.Reset(a.values)
+			s.status = "loaded default chart values"
+		}
+
+	case helmChartReadmeRead:
+		s.installPreviewing = false
+		if a.err != nil {
+			s.installErr = a.err.Error()
+			return
+		}
+		if s.installOpen {
+			s.installReadme = a.values
+		}
 	}
+}
+
+func helmManifestLinks(manifest string) []model.Link {
+	resources := helm.ParseManifestResources(manifest)
+	links := make([]model.Link, 0, len(resources))
+	for _, r := range resources {
+		links = append(links, model.Link{
+			Label:     r.Kind,
+			Kind:      r.Kind,
+			Namespace: r.Namespace,
+			Name:      r.Name,
+		})
+	}
+	return links
 }
 
 // flushHelm takes the answers of the helm questions the window asked.
@@ -423,13 +516,23 @@ func (s *State) openHelmDetail() {
 	} else if strings.TrimSpace(values) == "" {
 		values = helmNoValues
 	}
+	manifest := ""
+	if s.helmManifests != nil {
+		manifest = s.helmManifests[release.ID()]
+	}
+	notes := ""
+	if s.helmNotes != nil {
+		notes = s.helmNotes[release.ID()]
+	}
 	detail := model.Detail{
-		Kind:      "Helm release",
-		Namespace: release.Namespace,
-		Name:      release.Name,
-		Status:    release.Status,
-		Age:       helmAge(release.Updated),
-		Created:   release.Updated,
+		Kind:         "Helm release",
+		Namespace:    release.Namespace,
+		Name:         release.Name,
+		Status:       release.Status,
+		Age:          helmAge(release.Updated),
+		Created:      release.Updated,
+		ReleaseNotes: notes,
+		Links:        helmManifestLinks(manifest),
 		Fields: []model.Label{
 			{Name: "Chart", Value: release.Chart},
 			{Name: "Revision", Value: strconv.Itoa(release.Revision)},
@@ -443,6 +546,13 @@ func (s *State) openHelmDetail() {
 	s.detail, s.detailOpen = &detail, true
 	s.detailTab = 0
 	s.yaml.Buffer.Reset(values)
+	if s.helmManifestEd.Buffer != nil {
+		if manifest == "" {
+			s.helmManifestEd.Buffer.Reset("# Reading rendered manifest…\n")
+		} else {
+			s.helmManifestEd.Buffer.Reset(manifest)
+		}
+	}
 }
 
 // helmValuesKnown reports whether the values of a release were read, even if
@@ -483,6 +593,7 @@ func (s *State) openUpgrade(release helm.Release) {
 	}
 	s.upgradeText, s.upgradeErr, s.upgradeChecked, s.upgradeResult = "", "", "", helm.Result{}
 	s.upgradePassed, s.upgradeChecking, s.upgradeBusy = false, false, false
+	s.upgradeDiffOpen = false
 	s.upgradeOpen = true
 	s.loadRepos(false)
 	// A helm whose one repository is already known needs no read to take it.
@@ -493,6 +604,7 @@ func (s *State) openUpgrade(release helm.Release) {
 func (s *State) closeUpgrade() {
 	s.upgradeOpen, s.upgradeChecking, s.upgradeBusy = false, false, false
 	s.upgradeText, s.upgradeErr, s.upgradeChecked = "", "", ""
+	s.upgradeDiffOpen = false
 	s.upgradeResult, s.upgradePassed = helm.Result{}, false
 	s.upgradeTarget = helm.Release{}
 	s.upgradeVersion, s.upgradeRepo = "", ""

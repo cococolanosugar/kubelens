@@ -22,6 +22,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	sigyaml "sigs.k8s.io/yaml"
 )
 
 // DefaultTimeout bounds a command that does not say how long it may take.
@@ -281,6 +283,94 @@ func (c *Client) Values(ctx context.Context, namespace, name string, all bool) (
 		return "", nil
 	}
 	return out, nil
+}
+
+// Manifest reads the rendered Kubernetes manifests for a release (`helm get manifest`).
+func (c *Client) Manifest(ctx context.Context, namespace, name string) (string, error) {
+	args := append([]string{"get", "manifest", name, "-n", namespace}, c.contextFlags()...)
+	return c.runCommand(ctx, 30*time.Second, args...)
+}
+
+// Notes reads the release notes for a release (`helm get notes`).
+func (c *Client) Notes(ctx context.Context, namespace, name string) (string, error) {
+	args := append([]string{"get", "notes", name, "-n", namespace}, c.contextFlags()...)
+	out, err := c.runCommand(ctx, 30*time.Second, args...)
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(out), nil
+}
+
+// ShowValues reads a chart's default values.yaml (`helm show values`).
+func (c *Client) ShowValues(ctx context.Context, ref, version string) (string, error) {
+	args := []string{"show", "values", ref}
+	if v := strings.TrimSpace(version); v != "" {
+		args = append(args, "--version", v)
+	}
+	return c.runCommand(ctx, 30*time.Second, args...)
+}
+
+// ShowReadme reads a chart's README.md (`helm show readme`).
+func (c *Client) ShowReadme(ctx context.Context, ref, version string) (string, error) {
+	args := []string{"show", "readme", ref}
+	if v := strings.TrimSpace(version); v != "" {
+		args = append(args, "--version", v)
+	}
+	out, err := c.runCommand(ctx, 30*time.Second, args...)
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(out), nil
+}
+
+// ManifestResource identifies a Kubernetes object rendered inside a Helm manifest.
+type ManifestResource struct {
+	APIVersion string
+	Kind       string
+	Namespace  string
+	Name       string
+}
+
+// ParseManifestResources extracts top-level Kubernetes object identities from a
+// multi-document Helm manifest YAML string.
+func ParseManifestResources(manifest string) []ManifestResource {
+	docs := strings.Split(manifest, "\n---")
+	seen := map[string]bool{}
+	out := make([]ManifestResource, 0, len(docs))
+	for _, doc := range docs {
+		doc = strings.TrimSpace(doc)
+		doc = strings.TrimPrefix(doc, "---")
+		doc = strings.TrimSpace(doc)
+		if doc == "" {
+			continue
+		}
+		var obj struct {
+			APIVersion string `json:"apiVersion"`
+			Kind       string `json:"kind"`
+			Metadata   struct {
+				Name      string `json:"name"`
+				Namespace string `json:"namespace"`
+			} `json:"metadata"`
+		}
+		if err := sigyaml.Unmarshal([]byte(doc), &obj); err != nil {
+			continue
+		}
+		if obj.Kind == "" || obj.Metadata.Name == "" {
+			continue
+		}
+		key := obj.Kind + "/" + obj.Metadata.Namespace + "/" + obj.Metadata.Name
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		out = append(out, ManifestResource{
+			APIVersion: obj.APIVersion,
+			Kind:       obj.Kind,
+			Namespace:  obj.Metadata.Namespace,
+			Name:       obj.Metadata.Name,
+		})
+	}
+	return out
 }
 
 // Upgrade renders the release with chart and values, and changes the cluster

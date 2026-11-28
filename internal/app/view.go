@@ -1154,6 +1154,11 @@ func (s *State) detailPanel(c *ui.Context) {
 			eventsTab = len(tabs)
 			tabs = append(tabs, s.tr("Events"))
 		}
+		manifestTab := -1
+		if s.kind == kindHelm && detail.Kind == "Helm release" {
+			manifestTab = len(tabs)
+			tabs = append(tabs, s.tr("Manifest"))
+		}
 		ui.Tabs(c, &s.detailTab, tabs...)
 		ui.Divider(c)
 		switch {
@@ -1163,6 +1168,8 @@ func (s *State) detailPanel(c *ui.Context) {
 			s.metricsTab(c)
 		case eventsTab >= 0 && s.detailTab == eventsTab:
 			s.detailEventsTab(c)
+		case manifestTab >= 0 && s.detailTab == manifestTab:
+			s.manifestTab(c)
 		default:
 			s.overview(c)
 		}
@@ -1196,6 +1203,12 @@ func (s *State) overview(c *ui.Context) {
 			if len(detail.Links) > 0 {
 				s.section(c, s.tr("RELATED"))
 				s.detailLinks(c, detail.Links)
+			}
+
+			if detail.ReleaseNotes != "" {
+				s.section(c, s.tr("RELEASE NOTES"))
+				ui.Text(c, detail.ReleaseNotes).Font("monospace").FontSize(10.5).
+					Padding(8, 10).Radius(6).Border(1, t.Border).Background(t.Background)
 			}
 
 			s.detailRelatedPodsSection(c, detail)

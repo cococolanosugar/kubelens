@@ -263,17 +263,20 @@ type State struct {
 	// The Helm releases of the cluster: helm runs on demand rather than watching
 	// the cluster, so a tab reads them when it comes forward and after a change,
 	// and keeps what each release was given for the panel and the upgrade page.
-	helm          HelmSource
-	helmPath      string
-	helmErr       string
-	helmReady     bool
-	helmLoading   bool
-	helmListErr   string
-	helmListedFor string
-	helmReleases  []helm.Release
-	helmValues    map[string]string
-	helmAt        time.Time
-	helmAnswers   chan helmAnswer
+	helm           HelmSource
+	helmPath       string
+	helmErr        string
+	helmReady      bool
+	helmLoading    bool
+	helmListErr    string
+	helmListedFor  string
+	helmReleases   []helm.Release
+	helmValues     map[string]string
+	helmManifests  map[string]string
+	helmNotes      map[string]string
+	helmManifestEd editor.State
+	helmAt         time.Time
+	helmAnswers    chan helmAnswer
 
 	// The chart repositories helm knows, and the page that adds and removes
 	// them: what the last read answered, and what the page is doing now.
@@ -294,21 +297,23 @@ type State struct {
 
 	// The install page: the repository and chart a new release comes from, the
 	// release to make, and the values to render it with.
-	installOpen      bool
-	installRepo      string
-	installChart     string
-	installVersion   string
-	installName      string
-	installNamespace string
-	installValues    editor.State
-	installCharts    []helm.ChartEntry
-	installVersions  []helm.ChartEntry
-	installErr       string
-	installSearching bool
-	installChecked   string
-	installResult    helm.Result
-	installChecking  bool
-	installBusy      bool
+	installOpen       bool
+	installRepo       string
+	installChart      string
+	installVersion    string
+	installName       string
+	installNamespace  string
+	installValues     editor.State
+	installCharts     []helm.ChartEntry
+	installVersions   []helm.ChartEntry
+	installErr        string
+	installSearching  bool
+	installChecked    string
+	installResult     helm.Result
+	installReadme     string
+	installPreviewing bool
+	installChecking   bool
+	installBusy       bool
 
 	// The upgrade page's way into a repository: the chart its release came
 	// from, the versions a repository offers of it, and the version chosen.
@@ -324,6 +329,8 @@ type State struct {
 	upgradeTarget   helm.Release
 	upgradeChart    string
 	upgradeValues   editor.State
+	upgradeDiff     editor.DiffState
+	upgradeDiffOpen bool
 	upgradeText     string
 	upgradeErr      string
 	upgradeChecked  string
@@ -654,6 +661,9 @@ func newState(load func() ([]kube.Context, string, error), dial Fetcher) *State 
 		updateInstalls: make(chan updateInstallResult, 2),
 		helmAnswers:    make(chan helmAnswer, 16),
 		helmValues:     map[string]string{},
+		helmManifests:  map[string]string{},
+		helmNotes:      map[string]string{},
+		helmManifestEd: editor.State{Label: "Manifest", ReadOnly: true, Buffer: editor.NewBuffer("")},
 		rolloutAnswers: make(chan rolloutAnswer, 4),
 		dialogAnswers:  make(chan dialogAnswer, 4),
 		dockPct:        67,
@@ -1738,6 +1748,33 @@ var columnsByKind = map[string][]columnDef{
 		{Key: model.KeyAllowed, Title: "Allowed", Width: 80, Align: ui.End, Priority: 2},
 		ageColumn,
 	},
+	kube.KindPriorityClasses: {
+		nameColumn,
+		{Key: model.KeyStatus, Title: "Status", Width: 96, Priority: 1},
+		{Key: model.KeyPriority, Title: "Value", Width: 90, Align: ui.End, Priority: 1},
+		{Key: model.KeyPreemption, Title: "Preemption", Width: 170, Priority: 2},
+		ageColumn,
+	},
+	kube.KindRuntimeClasses: {
+		nameColumn,
+		{Key: model.KeyHandler, Title: "Handler", Width: 160, Priority: 1},
+		ageColumn,
+	},
+	kube.KindLeases: {
+		nameColumn,
+		{Key: model.KeyHolder, Title: "Holder", Width: 240, Priority: 1},
+		ageColumn,
+	},
+	kube.KindMutatingWebhooks: {
+		nameColumn,
+		{Key: model.KeyWebhooks, Title: "Webhooks", Width: 90, Align: ui.End, Priority: 1},
+		ageColumn,
+	},
+	kube.KindValidatingWebhooks: {
+		nameColumn,
+		{Key: model.KeyWebhooks, Title: "Webhooks", Width: 90, Align: ui.End, Priority: 1},
+		ageColumn,
+	},
 	kube.KindResourceQuotas: {
 		nameColumn,
 		{Key: model.KeyScopes, Title: "Scopes", Width: 220, Priority: 2},
@@ -1771,6 +1808,13 @@ var columnsByKind = map[string][]columnDef{
 		{Key: model.KeyProvisioner, Title: "Provisioner", Width: 220, Priority: 1},
 		{Key: model.KeyReclaim, Title: "Reclaim", Width: 88, Priority: 2},
 		{Key: model.KeyBindingMode, Title: "Binding", Width: 160, Priority: 2},
+		ageColumn,
+	},
+	kube.KindVolumeAttachments: {
+		nameColumn,
+		{Key: model.KeyStatus, Title: "Status", Width: 100, Priority: 1},
+		{Key: model.KeyAttacher, Title: "Attacher", Width: 200, Priority: 1},
+		{Key: model.KeyAttached, Title: "Attached", Width: 90, Priority: 2},
 		ageColumn,
 	},
 	kube.KindServiceAccounts: {
@@ -1834,6 +1878,12 @@ var columnsByKind = map[string][]columnDef{
 		{Key: model.KeyStatus, Title: "Class", Width: 100, Priority: 1},
 		{Key: model.KeyHosts, Title: "Hosts", Width: 220, Priority: 2},
 		{Key: model.KeyAddress, Title: "Address", Width: 140, Priority: 3},
+		ageColumn,
+	},
+	kube.KindIngressClasses: {
+		nameColumn,
+		{Key: model.KeyStatus, Title: "Status", Width: 96, Priority: 1},
+		{Key: model.KeyController, Title: "Controller", Width: 260, Priority: 1},
 		ageColumn,
 	},
 	kube.KindEndpoints: {

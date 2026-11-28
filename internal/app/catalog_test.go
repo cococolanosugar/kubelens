@@ -183,19 +183,21 @@ func TestCatalogMatchesLensOrderAndNames(t *testing.T) {
 			kinds: []string{
 				kube.KindConfigMaps, kube.KindSecrets, "Resource Quotas",
 				"Limit Ranges", "Horizontal Pod Autoscalers", "Pod Disruption Budgets",
+				kube.KindPriorityClasses, kube.KindRuntimeClasses, kube.KindLeases,
+				kube.KindMutatingWebhooks, kube.KindValidatingWebhooks,
 			},
 		},
 		{
 			name: kube.GroupNetwork,
 			kinds: []string{
 				kube.KindServices, kube.KindEndpoints, "Endpoint Slices",
-				kube.KindIngresses, "Network Policies", kindPortForwards,
+				kube.KindIngresses, kube.KindIngressClasses, "Network Policies", kindPortForwards,
 			},
 		},
 		{
 			name: kube.GroupStorage,
 			kinds: []string{
-				"Persistent Volume Claims", "Persistent Volumes", "Storage Classes",
+				"Persistent Volume Claims", "Persistent Volumes", "Storage Classes", kube.KindVolumeAttachments,
 			},
 		},
 		{

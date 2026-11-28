@@ -87,6 +87,20 @@ func (c *Connection) delete(ctx context.Context, kind, namespace, name string) e
 		err = c.client.CoreV1().PersistentVolumes().Delete(ctx, name, metav1.DeleteOptions{})
 	case KindStorageClasses:
 		err = c.client.StorageV1().StorageClasses().Delete(ctx, name, metav1.DeleteOptions{})
+	case KindVolumeAttachments:
+		err = c.client.StorageV1().VolumeAttachments().Delete(ctx, name, metav1.DeleteOptions{})
+	case KindIngressClasses:
+		err = c.client.NetworkingV1().IngressClasses().Delete(ctx, name, metav1.DeleteOptions{})
+	case KindPriorityClasses:
+		err = c.client.SchedulingV1().PriorityClasses().Delete(ctx, name, metav1.DeleteOptions{})
+	case KindRuntimeClasses:
+		err = c.client.NodeV1().RuntimeClasses().Delete(ctx, name, metav1.DeleteOptions{})
+	case KindLeases:
+		err = c.client.CoordinationV1().Leases(namespace).Delete(ctx, name, metav1.DeleteOptions{})
+	case KindMutatingWebhooks:
+		err = c.client.AdmissionregistrationV1().MutatingWebhookConfigurations().Delete(ctx, name, metav1.DeleteOptions{})
+	case KindValidatingWebhooks:
+		err = c.client.AdmissionregistrationV1().ValidatingWebhookConfigurations().Delete(ctx, name, metav1.DeleteOptions{})
 	case KindServiceAccounts:
 		err = c.client.CoreV1().ServiceAccounts(namespace).Delete(ctx, name, metav1.DeleteOptions{})
 	case KindRoles:

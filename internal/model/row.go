@@ -90,6 +90,14 @@ const (
 	KeyMaxUnavail   = "maxunavailable"
 	KeyAllowed      = "allowed"
 	KeyScopes       = "scopes"
+	KeyController   = "controller"
+	KeyHandler      = "handler"
+	KeyPriority     = "priority"
+	KeyPreemption   = "preemption"
+	KeyHolder       = "holder"
+	KeyWebhooks     = "webhooks"
+	KeyAttacher     = "attacher"
+	KeyAttached     = "attached"
 
 	// The object an event is about, which the jump to it reads: its kind as
 	// the API names it, the API version it lives in, its name and the

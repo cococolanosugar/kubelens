@@ -8,6 +8,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/xushc/kubelens/internal/kube"
+	"github.com/xushc/kubelens/internal/model"
 )
 
 // The command palette (docs/UI.md §6.1: Ctrl+K): one field that finds a place to
@@ -297,7 +298,71 @@ func (s *State) paletteCommands() []paletteCommand {
 			run:   func() { s.moveShownTab() },
 		})
 	}
+	if live && strings.TrimSpace(s.paletteQuery) != "" {
+		cmds = append(cmds, s.globalObjectCommands()...)
+	}
 	return cmds
+}
+
+// globalObjectCommands indexes objects from open tabs and warmed informer
+// caches so Ctrl+K can jump directly to any cached Kubernetes resource.
+func (s *State) globalObjectCommands() []paletteCommand {
+	seen := map[string]bool{}
+	var out []paletteCommand
+	addRows := func(kindName, kindLabel string, rows []model.Row) {
+		for _, r := range rows {
+			if r.Name == "" {
+				continue
+			}
+			key := kindName + "/" + r.Namespace + "/" + r.Name
+			if seen[key] {
+				continue
+			}
+			seen[key] = true
+			row := r
+			ns := row.Namespace
+			hint := kindLabel
+			if ns != "" {
+				hint += " · " + ns
+			}
+			out = append(out, paletteCommand{
+				id:    "obj:" + key,
+				title: row.Name,
+				hint:  hint,
+				run:   func() { s.navigateToObject("", kindName, row.Namespace, row.Name, true) },
+			})
+		}
+	}
+	collectViews := func(views []*viewState) {
+		for _, v := range views {
+			if info, ok := s.kindInfo(v.kind); ok && info.KindName != "" {
+				addRows(info.KindName, info.Name, v.rows)
+			}
+		}
+	}
+	collectViews(s.views)
+	if s.split {
+		for i := range s.panes {
+			collectViews(s.panes[i].views)
+		}
+	}
+	if s.src != nil {
+		watchNS := watchedNamespace(s.nsValue)
+		for _, k := range s.kinds {
+			if k.KindName == "" || isNonWatchKind(k.Name) {
+				continue
+			}
+			if rows, _ := s.src.TakeOf(k.Name, ""); len(rows) > 0 {
+				addRows(k.KindName, k.Name, rows)
+			}
+			if watchNS != "" && !k.ClusterScoped {
+				if rows, _ := s.src.TakeOf(k.Name, watchNS); len(rows) > 0 {
+					addRows(k.KindName, k.Name, rows)
+				}
+			}
+		}
+	}
+	return out
 }
 
 // palettePage is the palette itself: the field, and the matches under it.

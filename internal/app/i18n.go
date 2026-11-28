@@ -396,6 +396,22 @@ var zhCNMessages = map[string]string{
 	"HTTP proxy URL (optional)":                    "HTTP 代理地址（可选）",
 	"Skip TLS certificate verification (insecure)": "跳过 TLS 证书校验（不安全）",
 	"Added to the namespace dropdown when cluster-wide namespace listing is restricted by RBAC.": "当 RBAC 禁止列出全部命名空间时，会将此列表加入命名空间下拉菜单。",
+	// Phase 2: Helm inspect/diff, Global object search, Built-in kinds
+	"Manifest":      "渲染清单",
+	"RELEASE NOTES": "发布说明 (RELEASE NOTES)",
+	"Diff values":   "对比 Values",
+	"Hide diff":     "收起对比",
+	"Values diff (left: current release, right: edited)":         "Values 变更对比（左侧：当前版本，右侧：本次修改）",
+	"Compare edited values against the release's current values": "将编辑后的 Values 与当前 Release 的值进行对比",
+	"Load default values": "载入默认 Values",
+	"Chart README":        "查看 README",
+	"Priority Classes":    "优先级类",
+	"Runtime Classes":     "运行时类",
+	"Leases":              "租约 (Leases)",
+	"Mutating Webhooks":   "变更 Webhook",
+	"Validating Webhooks": "校验 Webhook",
+	"Ingress Classes":     "Ingress 类",
+	"Volume Attachments":  "卷挂载 (VolumeAttachments)",
 }
 
 var zhTWMessages = map[string]string{
@@ -691,4 +707,20 @@ var zhTWMessages = map[string]string{
 	"HTTP proxy URL (optional)":                    "HTTP 代理位址（選填）",
 	"Skip TLS certificate verification (insecure)": "略過 TLS 憑證驗證（不安全）",
 	"Added to the namespace dropdown when cluster-wide namespace listing is restricted by RBAC.": "當 RBAC 禁止列出全部命名空間時，會將此清單加入命名空間下拉選單。",
+	// Phase 2: Helm inspect/diff, Global object search, Built-in kinds
+	"Manifest":      "渲染清單",
+	"RELEASE NOTES": "發佈說明 (RELEASE NOTES)",
+	"Diff values":   "對比 Values",
+	"Hide diff":     "收起對比",
+	"Values diff (left: current release, right: edited)":         "Values 變更對比（左側：目前版本，右側：本次修改）",
+	"Compare edited values against the release's current values": "將編輯後的 Values 與目前 Release 的值進行對比",
+	"Load default values": "載入預設 Values",
+	"Chart README":        "檢視 README",
+	"Priority Classes":    "優先權類別",
+	"Runtime Classes":     "執行時期類別",
+	"Leases":              "租約 (Leases)",
+	"Mutating Webhooks":   "變更 Webhook",
+	"Validating Webhooks": "驗證 Webhook",
+	"Ingress Classes":     "Ingress 類別",
+	"Volume Attachments":  "磁碟區掛載 (VolumeAttachments)",
 }

@@ -51,6 +51,8 @@ type Detail struct {
 	NetworkPolicyRules []string
 	// PolicyRules holds permission rules on a Role or ClusterRole.
 	PolicyRules []PolicyRuleDetail
+	// ReleaseNotes holds Helm release status notes shown in Overview.
+	ReleaseNotes string
 	// Selector carries label selectors for workloads and services so the detail
 	// panel can list matching pods directly.
 	Selector map[string]string

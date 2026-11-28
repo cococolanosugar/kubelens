@@ -155,6 +155,7 @@ func (s *State) openInstall() {
 	s.installName, s.installErr, s.installChecked = "", "", ""
 	s.installCharts, s.installVersions = nil, nil
 	s.installResult = helm.Result{}
+	s.installReadme, s.installPreviewing = "", false
 	s.installSearching, s.installChecking, s.installBusy = false, false, false
 	s.installNamespace = "default"
 	if namespace := watchedNamespace(s.nsValue); namespace != "" {
@@ -175,6 +176,37 @@ func (s *State) closeInstall() {
 	s.installChecking, s.installSearching = false, false
 	s.installErr, s.installChecked = "", ""
 	s.installResult = helm.Result{}
+	s.installReadme, s.installPreviewing = "", false
+}
+
+func (s *State) loadInstallChartDefaults() {
+	inspect, ok := s.helm.(HelmInspectSource)
+	ref := s.installChartRef()
+	if !ok || ref == "" || s.installPreviewing {
+		return
+	}
+	s.installPreviewing, s.installErr = true, ""
+	ver, gen, ctx := strings.TrimSpace(s.installVersion), s.gen, s.ctx
+	go func() {
+		vals, err := inspect.ShowValues(ctx, ref, ver)
+		s.helmAnswers <- helmAnswer{gen: gen, kind: helmChartValuesRead, id: ref, values: vals, err: err}
+		s.wakeUp()
+	}()
+}
+
+func (s *State) loadInstallChartReadme() {
+	inspect, ok := s.helm.(HelmInspectSource)
+	ref := s.installChartRef()
+	if !ok || ref == "" || s.installPreviewing {
+		return
+	}
+	s.installPreviewing, s.installErr = true, ""
+	ver, gen, ctx := strings.TrimSpace(s.installVersion), s.gen, s.ctx
+	go func() {
+		readme, err := inspect.ShowReadme(ctx, ref, ver)
+		s.helmAnswers <- helmAnswer{gen: gen, kind: helmChartReadmeRead, id: ref, values: readme, err: err}
+		s.wakeUp()
+	}()
 }
 
 // chooseInstallRepo picks the repository a new release comes from and asks helm
@@ -506,10 +538,26 @@ func (s *State) installPage(c *ui.Context) {
 	}
 
 	ui.Divider(c)
-	ui.Text(c, "Values").FontSize(11).TextColor(t.TextMuted)
+	ui.Row(c).Gap(8).AlignItems(ui.Center).Width(900).Children(func() {
+		ui.Text(c, "Values").FontSize(11).TextColor(t.TextMuted).Grow(1)
+		if _, canInspect := s.helm.(HelmInspectSource); canInspect && s.installChartRef() != "" {
+			if ui.Button(c, s.tr("Load default values")).Disabled(s.installPreviewing).Clicked() {
+				s.loadInstallChartDefaults()
+			}
+			if ui.Button(c, s.tr("Chart README")).Disabled(s.installPreviewing).Clicked() {
+				s.loadInstallChartReadme()
+			}
+		}
+	})
 	ui.Text(c, "Leave these empty to run the chart's own defaults. This is the whole set of values the release "+
 		"is given: chart defaults fill in whatever they leave out.").FontSize(11).TextColor(t.TextMuted).MaxWidth(760)
 	editor.View(c, &s.installValues).Width(900).Height(200).FillWidth()
+	if s.installReadme != "" {
+		ui.Text(c, "README").FontSize(11).TextColor(t.TextMuted).Padding(6, 0, 0, 0)
+		ui.Scroll(c).MaxHeight(120).Children(func() {
+			ui.Text(c, s.installReadme).Font("monospace").FontSize(10.5).MaxWidth(900)
+		})
+	}
 
 	if s.installErr != "" {
 		ui.Text(c, s.installErr).FontSize(11).TextColor(t.Danger).MaxWidth(900)
