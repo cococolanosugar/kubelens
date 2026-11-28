@@ -64,6 +64,31 @@ const (
 	KeyChart      = "chart"
 	KeyAppVersion = "appversion"
 
+	// Config, Storage and Access resources.
+	KeyKeys         = "keys"
+	KeyTargets      = "targets"
+	KeyMinMax       = "minmax"
+	KeyReference    = "reference"
+	KeyCapacity     = "capacity"
+	KeyAccessModes  = "accessmodes"
+	KeyStorageClass = "storageclass"
+	KeyVolume       = "volume"
+	KeyReclaim      = "reclaim"
+	KeyClaim        = "claim"
+	KeyProvisioner  = "provisioner"
+	KeyBindingMode  = "bindingmode"
+	KeySecrets      = "secrets"
+	KeyRules        = "rules"
+	KeyRole         = "role"
+	KeySubjects     = "subjects"
+	KeyEndpoints    = "endpoints"
+	KeyAddressType  = "addresstype"
+	KeyPodSelector  = "podselector"
+	KeyMinAvailable = "minavailable"
+	KeyMaxUnavail   = "maxunavailable"
+	KeyAllowed      = "allowed"
+	KeyScopes       = "scopes"
+
 	// The object an event is about, which the jump to it reads: its kind as
 	// the API names it, the API version it lives in, its name and the
 	// namespace it sits in.
@@ -117,6 +142,9 @@ type Row struct {
 	// "resume" rather than "pause". It is not a column: the status column keeps
 	// saying what the workload does, and the detail panel says the rest.
 	Paused bool
+	// Labels carries the object's Kubernetes labels so the filter bar can
+	// match key=value expressions without retaining the full API object.
+	Labels map[string]string
 
 	// schema is the kind's cell layout, shared with every row of the kind.
 	schema *Schema

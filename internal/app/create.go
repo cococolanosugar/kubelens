@@ -186,6 +186,114 @@ spec:
                   number: 80
 `, name, ns, name, name)
 	}},
+	{Kind: kube.KindConfigMaps, Title: "ConfigMap", Template: func(name, ns string) string {
+		return fmt.Sprintf(`apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: %s
+  namespace: %s
+data:
+  key: value
+`, name, ns)
+	}},
+	{Kind: kube.KindSecrets, Title: "Secret", Template: func(name, ns string) string {
+		return fmt.Sprintf(`apiVersion: v1
+kind: Secret
+metadata:
+  name: %s
+  namespace: %s
+type: Opaque
+stringData:
+  key: value
+`, name, ns)
+	}},
+	{Kind: kube.KindPVCs, Title: "PersistentVolumeClaim", Template: func(name, ns string) string {
+		return fmt.Sprintf(`apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: %s
+  namespace: %s
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 1Gi
+`, name, ns)
+	}},
+	{Kind: kube.KindHPAs, Title: "HorizontalPodAutoscaler", Template: func(name, ns string) string {
+		return fmt.Sprintf(`apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: %s
+  namespace: %s
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: %s
+  minReplicas: 1
+  maxReplicas: 5
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 80
+`, name, ns, name)
+	}},
+	{Kind: kube.KindServiceAccounts, Title: "ServiceAccount", Template: func(name, ns string) string {
+		return fmt.Sprintf(`apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: %s
+  namespace: %s
+`, name, ns)
+	}},
+	{Kind: kube.KindNetworkPolicies, Title: "NetworkPolicy", Template: func(name, ns string) string {
+		return fmt.Sprintf(`apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: %s
+  namespace: %s
+spec:
+  podSelector:
+    matchLabels:
+      app: %s
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector: {}
+`, name, ns, name)
+	}},
+	{Kind: kube.KindPDBs, Title: "PodDisruptionBudget", Template: func(name, ns string) string {
+		return fmt.Sprintf(`apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: %s
+  namespace: %s
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app: %s
+`, name, ns, name)
+	}},
+	{Kind: kube.KindResourceQuotas, Title: "ResourceQuota", Template: func(name, ns string) string {
+		return fmt.Sprintf(`apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: %s
+  namespace: %s
+spec:
+  hard:
+    pods: "20"
+    requests.cpu: "2"
+    requests.memory: 4Gi
+`, name, ns)
+	}},
 }
 
 // templateFor finds the template a kind makes.

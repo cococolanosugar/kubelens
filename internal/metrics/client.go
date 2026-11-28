@@ -62,15 +62,22 @@ type Client struct {
 // given: a window without one shows where to set it. The address may be written
 // with or without a trailing slash.
 func New(address string) *Client {
+	return NewWithHTTPClient(address, nil)
+}
+
+// NewWithHTTPClient returns a Prometheus client using the supplied HTTP client
+// (for example, one authenticated through the Kubernetes API server proxy).
+func NewWithHTTPClient(address string, hc *http.Client) *Client {
 	address = strings.TrimSpace(address)
 	if address == "" {
 		return nil
 	}
+	if hc == nil {
+		hc = &http.Client{Timeout: 5 * time.Second}
+	}
 	return &Client{
 		base: strings.TrimSuffix(address, "/"),
-		// A chart that takes longer than this is not worth drawing: the page
-		// says the Prometheus is slow instead.
-		http: &http.Client{Timeout: 5 * time.Second},
+		http: hc,
 	}
 }
 

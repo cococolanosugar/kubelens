@@ -101,25 +101,42 @@ func (s *State) jumpToObject() {
 		s.openDetail()
 		return
 	}
-	target, ok := s.kindForObject(row.Value(model.KeyObjectAPI), kindName)
-	if !ok {
+	if !s.navigateToObject(row.Value(model.KeyObjectAPI), kindName, row.Value(model.KeyObjectNamespace), name, false) {
 		s.openDetail()
 		s.status = kindName + " is not a kind this catalog browses; showing the event"
-		return
 	}
-	namespace := row.Value(model.KeyObjectNamespace)
+}
+
+// openLinkedObject jumps from a link in the detail panel to the related object
+// and opens its detail drawer once found.
+func (s *State) openLinkedObject(link model.Link) {
+	if !s.navigateToObject("", link.Kind, link.Namespace, link.Name, true) {
+		s.status = link.Kind + " is not in the catalog yet"
+	}
+}
+
+// navigateToObject opens or switches to the tab for kindName in namespace, and
+// selects name once its watch holds the row.
+func (s *State) navigateToObject(apiVersion, kindName, namespace, name string, openPanel bool) bool {
+	target, ok := s.kindForObject(apiVersion, kindName)
+	if !ok {
+		return false
+	}
 	nsValue := allNamespaces
-	if !target.ClusterScoped && namespace != "" {
+	rowNS := namespace
+	if target.ClusterScoped {
+		rowNS = ""
+	} else if namespace != "" {
 		nsValue = namespace
 	}
 	s.openView(target.Name, nsValue)
 	if s.kind != target.Name {
-		// The window would not leave the tab it shows, which says why.
-		return
+		return true
 	}
-	s.pendingSelect, s.pendingSince = namespace+"/"+name, time.Now()
+	s.pendingSelect, s.pendingOpenDetail, s.pendingSince = rowNS+"/"+name, openPanel, time.Now()
 	s.status = "opened " + kindName + " " + name
 	s.requestFrame()
+	return true
 }
 
 // resolvePending chooses the object a jump asked for, once the tab's rows hold
@@ -135,12 +152,16 @@ func (s *State) resolvePending() {
 		}
 		s.rowIdx, s.lastRowIdx = i, i
 		s.selectedID = s.pendingSelect
-		s.pendingSelect = ""
+		openPanel := s.pendingOpenDetail
+		s.pendingSelect, s.pendingOpenDetail = "", false
+		if openPanel {
+			s.openDetail()
+		}
 		s.status = "chose " + s.shown[i].Name
 		return
 	}
 	if time.Since(s.pendingSince) > 5*time.Second {
-		s.pendingSelect = ""
+		s.pendingSelect, s.pendingOpenDetail = "", false
 		s.status = "the object of that event is not in this list"
 	}
 }

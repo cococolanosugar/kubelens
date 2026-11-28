@@ -355,3 +355,34 @@ func TestLogsAndTerminalsShareTheDock(t *testing.T) {
 		t.Errorf("%d tabs after closing the terminal, want the log", len(s.tabs))
 	}
 }
+
+func TestLocalTerminalOpensInDockAndCloses(t *testing.T) {
+	s, _ := testTerminalState(t)
+	built := &screens{}
+	old := newLocalTerminalScreen
+	newLocalTerminalScreen = func(bool) (terminalScreen, error) {
+		screen := &fakeScreen{}
+		built.mu.Lock()
+		built.built = append(built.built, screen)
+		built.mu.Unlock()
+		return screen, nil
+	}
+	t.Cleanup(func() { newLocalTerminalScreen = old })
+
+	s.openLocalTerminal()
+	if !s.dockOpen || len(s.tabs) != 1 {
+		t.Fatalf("dockOpen=%v tabs=%d, want 1 local terminal tab", s.dockOpen, len(s.tabs))
+	}
+	if got := s.tabs[0].tabLabel(); got != "Local shell" {
+		t.Fatalf("tabLabel=%q, want Local shell", got)
+	}
+	tt := ui.NewTester(s.View, 1440, 900)
+	if !tt.HasText("host terminal") {
+		t.Errorf("local shell view missing host terminal label; texts %q", tt.Texts())
+	}
+
+	s.closeTab(0)
+	if screens := built.all(); len(screens) != 1 || !screens[0].isClosed() {
+		t.Fatalf("expected local terminal screen closed on closeTab; got %+v", screens)
+	}
+}

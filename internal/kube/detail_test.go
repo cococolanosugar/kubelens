@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
@@ -85,4 +86,81 @@ func fieldMap(detail model.Detail) map[string]string {
 		fields[field.Name] = field.Value
 	}
 	return fields
+}
+
+func TestPodDetailCapturesInitContainersVolumesAndEnvRefs(t *testing.T) {
+	pod := testPod("default", "api-1", "Running", true, 0)
+	pod.Spec.InitContainers = []corev1.Container{{
+		Name:  "init-db",
+		Image: "busybox:1.36",
+	}}
+	pod.Status.InitContainerStatuses = []corev1.ContainerStatus{{
+		Name:  "init-db",
+		Ready: true,
+		State: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{Reason: "Completed"}},
+	}}
+	pod.Spec.Containers[0].VolumeMounts = []corev1.VolumeMount{{
+		Name:      "cfg",
+		MountPath: "/etc/app",
+		ReadOnly:  true,
+	}}
+	pod.Spec.Containers[0].EnvFrom = []corev1.EnvFromSource{{
+		ConfigMapRef: &corev1.ConfigMapEnvSource{LocalObjectReference: corev1.LocalObjectReference{Name: "app-env"}},
+	}}
+	pod.Spec.Containers[0].Env = []corev1.EnvVar{{
+		Name: "DB_PASS",
+		ValueFrom: &corev1.EnvVarSource{
+			SecretKeyRef: &corev1.SecretKeySelector{
+				LocalObjectReference: corev1.LocalObjectReference{Name: "db-secret"},
+				Key:                  "password",
+			},
+		},
+	}}
+	pod.Spec.Volumes = []corev1.Volume{{
+		Name:         "cfg",
+		VolumeSource: corev1.VolumeSource{ConfigMap: &corev1.ConfigMapVolumeSource{LocalObjectReference: corev1.LocalObjectReference{Name: "app-config"}}},
+	}}
+
+	detail := podDetail(pod)
+	if len(detail.Containers) != 2 || !detail.Containers[0].Init || detail.Containers[1].Init {
+		t.Fatalf("expected init + regular container, got %+v", detail.Containers)
+	}
+	if len(detail.Containers[1].Mounts) != 1 || detail.Containers[1].Mounts[0].MountPath != "/etc/app" || !detail.Containers[1].Mounts[0].ReadOnly {
+		t.Fatalf("unexpected volume mounts: %+v", detail.Containers[1].Mounts)
+	}
+	if len(detail.Containers[1].EnvRefs) != 2 || detail.Containers[1].EnvRefs[0].RefName != "app-env" || detail.Containers[1].EnvRefs[1].RefName != "db-secret" {
+		t.Fatalf("unexpected env refs: %+v", detail.Containers[1].EnvRefs)
+	}
+	if len(detail.Volumes) != 1 || detail.Volumes[0].Kind != "ConfigMap" || detail.Volumes[0].RefName != "app-config" {
+		t.Fatalf("unexpected volumes: %+v", detail.Volumes)
+	}
+	var linked []string
+	for _, l := range detail.Links {
+		linked = append(linked, l.Kind+"/"+l.Name)
+	}
+	joined := strings.Join(linked, ",")
+	for _, want := range []string{"ConfigMap/app-config", "ConfigMap/app-env", "Secret/db-secret"} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("detail.Links missing %q: %v", want, linked)
+		}
+	}
+}
+
+func TestWorkloadAndServiceDetailCarrySelector(t *testing.T) {
+	dep := &appsv1.Deployment{
+		ObjectMeta: metav1.ObjectMeta{Name: "web", Namespace: "default"},
+		Spec: appsv1.DeploymentSpec{
+			Selector: &metav1.LabelSelector{MatchLabels: map[string]string{"app": "web"}},
+		},
+	}
+	if got := deploymentDetail(dep).Selector["app"]; got != "web" {
+		t.Fatalf("deployment selector=%v, want app=web", deploymentDetail(dep).Selector)
+	}
+	svc := &corev1.Service{
+		ObjectMeta: metav1.ObjectMeta{Name: "web-svc", Namespace: "default"},
+		Spec:       corev1.ServiceSpec{Selector: map[string]string{"app": "web"}},
+	}
+	if got := serviceDetail(svc).Selector["app"]; got != "web" {
+		t.Fatalf("service selector=%v, want app=web", serviceDetail(svc).Selector)
+	}
 }

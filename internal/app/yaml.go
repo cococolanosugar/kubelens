@@ -312,6 +312,10 @@ func (s *State) yamlTab(c *ui.Context) {
 				if ui.Button(c, "Edit").Tooltip("Change the object's YAML").Clicked() {
 					s.startEdit()
 				}
+				if ui.Button(c, "Copy").Tooltip("Copy the object's YAML").Clicked() && s.detail != nil {
+					c.WriteClipboard(s.detail.YAML)
+					s.status = "copied YAML of " + s.detail.Name
+				}
 				ui.Spacer(c)
 				ui.Text(c, "editing writes with server-side apply").FontSize(10).TextColor(t.TextMuted)
 			})

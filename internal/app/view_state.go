@@ -26,6 +26,11 @@ type viewState struct {
 	nsValue   string
 	nsApplied string
 	ns        string
+	// nsMulti holds checked namespaces when the user picks multiple namespaces;
+	// 0 or 1 selected keeps nsValue in sync for single-namespace watches & pins.
+	nsMulti        map[string]bool
+	nsMultiVer     uint64
+	nsMultiApplied uint64
 
 	// The rows and the table showing them.
 	rows         []model.Row // every row the watch holds for this tab
@@ -60,11 +65,15 @@ type viewState struct {
 	colCacheBudget int
 
 	// The detail panel on the right, open on one object of this tab.
-	detail     *model.Detail
-	detailOpen bool
-	detailTab  int
-	drawer     float32 // width of the panel in DIPs
-	yaml       editor.State
+	detail          *model.Detail
+	detailOpen      bool
+	detailTab       int
+	drawer          float32 // width of the panel in DIPs
+	yaml            editor.State
+	detailEventsFor string
+	detailEvents    []model.Row
+	detailPodsFor   string
+	detailPods      []model.Row
 
 	// The events page's own filters: the type and the reason shown, each
 	// "all" until chosen, and the reason menu the rows fill.
@@ -74,11 +83,17 @@ type viewState struct {
 	eventTypeApplied   string
 	eventReasonApplied string
 
+	// Generic status quick-filter for workloads/pods/nodes/etc.
+	statusFilter        string
+	statusFilterApplied string
+	statusOptions       []string
+
 	// pendingSelect is the object a jump asked this tab for, which it chooses
 	// once its rows hold it; pendingSince ends the wait for one that never
 	// arrives, as an object deleted since its event was written.
-	pendingSelect string
-	pendingSince  time.Time
+	pendingSelect     string
+	pendingOpenDetail bool
+	pendingSince      time.Time
 }
 
 // newView returns the state of a tab showing kind, empty for the tab that is
@@ -90,10 +105,11 @@ func newView(kind string) *viewState {
 		nsApplied:  allNamespaces,
 		rowIdx:     -1,
 		lastRowIdx: -1,
-		drawer:     360,
+		drawer:     400,
 
-		eventType:   eventTypeAll,
-		eventReason: eventReasonAll,
+		eventType:    eventTypeAll,
+		eventReason:  eventReasonAll,
+		statusFilter: statusFilterAll,
 	}
 	v.yaml = editor.State{ReadOnly: true, Label: "YAML"}
 	v.yaml.Buffer = editor.NewBuffer("")

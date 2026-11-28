@@ -191,7 +191,7 @@ func (s *State) paletteCommands() []paletteCommand {
 				id:    "ctx:" + name,
 				title: "Switch to context " + name,
 				hint:  ctx.Cluster,
-				run:   func() { s.activate(at) },
+				run:   func() { s.requestSwitchContext(at) },
 			})
 		}
 	}
@@ -270,11 +270,22 @@ func (s *State) paletteCommands() []paletteCommand {
 		}
 	}
 	cmds = append(cmds,
+		paletteCommand{id: "action:clusters", title: "Manage clusters…", hint: "clusters and kubeconfigs", run: func() { s.openClusters() }},
+		paletteCommand{id: "action:reload-contexts", title: "Reload kubeconfigs", hint: "re-read kubeconfig files", run: func() { s.reloadContexts() }},
 		paletteCommand{id: "action:settings", title: "Settings…", hint: "Ctrl+,", run: func() { s.openSettings() }},
 		paletteCommand{id: "action:update", title: "Check for updates…", hint: "a newer Kubelens", run: func() { s.CheckForUpdatesNow() }},
+		paletteCommand{id: "action:local-terminal", title: "Local shell terminal", hint: "open a local shell in the dock", run: func() { s.openLocalTerminal() }},
 		paletteCommand{id: "action:dock", title: "Toggle the dock", hint: "Ctrl+J", run: func() { s.toggleDock() }},
 		paletteCommand{id: "action:closetab", title: "Close the tab", hint: "Ctrl+W", run: func() { s.closeView(s.tabIdx) }},
 	)
+	if s.active != "" && !s.disconnected && s.phase != phaseNoContext {
+		cmds = append(cmds, paletteCommand{
+			id:    "action:disconnect",
+			title: "Disconnect from " + s.active,
+			hint:  "close watches and dock sessions",
+			run:   func() { s.disconnect() },
+		})
+	}
 	if s.split {
 		cmds = append(cmds, paletteCommand{
 			id:    "action:movetab",

@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -43,6 +44,27 @@ const logFlushEvery = 50 * time.Millisecond
 // logQueuedBatches bounds what a stream may queue for a window that is behind.
 const logQueuedBatches = 512
 
+const allContainersChoice = "All containers"
+
+var logSinceOptions = []string{"All", "5m", "15m", "1h", "6h", "24h"}
+
+func logSinceSeconds(label string) int64 {
+	switch label {
+	case "5m":
+		return 5 * 60
+	case "15m":
+		return 15 * 60
+	case "1h":
+		return 60 * 60
+	case "6h":
+		return 6 * 60 * 60
+	case "24h":
+		return 24 * 60 * 60
+	default:
+		return 0
+	}
+}
+
 // LogSource is a Source that can read container logs. The window takes the
 // connection as one when it answers these two calls, so a test source without
 // them simply has no logs.
@@ -68,6 +90,8 @@ type logTab struct {
 	// previousApplied is what the stream was last opened with, so a toggle
 	// restarts it as a container choice does.
 	previousApplied bool
+	since           string
+	sinceApplied    string
 
 	// The ring of lines, numbered from first so an index the filter kept stays
 	// right as the oldest lines drop. The cluster stamps every line with its
@@ -92,6 +116,11 @@ type logTab struct {
 	filterTried string
 	expr        *regexp.Regexp
 	scanned     int
+	// contextMode preserves surrounding non-matching lines while highlighting
+	// matches and allowing Next/Prev jumps via matchLines.
+	contextMode bool
+	matchLines  []int
+	matchCursor int
 
 	follow     bool
 	paused     bool
@@ -164,13 +193,15 @@ func (s *State) openLogs(namespace, pod string) {
 		return
 	}
 	tab := &logTab{
-		namespace:  namespace,
-		pod:        pod,
-		side:       s.paneSide(),
-		follow:     true,
-		wrap:       true,
-		timestamps: true,
-		selIdx:     -1,
+		namespace:    namespace,
+		pod:          pod,
+		side:         s.paneSide(),
+		since:        "All",
+		sinceApplied: "All",
+		follow:       true,
+		wrap:         true,
+		timestamps:   true,
+		selIdx:       -1,
 	}
 	s.tabs = append(s.tabs, tab)
 	s.tab, s.dockOpen = len(s.tabs)-1, true
@@ -201,7 +232,8 @@ func (s *State) startLogs(tab *logTab, container string, previous bool) {
 		return
 	}
 	tab.stopLogs()
-	tab.applied, tab.previousApplied = container, previous
+	sinceSec := logSinceSeconds(tab.since)
+	tab.applied, tab.previousApplied, tab.sinceApplied = container, previous, tab.since
 	tab.opening, tab.err, tab.ended = true, "", false
 	chunks := make(chan logBatch, logQueuedBatches)
 	tab.chunks = chunks
@@ -219,13 +251,18 @@ func (s *State) startLogs(tab *logTab, container string, previous bool) {
 				chosen = containers[0].Name
 			}
 			opened.container = chosen
-			opened.stream, err = src.OpenLogs(ctx, kube.LogOptions{
-				Namespace: namespace,
-				Pod:       pod,
-				Container: chosen,
-				TailLines: logTailLines,
-				Previous:  previous,
-			})
+			if chosen == allContainersChoice && len(containers) > 1 {
+				opened.stream, err = openAllContainerLogs(ctx, src, namespace, pod, containers, sinceSec, previous)
+			} else {
+				opened.stream, err = src.OpenLogs(ctx, kube.LogOptions{
+					Namespace:    namespace,
+					Pod:          pod,
+					Container:    chosen,
+					TailLines:    logTailLines,
+					Previous:     previous,
+					SinceSeconds: sinceSec,
+				})
+			}
 		}
 		opened.err = err
 		s.openings <- opened
@@ -233,6 +270,82 @@ func (s *State) startLogs(tab *logTab, container string, previous bool) {
 			wake()
 		}
 	}()
+}
+
+// openAllContainerLogs merges log streams from all containers in a pod into one
+// reader, prefixing each line with [containerName].
+func openAllContainerLogs(ctx context.Context, src LogSource, namespace, pod string,
+	containers []kube.Container, sinceSec int64, previous bool) (io.ReadCloser, error) {
+	var streams []struct {
+		name string
+		rc   io.ReadCloser
+	}
+	var firstErr error
+	for _, c := range containers {
+		if c.Init && len(containers) > 1 {
+			continue
+		}
+		rc, err := src.OpenLogs(ctx, kube.LogOptions{
+			Namespace:    namespace,
+			Pod:          pod,
+			Container:    c.Name,
+			TailLines:    logTailLines,
+			Previous:     previous,
+			SinceSeconds: sinceSec,
+		})
+		if err != nil {
+			if firstErr == nil {
+				firstErr = err
+			}
+			continue
+		}
+		streams = append(streams, struct {
+			name string
+			rc   io.ReadCloser
+		}{name: c.Name, rc: rc})
+	}
+	if len(streams) == 0 {
+		if firstErr != nil {
+			return nil, firstErr
+		}
+		return nil, fmt.Errorf("no containers to stream for %s/%s", namespace, pod)
+	}
+	pr, pw := io.Pipe()
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	for _, item := range streams {
+		wg.Add(1)
+		go func(name string, rc io.ReadCloser) {
+			defer wg.Done()
+			defer rc.Close()
+			scanner := bufio.NewScanner(rc)
+			scanner.Buffer(make([]byte, 0, 64<<10), 1<<20)
+			for scanner.Scan() {
+				formatted := prefixContainerLine(name, scanner.Text()) + "\n"
+				mu.Lock()
+				_, werr := io.WriteString(pw, formatted)
+				mu.Unlock()
+				if werr != nil {
+					return
+				}
+			}
+		}(item.name, item.rc)
+	}
+	go func() {
+		wg.Wait()
+		pw.Close()
+	}()
+	return pr, nil
+}
+
+func prefixContainerLine(name, line string) string {
+	end := strings.IndexByte(line, ' ')
+	if end >= 20 && end <= 35 {
+		if _, err := time.Parse(time.RFC3339Nano, line[:end]); err == nil {
+			return line[:end] + " [" + name + "] " + line[end+1:]
+		}
+	}
+	return "[" + name + "] " + line
 }
 
 // stopLogs stops the stream a tab reads, if one is open.
@@ -294,6 +407,9 @@ func (t *logTab) noteSeam(container string, wasEnded bool) {
 
 // hasContainer reports whether a tab may choose name.
 func (s *State) hasContainer(tab *logTab, name string) bool {
+	if name == allContainersChoice && len(tab.containers) > 1 {
+		return true
+	}
 	for _, container := range tab.containers {
 		if container.Name == name {
 			return true
@@ -452,17 +568,15 @@ func (t *logTab) drain() {
 }
 
 // applyLogControls restarts the stream when the controls chose another
-// container, or asked for the previous run.
+// container, time window, or asked for the previous run.
 func (s *State) applyLogControls(tab *logTab) {
 	if tab.opening {
 		return
 	}
-	if tab.container != tab.applied || tab.previous != tab.previousApplied {
-		// The lines of another container are not the lines this stream writes:
-		// the tab starts over. Asking for the last run of the container it
-		// reads keeps them, with a mark where this run ends and that one
-		// begins, since the two runs are the same log of the same container.
-		if tab.container != tab.applied {
+	if tab.container != tab.applied || tab.previous != tab.previousApplied || tab.since != tab.sinceApplied {
+		// The lines of another container or time window are not the lines this
+		// stream writes: the tab starts over.
+		if tab.container != tab.applied || tab.since != tab.sinceApplied {
 			tab.clear()
 		}
 		s.startLogs(tab, tab.container, tab.previous)
@@ -480,11 +594,16 @@ func (t *logTab) append(lines []string) {
 	if len(lines) == 0 {
 		return
 	}
+	hasQuery := t.filterApplied != "" || t.expr != nil
 	for _, line := range lines {
 		number := t.first + len(t.lines)
 		t.lines = append(t.lines, line)
-		if t.matches(line) {
+		matched := t.matches(line)
+		if t.contextMode || matched {
 			t.shown = append(t.shown, number)
+		}
+		if hasQuery && matched {
+			t.matchLines = append(t.matchLines, number)
 		}
 	}
 	t.scanned = t.first + len(t.lines)
@@ -569,6 +688,13 @@ func (t *logTab) drop(n int) {
 	// The dropped numbers are a prefix of shown, which stays sorted.
 	cut := sort.SearchInts(t.shown, t.first)
 	t.shown = append(t.shown[:0], t.shown[cut:]...)
+	if len(t.matchLines) > 0 {
+		mcut := sort.SearchInts(t.matchLines, t.first)
+		t.matchLines = append(t.matchLines[:0], t.matchLines[mcut:]...)
+		if t.matchCursor >= len(t.matchLines) {
+			t.matchCursor = max(0, len(t.matchLines)-1)
+		}
+	}
 	if t.scanned < t.first {
 		t.scanned = t.first
 	}
@@ -596,22 +722,64 @@ func (t *logTab) refilter(query string) {
 	} else {
 		t.filterApplied = strings.ToLower(query)
 	}
+	hasQuery := t.filterApplied != "" || t.expr != nil
 	t.shown = t.shown[:0]
+	t.matchLines = t.matchLines[:0]
 	for i, line := range t.lines {
-		if t.matches(line) {
-			t.shown = append(t.shown, t.first+i)
+		number := t.first + i
+		matched := t.matches(line)
+		if t.contextMode || matched {
+			t.shown = append(t.shown, number)
+		}
+		if hasQuery && matched {
+			t.matchLines = append(t.matchLines, number)
 		}
 	}
+	t.matchCursor = 0
 	t.scanned = t.first + len(t.lines)
 }
 
 // filterKey is the filter and the mode it read, as one string: the buffer is
 // filtered again when this changes.
 func (t *logTab) filterKey() string {
+	prefix := "in"
 	if t.filterRegex {
-		return "re:" + t.filter
+		prefix = "re"
 	}
-	return "in:" + t.filter
+	if t.contextMode {
+		prefix += ":ctx:"
+	} else {
+		prefix += ":flt:"
+	}
+	return prefix + t.filter
+}
+
+// jumpMatch steps matchCursor by delta (-1 for Prev, +1 for Next), selects
+// that matched line in the list, and scrolls it into view.
+func (t *logTab) jumpMatch(delta int) {
+	if len(t.matchLines) == 0 {
+		return
+	}
+	n := len(t.matchLines)
+	t.matchCursor = ((t.matchCursor+delta)%n + n) % n
+	target := t.matchLines[t.matchCursor]
+	row := sort.SearchInts(t.shown, target)
+	if row >= 0 && row < len(t.shown) && t.shown[row] == target {
+		t.follow = false
+		t.selIdx = row
+		t.list.Choose(row)
+		t.list.ScrollIntoView(row)
+	}
+}
+
+func (t *logTab) matchCounter() string {
+	if t.filterApplied == "" && t.expr == nil {
+		return ""
+	}
+	if len(t.matchLines) == 0 {
+		return "0/0"
+	}
+	return fmt.Sprintf("%d/%d", t.matchCursor+1, len(t.matchLines))
 }
 
 // matches reports whether the line passes the tab's filter, as it stands.
@@ -657,8 +825,8 @@ func (t *logTab) line(number int) (string, bool) {
 
 // clear forgets every line the tab read.
 func (t *logTab) clear() {
-	t.lines, t.shown = nil, nil
-	t.first, t.scanned = 0, 0
+	t.lines, t.shown, t.matchLines = nil, nil, nil
+	t.first, t.scanned, t.matchCursor = 0, 0, 0
 }
 
 // paneSide is the pane of a split window that opened the tab.

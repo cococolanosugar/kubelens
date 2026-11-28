@@ -81,7 +81,13 @@ func TestCommandPaletteOffersTheContextsAndNamespaces(t *testing.T) {
 		t.Fatalf("the palette offers %v for a context, want one", s.paletteMatches())
 	}
 	s.paletteQuery = "namespace"
-	if len(s.paletteMatches()) != 2 {
+	nsMatches := 0
+	for _, cmd := range s.paletteMatches() {
+		if len(cmd.id) > 3 && cmd.id[:3] == "ns:" {
+			nsMatches++
+		}
+	}
+	if nsMatches != 2 {
 		t.Fatalf("the palette offers %v for a namespace, want the two not shown", s.paletteMatches())
 	}
 }

@@ -3,18 +3,18 @@ package app
 import "github.com/egoist/mygo/ui"
 
 // themeChoice is the appearance the window draws in, named in the settings
-// file. Paper is the light preset, Graphite and Slate are dark: Slate keeps a
-// neutral grey with more contrast for a remote desktop or a bright room.
+// file. Paper is the light preset; Graphite, Slate and Midnight are dark.
 type themeChoice string
 
 const (
 	themePaper    themeChoice = "paper"
 	themeGraphite themeChoice = "graphite"
 	themeSlate    themeChoice = "slate"
+	themeMidnight themeChoice = "midnight"
 )
 
 // themeChoices is the order the settings page offers them in.
-var themeChoices = []themeChoice{themePaper, themeGraphite, themeSlate}
+var themeChoices = []themeChoice{themePaper, themeGraphite, themeSlate, themeMidnight}
 
 // themeLabel names a preset for the settings page.
 func themeLabel(choice themeChoice) string {
@@ -23,9 +23,16 @@ func themeLabel(choice themeChoice) string {
 		return "Graphite"
 	case themeSlate:
 		return "Slate"
+	case themeMidnight:
+		return "Midnight"
 	default:
 		return "Paper"
 	}
+}
+
+// isDarkTheme reports whether choice is one of the dark presets.
+func isDarkTheme(choice themeChoice) bool {
+	return choice == themeGraphite || choice == themeSlate || choice == themeMidnight
 }
 
 // themeNamed reads the settings file's name, falling back to Paper: a file
@@ -37,9 +44,25 @@ func themeNamed(name string) themeChoice {
 		return themeGraphite
 	case themeSlate:
 		return themeSlate
+	case themeMidnight:
+		return themeMidnight
 	default:
 		return themePaper
 	}
+}
+
+// darkThemeNamed picks the dark preset for FollowSystem: an explicit DarkTheme
+// wins, otherwise a dark ThemeChoice, otherwise Graphite.
+func darkThemeNamed(dark string, fallback themeChoice) themeChoice {
+	if dark != "" {
+		if c := themeNamed(dark); isDarkTheme(c) {
+			return c
+		}
+	}
+	if isDarkTheme(fallback) {
+		return fallback
+	}
+	return themeGraphite
 }
 
 // themeIndex is the preset's place in themeChoices, for the settings page's
@@ -53,14 +76,17 @@ func themeIndex(choice themeChoice) int {
 	return 0
 }
 
-// currentTheme is the theme this frame draws in: the chosen preset, or the one
-// the system's appearance asks for while the window follows it. systemDark is
-// the default theme's Dark, read before the window's theme is replaced.
+// currentTheme is the theme this frame draws in: the chosen preset, or the
+// matching light/dark preset while following the system's appearance.
 func (s *State) currentTheme(systemDark bool) *ui.Theme {
 	choice := s.themeChoice
 	if s.followSystem {
 		if systemDark {
-			choice = themeGraphite
+			if isDarkTheme(s.darkChoice) {
+				choice = s.darkChoice
+			} else {
+				choice = themeGraphite
+			}
 		} else {
 			choice = themePaper
 		}
@@ -70,130 +96,178 @@ func (s *State) currentTheme(systemDark bool) *ui.Theme {
 		return graphiteTheme()
 	case themeSlate:
 		return slateTheme()
+	case themeMidnight:
+		return midnightTheme()
 	default:
 		return paperTheme()
 	}
 }
 
-// paperTheme is the light preset: a warm page, white cards, hairlines and a
-// muted indigo accent, so that a chosen row is a tint rather than a block of
-// saturated blue.
+// paperTheme is the light preset: crisp cool studio canvas, white cards,
+// subtle borders and a clear indigo-blue accent.
 func paperTheme() *ui.Theme {
-	accent := ui.Hex("#4C5A8A")
+	accent := ui.Hex("#3B5BDB")
 	return &ui.Theme{
-		Background:     ui.Hex("#F3F3F0"),
+		Background:     ui.Hex("#F1F2F4"),
 		Surface:        ui.Hex("#FFFFFF"),
-		SurfaceHover:   ui.Hex("#F6F6F8"),
-		SurfacePressed: ui.Hex("#EDEDF1"),
-		Border:         ui.Hex("#E2E2E6"),
-		Text:           ui.Hex("#1C1E22"),
-		TextMuted:      ui.Hex("#6B7280"),
+		SurfaceHover:   ui.Hex("#F4F5F8"),
+		SurfacePressed: ui.Hex("#EAECEF"),
+		Border:         ui.Hex("#E0E3E9"),
+		Text:           ui.Hex("#1A1D24"),
+		TextMuted:      ui.Hex("#646C7A"),
 		Accent:         accent,
-		AccentHover:    ui.Hex("#57669A"),
-		AccentPressed:  ui.Hex("#414E79"),
+		AccentHover:    ui.Hex("#4C6EF5"),
+		AccentPressed:  ui.Hex("#364FC7"),
 		AccentText:     ui.Hex("#FFFFFF"),
-		InactiveAccent: ui.Hex("#9AA1B5"),
-		Danger:         ui.Hex("#B4433E"),
-		Warning:        ui.Hex("#A6721C"),
-		Success:        ui.Hex("#2F7D57"),
-		Selection:      ui.Hex("#C9D3EC"),
+		InactiveAccent: ui.Hex("#9AA5C4"),
+		Danger:         ui.Hex("#B83B37"),
+		Warning:        ui.Hex("#A16A12"),
+		Success:        ui.Hex("#257A52"),
+		Selection:      ui.Hex("#D8E2FE"),
 		Focus:          accent,
 		FocusRingWidth: 2,
-		Inverse:        ui.Hex("#23262C"),
-		InverseText:    ui.Hex("#F5F6F8"),
+		Inverse:        ui.Hex("#1F232B"),
+		InverseText:    ui.Hex("#F5F7FA"),
+		Scrollbar:      ui.Hex("#C9CED8"),
+		ScrollbarWidth: 6,
+		Radius:         6,
 	}
 }
 
-// graphiteTheme is the dark preset: a near-black page with a cold cast, one
-// step of lift for cards, and an accent dull enough that a whole row of it
-// does not glare.
+// graphiteTheme is the neutral dark preset: deep charcoal canvas, elevated
+// slate cards, and a brighter periwinkle accent that reads crisply on dark
+// surfaces.
 func graphiteTheme() *ui.Theme {
-	accent := ui.Hex("#7483B8")
+	accent := ui.Hex("#7C93E6")
 	return &ui.Theme{
 		Dark:           true,
-		Background:     ui.Hex("#14161A"),
-		Surface:        ui.Hex("#1B1E24"),
-		SurfaceHover:   ui.Hex("#23262E"),
-		SurfacePressed: ui.Hex("#2A2E38"),
-		Border:         ui.Hex("#2A2F39"),
+		Background:     ui.Hex("#121419"),
+		Surface:        ui.Hex("#191C23"),
+		SurfaceHover:   ui.Hex("#222630"),
+		SurfacePressed: ui.Hex("#2A2F3B"),
+		Border:         ui.Hex("#2A2F3B"),
 		Text:           ui.Hex("#E6E8EE"),
-		TextMuted:      ui.Hex("#98A0AE"),
+		TextMuted:      ui.Hex("#959DAE"),
 		Accent:         accent,
-		AccentHover:    ui.Hex("#8592C2"),
-		AccentPressed:  ui.Hex("#647099"),
-		AccentText:     ui.Hex("#0F1115"),
-		InactiveAccent: ui.Hex("#3A4152"),
-		Danger:         ui.Hex("#D9706B"),
-		Warning:        ui.Hex("#D0A059"),
-		Success:        ui.Hex("#63B189"),
-		Selection:      ui.Hex("#2C3550"),
+		AccentHover:    ui.Hex("#8FA4EE"),
+		AccentPressed:  ui.Hex("#657AD6"),
+		AccentText:     ui.Hex("#0D1017"),
+		InactiveAccent: ui.Hex("#3B4357"),
+		Danger:         ui.Hex("#E0746F"),
+		Warning:        ui.Hex("#D8A657"),
+		Success:        ui.Hex("#5FB88B"),
+		Selection:      ui.Hex("#2B3759"),
 		Focus:          accent,
 		FocusRingWidth: 2,
 		Inverse:        ui.Hex("#EDEFF3"),
-		InverseText:    ui.Hex("#15171B"),
+		InverseText:    ui.Hex("#14161B"),
+		Scrollbar:      ui.Hex("#383F50"),
+		ScrollbarWidth: 6,
+		Radius:         6,
 	}
 }
 
-// slateTheme is the neutral dark preset for a bright room or a remote desktop:
-// grey rather than blue-black, and a teal accent that survives a washed-out
-// screen.
+// slateTheme is the high-contrast neutral dark preset for bright rooms or
+// remote desktops: balanced gray surfaces and a crisp teal accent.
 func slateTheme() *ui.Theme {
-	accent := ui.Hex("#4FB3A4")
+	accent := ui.Hex("#4FD1C5")
 	return &ui.Theme{
 		Dark:           true,
-		Background:     ui.Hex("#202428"),
-		Surface:        ui.Hex("#272C31"),
-		SurfaceHover:   ui.Hex("#31363C"),
-		SurfacePressed: ui.Hex("#3A4047"),
-		Border:         ui.Hex("#3B424A"),
+		Background:     ui.Hex("#1D2126"),
+		Surface:        ui.Hex("#252A30"),
+		SurfaceHover:   ui.Hex("#2F353D"),
+		SurfacePressed: ui.Hex("#383F48"),
+		Border:         ui.Hex("#3A414A"),
 		Text:           ui.Hex("#F1F4F6"),
 		TextMuted:      ui.Hex("#AEB6BE"),
 		Accent:         accent,
-		AccentHover:    ui.Hex("#5FC2B3"),
-		AccentPressed:  ui.Hex("#3E8F84"),
-		AccentText:     ui.Hex("#0B1417"),
-		InactiveAccent: ui.Hex("#4A555E"),
+		AccentHover:    ui.Hex("#68DDD2"),
+		AccentPressed:  ui.Hex("#3AB8AC"),
+		AccentText:     ui.Hex("#091414"),
+		InactiveAccent: ui.Hex("#47585B"),
 		Danger:         ui.Hex("#EE7A72"),
 		Warning:        ui.Hex("#E0B341"),
 		Success:        ui.Hex("#63BE8C"),
-		Selection:      ui.Hex("#2C4A47"),
+		Selection:      ui.Hex("#264B4A"),
 		Focus:          accent,
 		FocusRingWidth: 2,
 		Inverse:        ui.Hex("#EFF3F5"),
 		InverseText:    ui.Hex("#181C1F"),
+		Scrollbar:      ui.Hex("#444C56"),
+		ScrollbarWidth: 6,
+		Radius:         6,
 	}
 }
 
-// tint blends accent into base, for a chosen row that reads as selected
-// without the whole row taking the accent: the light theme's Paper cards stay
-// cards, and the dark themes' rows stay one step above the page.
+// midnightTheme is the Lens-inspired deep navy-slate preset: cool ocean dark
+// surfaces and a crisp sky-cyan accent.
+func midnightTheme() *ui.Theme {
+	accent := ui.Hex("#38BDF8")
+	return &ui.Theme{
+		Dark:           true,
+		Background:     ui.Hex("#171B22"),
+		Surface:        ui.Hex("#1E242E"),
+		SurfaceHover:   ui.Hex("#272F3C"),
+		SurfacePressed: ui.Hex("#303948"),
+		Border:         ui.Hex("#2E3746"),
+		Text:           ui.Hex("#E8EEF5"),
+		TextMuted:      ui.Hex("#94A3B8"),
+		Accent:         accent,
+		AccentHover:    ui.Hex("#5CCBF9"),
+		AccentPressed:  ui.Hex("#1CA9EA"),
+		AccentText:     ui.Hex("#09131C"),
+		InactiveAccent: ui.Hex("#2D4859"),
+		Danger:         ui.Hex("#F27474"),
+		Warning:        ui.Hex("#E8B84B"),
+		Success:        ui.Hex("#52C78E"),
+		Selection:      ui.Hex("#1E3A52"),
+		Focus:          accent,
+		FocusRingWidth: 2,
+		Inverse:        ui.Hex("#F1F5F9"),
+		InverseText:    ui.Hex("#0F172A"),
+		Scrollbar:      ui.Hex("#3B475A"),
+		ScrollbarWidth: 6,
+		Radius:         6,
+	}
+}
+
+// tint blends accent into base.
 func tint(base, accent ui.Color, amount float32) ui.Color {
 	return base.Mix(accent, amount)
 }
 
+// selectedSurface returns the unified tinted surface color for active sidebar
+// items and selected list rows across all themes.
+func selectedSurface(t *ui.Theme) ui.Color {
+	return tint(t.Surface, t.Accent, 0.16)
+}
+
+// subtleSurface returns a subtle neutral pill/badge surface over t.Surface.
+func subtleSurface(t *ui.Theme) ui.Color {
+	return tint(t.Surface, t.Text, 0.05)
+}
+
+// statusPillColors returns the tinted pill background and foreground color for a
+// resource status string.
+func statusPillColors(t *ui.Theme, status string) (bg, fg ui.Color) {
+	fg = statusColor(t, status)
+	bg = tint(t.Surface, fg, 0.12)
+	return bg, fg
+}
+
 // selectionTheme is the theme the table's own subtree draws in (ui.Themed): a
 // copy of t whose accent is a tint of itself, because the list paints the row
-// it chose in the accent, whole, and mygo v0.10.0 has no per-row hook (a
-// table's CellsStyle paints chosen rows only while it chooses cells, which
-// would take the row clicks and keys the window relies on).
-//
-// So the row a person chose reads as a tint rather than as a block of
-// saturated colour, and the text on it keeps the ordinary text colour. The
-// focus ring keeps the real accent, since a tinted ring would disappear; the
-// sort arrow and the column edge take the tint, because they share the accent
-// field, which is the trade this version's API leaves.
+// it chose in the accent, whole, and mygo v0.10.0 has no per-row hook.
 func selectionTheme(t *ui.Theme) *ui.Theme {
 	sel := *t
 	sel.Accent = tint(t.Surface, t.Accent, selectionTint)
-	sel.AccentHover = tint(t.Surface, t.Accent, selectionTint+0.06)
-	sel.AccentPressed = tint(t.Surface, t.Accent, selectionTint+0.12)
+	sel.AccentHover = tint(t.Surface, t.Accent, selectionTint+0.05)
+	sel.AccentPressed = tint(t.Surface, t.Accent, selectionTint+0.10)
 	sel.AccentText = t.Text
-	sel.InactiveAccent = tint(t.Surface, t.Accent, selectionTint/1.7)
+	sel.InactiveAccent = tint(t.Surface, t.Accent, selectionTint*0.6)
 	sel.Focus = t.Accent
 	return &sel
 }
 
-// selectionTint is how much of the accent fills a chosen row: enough that the
-// row reads as chosen at a glance, little enough that the name stays in its
-// own colour on Paper and the dark presets.
-const selectionTint float32 = 0.26
+// selectionTint balances chosen-row visibility across Paper and dark presets.
+const selectionTint float32 = 0.20

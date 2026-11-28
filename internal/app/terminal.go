@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"fmt"
 	"strings"
 
 	"github.com/egoist/mygo/plugins/terminal"
@@ -90,6 +91,97 @@ type widgetScreen struct{ term *terminal.Terminal }
 
 func (w widgetScreen) view(c *ui.Context) ui.Element { return terminal.View(c, w.term) }
 func (w widgetScreen) close() error                  { return w.term.Close() }
+
+// newLocalTerminalScreen opens a local login shell in a pseudo-terminal. Tests
+// replace it to avoid loading the native Ghostty library.
+var newLocalTerminalScreen = func(dark bool) (terminalScreen, error) {
+	theme := terminal.LightTheme()
+	if dark {
+		theme = terminal.DarkTheme()
+	}
+	term, err := terminal.New(terminal.Options{
+		Font:         terminal.Font{Size: 12},
+		Theme:        theme,
+		CopyOnSelect: terminal.CopyOnSelectClipboard,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return widgetScreen{term: term}, nil
+}
+
+// localTermTab runs a local host shell in the bottom dock, independent of any
+// Kubernetes pod or cluster connection.
+type localTermTab struct {
+	index int
+	term  terminalScreen
+	err   string
+}
+
+func (t *localTermTab) tabLabel() string {
+	if t.index <= 1 {
+		return "Local shell"
+	}
+	return fmt.Sprintf("Local shell #%d", t.index)
+}
+
+func (t *localTermTab) stop() {
+	if t.term != nil {
+		t.term.close()
+		t.term = nil
+	}
+}
+
+func (t *localTermTab) draw(c *ui.Context, s *State) {
+	theme := c.Theme()
+	ui.Row(c).Padding(5, 10).Gap(8).AlignItems(ui.Center).Children(func() {
+		ui.Text(c, "Local shell").FontSize(11).Bold()
+		ui.Text(c, "host terminal").FontSize(11).TextColor(theme.TextMuted)
+		ui.Spacer(c)
+		if ui.Button(c, "Restart").Tooltip("Start a fresh local shell session").Clicked() {
+			t.stop()
+			t.err = ""
+			s.startLocalTerminal(t)
+		}
+	})
+	ui.Divider(c)
+	switch {
+	case t.err != "":
+		s.noteWith(c, "Could not start local shell", t.err, "Try again", func() {
+			t.err = ""
+			s.startLocalTerminal(t)
+		})
+	case t.term != nil:
+		t.term.view(c).Grow(1).FillWidth().AutoFocus()
+	default:
+		s.note(c, "Local shell closed", "Click Restart to launch a new shell.")
+	}
+}
+
+// openLocalTerminal adds and opens a local shell tab in the bottom dock.
+func (s *State) openLocalTerminal() {
+	n := 1
+	for _, tab := range s.tabs {
+		if _, ok := tab.(*localTermTab); ok {
+			n++
+		}
+	}
+	tab := &localTermTab{index: n}
+	s.startLocalTerminal(tab)
+	s.tabs = append(s.tabs, tab)
+	s.tab, s.dockOpen = len(s.tabs)-1, true
+	s.status = "opened " + tab.tabLabel()
+}
+
+func (s *State) startLocalTerminal(tab *localTermTab) {
+	screen, err := newLocalTerminalScreen(s.themeDark)
+	if err != nil {
+		tab.err = err.Error()
+		crashlog.Errorf("local terminal: %v", err)
+		return
+	}
+	tab.term = screen
+}
 
 // termTab is one terminal in the dock: a program in one container of a pod, the
 // session it talks over and the terminal that draws it.

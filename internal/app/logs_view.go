@@ -18,22 +18,42 @@ func (t *logTab) draw(c *ui.Context, s *State) {
 // filter, and how the lines are shown.
 func (s *State) logControls(c *ui.Context, tab *logTab) {
 	t := c.Theme()
-	ui.Row(c).Padding(5, 10).Gap(8).AlignItems(ui.Center).Children(func() {
-		names := make([]string, 0, len(tab.containers))
+	ui.Row(c).Padding(5, 10).Gap(6).AlignItems(ui.Center).Children(func() {
+		names := make([]string, 0, len(tab.containers)+1)
+		if len(tab.containers) > 1 {
+			names = append(names, allContainersChoice)
+		}
 		for _, container := range tab.containers {
 			names = append(names, container.Name)
 		}
 		switch {
-		case len(names) > 1:
-			ui.Select(c, &tab.container, names).Width(170).Label("Container")
-		case len(names) == 1:
-			ui.Text(c, names[0]).FontSize(11).TextColor(t.TextMuted)
+		case len(tab.containers) > 1:
+			ui.Select(c, &tab.container, names).Width(155).Label("Container")
+		case len(tab.containers) == 1:
+			ui.Text(c, tab.containers[0].Name).FontSize(11).TextColor(t.TextMuted)
 		}
+		ui.Select(c, &tab.since, logSinceOptions).Width(78).Label("Since").Tooltip("Time range to fetch")
 		// The field shows what it filters, not "Search": the dock's own word,
 		// which ui.SearchField cannot say.
-		ui.TextInput(c, &tab.filter).Search().Placeholder("Filter logs").
-			Width(180).Label("Filter logs")
+		ui.TextInput(c, &tab.filter).Search().Placeholder("Find or filter logs").
+			Width(170).Label("Filter logs")
 		ui.Toggle(c, &tab.filterRegex, "Regex")
+		ui.Toggle(c, &tab.contextMode, "Context").Tooltip("Keep surrounding lines while highlighting matches")
+		if counter := tab.matchCounter(); counter != "" {
+			ui.Text(c, counter).FontSize(11).TextColor(t.TextMuted).SingleLine()
+			prevBtn := ui.Button(c, "‹").Width(24).Tooltip("Previous match")
+			nextBtn := ui.Button(c, "›").Width(24).Tooltip("Next match")
+			if len(tab.matchLines) == 0 {
+				prevBtn.Disabled(true)
+				nextBtn.Disabled(true)
+			}
+			if prevBtn.Clicked() {
+				tab.jumpMatch(-1)
+			}
+			if nextBtn.Clicked() {
+				tab.jumpMatch(1)
+			}
+		}
 		if ui.Button(c, pauseLabel(tab.paused)).Tooltip("Stop applying what the container writes").Clicked() {
 			tab.paused = !tab.paused
 		}
@@ -137,9 +157,14 @@ func (s *State) logLine(c *ui.Context, tab *logTab, i int) {
 		return
 	}
 	stamp, message := splitLogStamp(line)
-	row := ui.Row(c).Gap(10).AlignItems(ui.Start).Padding(1, 10).Children(func() {
+	containerTag, rest := splitContainerTag(message)
+	row := ui.Row(c).Gap(8).AlignItems(ui.Start).Padding(1, 10).Children(func() {
 		if tab.timestamps && stamp != "" {
 			ui.Text(c, stamp).Font("monospace").FontSize(10.5).TextColor(t.TextMuted.Alpha(0.8)).Shrink(0)
+		}
+		if containerTag != "" {
+			ui.Text(c, containerTag).Font("monospace").FontSize(10.5).TextColor(t.Accent).Shrink(0)
+			message = rest
 		}
 		s.logMessage(c, tab, message)
 	})
@@ -148,9 +173,17 @@ func (s *State) logLine(c *ui.Context, tab *logTab, i int) {
 	row.ContextMenu(func(m *ui.Menu) { s.logLineMenu(m, tab, tab.shown[i]) })
 }
 
-// logMessage draws what the container wrote, with the first match of the filter
-// marked on a background. A line that wraps is drawn whole: splitting it would
-// say where it wraps, which is the wrap's job, not the filter's.
+func splitContainerTag(message string) (string, string) {
+	if !strings.HasPrefix(message, "[") {
+		return "", message
+	}
+	end := strings.Index(message, "] ")
+	if end <= 1 || end > 48 {
+		return "", message
+	}
+	return message[:end+1], message[end+2:]
+}
+
 func (s *State) logMessage(c *ui.Context, tab *logTab, message string) {
 	t := c.Theme()
 	start, end, ok := tab.firstMatch(message)

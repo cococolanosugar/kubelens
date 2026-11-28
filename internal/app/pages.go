@@ -1,6 +1,8 @@
 package app
 
 import (
+	"context"
+	"net/http"
 	"strings"
 	"time"
 
@@ -22,6 +24,21 @@ type promTest struct {
 	err  error
 }
 
+// PromDiscoverySource discovers an in-cluster Prometheus Service reachable via
+// the Kubernetes API server proxy.
+type PromDiscoverySource interface {
+	DiscoverPrometheus(ctx context.Context) (baseURL string, rt http.RoundTripper, label string, found bool)
+}
+
+type promDiscovery struct {
+	gen     int
+	baseURL string
+	rt      http.RoundTripper
+	label   string
+	found   bool
+	manual  bool
+}
+
 // BuildVersion is what this build is, as mygo.json names it: the About page and
 // a crash report both say it.
 const BuildVersion = "0.1.0"
@@ -37,7 +54,7 @@ const version = BuildVersion
 func (s *State) openSettings() {
 	// A change being confirmed, checked or written owns the window: the page is
 	// a place to set things, not to leave a write half-read.
-	if s.modalOpen || s.creating || s.editing || s.diffOpen || s.applyBusy || s.upgradeOpen || s.historyOpen {
+	if s.modalOpen || s.creating || s.editing || s.diffOpen || s.applyBusy || s.upgradeOpen || s.historyOpen || s.clustersOpen {
 		s.status = "finish the change this window shows first"
 		return
 	}
@@ -109,6 +126,75 @@ func (s *State) flushPromTests() {
 			drained = true
 		}
 	}
+	for drained := false; !drained; {
+		select {
+		case d := <-s.promDiscs:
+			s.applyPromDiscovery(d)
+		default:
+			drained = true
+		}
+	}
+}
+
+func (s *State) startPromDiscovery(manual bool) {
+	if s.promDiscovering {
+		return
+	}
+	ds, ok := s.src.(PromDiscoverySource)
+	if !ok {
+		if manual {
+			s.promTestOK, s.promTestMsg = false, "connect to a cluster first to auto-detect Prometheus"
+		}
+		return
+	}
+	if !manual && s.promAutoGen == s.gen {
+		return
+	}
+	s.promAutoGen = s.gen
+	s.promDiscovering = true
+	gen := s.gen
+	ctx := s.ctx
+	wake := s.wake
+	ch := s.promDiscs
+	go func() {
+		baseURL, rt, label, found := ds.DiscoverPrometheus(ctx)
+		ch <- promDiscovery{
+			gen:     gen,
+			baseURL: baseURL,
+			rt:      rt,
+			label:   label,
+			found:   found,
+			manual:  manual,
+		}
+		if wake != nil {
+			wake()
+		}
+	}()
+}
+
+func (s *State) applyPromDiscovery(d promDiscovery) {
+	if d.gen != s.gen {
+		return
+	}
+	s.promDiscovering = false
+	if d.found && (d.manual || (strings.TrimSpace(s.prometheus) == "" && s.prom == nil)) {
+		s.prometheus, s.settingsProm = "", ""
+		s.prom = metrics.NewWithHTTPClient(d.baseURL, &http.Client{Transport: d.rt, Timeout: 8 * time.Second})
+		s.promAutoLabel = d.label
+		s.forgetMetrics()
+		s.cluster.asked = time.Time{}
+		if d.manual {
+			s.persist()
+			s.promTestOK, s.promTestMsg = true, "Auto-detected "+d.label
+		}
+		s.status = "metrics: auto-detected " + d.label
+		s.tickMetrics()
+		s.tickClusterMetrics()
+		return
+	}
+	if d.manual {
+		s.promTestOK, s.promTestMsg = false, "No Prometheus Service found in the cluster"
+	}
 }
 
 // savePrometheus keeps the address typed in the page: the window reads metrics
@@ -116,12 +202,16 @@ func (s *State) flushPromTests() {
 func (s *State) savePrometheus() {
 	addr := strings.TrimSpace(s.settingsProm)
 	s.prometheus, s.settingsProm = addr, addr
+	s.promAutoLabel = ""
 	s.prom = metrics.New(addr)
 	// The charts of the last address are not this address's.
 	s.forgetMetrics()
+	s.cluster.asked = time.Time{}
 	s.persist()
 	if addr == "" {
+		s.promAutoGen = 0
 		s.status = "metrics: no Prometheus configured"
+		s.startPromDiscovery(false)
 		return
 	}
 	s.status = "metrics read from " + addr
@@ -171,14 +261,18 @@ func (s *State) settingsBody(c *ui.Context) {
 	t := c.Theme()
 	// The appearance comes first: it is what the rest of the page is drawn in.
 	s.pageSection(c, "APPEARANCE")
-	ui.Text(c, "The theme the window draws in. While it follows the system's appearance, "+
-		"a light desktop gets Paper and a dark one Graphite.").
+	ui.Text(c, "The theme the window draws in. While Follow system is on, a light desktop uses Paper and a dark desktop uses "+
+		themeLabel(s.darkChoice)+".").
 		FontSize(11).TextColor(t.TextMuted).MaxWidth(480)
 	pick := themeIndex(s.themeChoice)
-	// The window follows the system until the preset is chosen by hand: a click
-	// on one of the three is a person saying which light it wants.
-	if ui.Segmented(c, &pick, "Paper", "Graphite", "Slate").Changed() {
-		s.themeChoice = themeChoices[pick]
+	// Picking a preset switches to it; picking a dark preset also updates the
+	// dark counterpart used when Follow system is enabled.
+	if ui.Segmented(c, &pick, "Paper", "Graphite", "Slate", "Midnight").Changed() {
+		chosen := themeChoices[pick]
+		s.themeChoice = chosen
+		if isDarkTheme(chosen) {
+			s.darkChoice = chosen
+		}
 		s.followSystem = false
 		s.persist()
 	}
@@ -202,13 +296,25 @@ func (s *State) settingsBody(c *ui.Context) {
 		if test.Clicked() {
 			s.testPrometheus()
 		}
+		autoBtn := ui.Button(c, "Auto-detect").Tooltip("Discover an in-cluster Prometheus Service via the API server proxy")
+		if s.promDiscovering || s.phase != phaseLive {
+			autoBtn.Disabled(true)
+		}
+		if autoBtn.Clicked() {
+			s.startPromDiscovery(true)
+		}
 		if ui.PrimaryButton(c, "Save").Clicked() {
 			s.savePrometheus()
 		}
 		if s.promTesting {
 			ui.Text(c, "asking "+strings.TrimSpace(s.settingsProm)+"…").FontSize(11).TextColor(t.TextMuted)
+		} else if s.promDiscovering {
+			ui.Text(c, "scanning cluster services…").FontSize(11).TextColor(t.TextMuted)
 		}
 	})
+	if s.promAutoLabel != "" && strings.TrimSpace(s.prometheus) == "" {
+		ui.Text(c, "Active cluster proxy: "+s.promAutoLabel).FontSize(11).TextColor(t.TextMuted).MaxWidth(480)
+	}
 	if s.promTestMsg != "" {
 		color := t.Success
 		if !s.promTestOK {

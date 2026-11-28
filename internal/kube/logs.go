@@ -21,6 +21,8 @@ type LogOptions struct {
 	// Previous reads the logs of the container's last run rather than the one
 	// running now, which is what a crash loop needs: the run that died.
 	Previous bool
+	// SinceSeconds limits returned logs to the most recent duration when > 0.
+	SinceSeconds int64
 }
 
 // Container is one container of a pod, as a log tab lists them: its name and
@@ -97,14 +99,20 @@ func coresOf(q resource.Quantity) float64 {
 // stream ends by itself when the container stops, and reports the failure when
 // the cluster refuses to stream it, as for a pod that has not started.
 func (c *Connection) OpenLogs(ctx context.Context, o LogOptions) (io.ReadCloser, error) {
-	tail := o.TailLines
-	req := c.client.CoreV1().Pods(o.Namespace).GetLogs(o.Pod, &corev1.PodLogOptions{
+	opts := &corev1.PodLogOptions{
 		Container:  o.Container,
 		Follow:     true,
 		Previous:   o.Previous,
 		Timestamps: true,
-		TailLines:  &tail,
-	})
+	}
+	if o.SinceSeconds > 0 {
+		since := o.SinceSeconds
+		opts.SinceSeconds = &since
+	} else {
+		tail := o.TailLines
+		opts.TailLines = &tail
+	}
+	req := c.client.CoreV1().Pods(o.Namespace).GetLogs(o.Pod, opts)
 	stream, err := req.Stream(ctx)
 	if err != nil {
 		// client-go leaves a failed stream open: close it so the connection

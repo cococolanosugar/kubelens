@@ -135,6 +135,12 @@ func (s *State) rowMenu(m *ui.Menu, row int) {
 			s.askScale()
 		})
 	}
+	if kube.CanTrigger(kind) {
+		s.menuItem(m, "Trigger now…", !live, 0, 0, func(c *ui.Context) {
+			s.openRow(row)
+			s.askTrigger()
+		})
+	}
 	if kube.CanRestart(kind) {
 		s.menuItem(m, "Restart…", !live, 0, 0, func(c *ui.Context) {
 			s.openRow(row)
@@ -165,6 +171,10 @@ func (s *State) rowMenu(m *ui.Menu, row int) {
 		s.menuItem(m, label, !live, 0, 0, func(c *ui.Context) {
 			s.openRow(row)
 			s.askCordon()
+		})
+		s.menuItem(m, "Drain…", !live, 0, 0, func(c *ui.Context) {
+			s.openRow(row)
+			s.askDrain()
 		})
 	}
 	m.Submenu("Copy", func(m *ui.Menu) {

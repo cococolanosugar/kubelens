@@ -5,6 +5,10 @@ import (
 	"fmt"
 	"time"
 
+	batchv1 "k8s.io/api/batch/v1"
+	corev1 "k8s.io/api/core/v1"
+	policyv1 "k8s.io/api/policy/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/dynamic"
@@ -39,18 +43,56 @@ func (c *Connection) delete(ctx context.Context, kind, namespace, name string) e
 		err = c.client.CoreV1().Events(namespace).Delete(ctx, name, metav1.DeleteOptions{})
 	case KindNodes:
 		err = c.client.CoreV1().Nodes().Delete(ctx, name, metav1.DeleteOptions{})
+	case KindNamespaces:
+		err = c.client.CoreV1().Namespaces().Delete(ctx, name, metav1.DeleteOptions{})
 	case KindDeployments:
 		err = c.client.AppsV1().Deployments(namespace).Delete(ctx, name, metav1.DeleteOptions{})
 	case KindStatefulSets:
 		err = c.client.AppsV1().StatefulSets(namespace).Delete(ctx, name, metav1.DeleteOptions{})
 	case KindDaemonSets:
 		err = c.client.AppsV1().DaemonSets(namespace).Delete(ctx, name, metav1.DeleteOptions{})
+	case KindReplicaSets:
+		err = c.client.AppsV1().ReplicaSets(namespace).Delete(ctx, name, metav1.DeleteOptions{})
 	case KindJobs:
 		err = c.client.BatchV1().Jobs(namespace).Delete(ctx, name, metav1.DeleteOptions{})
 	case KindCronJobs:
 		err = c.client.BatchV1().CronJobs(namespace).Delete(ctx, name, metav1.DeleteOptions{})
+	case KindConfigMaps:
+		err = c.client.CoreV1().ConfigMaps(namespace).Delete(ctx, name, metav1.DeleteOptions{})
+	case KindSecrets:
+		err = c.client.CoreV1().Secrets(namespace).Delete(ctx, name, metav1.DeleteOptions{})
+	case KindHPAs:
+		err = c.client.AutoscalingV2().HorizontalPodAutoscalers(namespace).Delete(ctx, name, metav1.DeleteOptions{})
+	case KindPDBs:
+		err = c.client.PolicyV1().PodDisruptionBudgets(namespace).Delete(ctx, name, metav1.DeleteOptions{})
+	case KindResourceQuotas:
+		err = c.client.CoreV1().ResourceQuotas(namespace).Delete(ctx, name, metav1.DeleteOptions{})
+	case KindLimitRanges:
+		err = c.client.CoreV1().LimitRanges(namespace).Delete(ctx, name, metav1.DeleteOptions{})
 	case KindIngresses:
 		err = c.client.NetworkingV1().Ingresses(namespace).Delete(ctx, name, metav1.DeleteOptions{})
+	case KindEndpoints:
+		err = c.client.CoreV1().Endpoints(namespace).Delete(ctx, name, metav1.DeleteOptions{})
+	case KindEndpointSlices:
+		err = c.client.DiscoveryV1().EndpointSlices(namespace).Delete(ctx, name, metav1.DeleteOptions{})
+	case KindNetworkPolicies:
+		err = c.client.NetworkingV1().NetworkPolicies(namespace).Delete(ctx, name, metav1.DeleteOptions{})
+	case KindPVCs:
+		err = c.client.CoreV1().PersistentVolumeClaims(namespace).Delete(ctx, name, metav1.DeleteOptions{})
+	case KindPVs:
+		err = c.client.CoreV1().PersistentVolumes().Delete(ctx, name, metav1.DeleteOptions{})
+	case KindStorageClasses:
+		err = c.client.StorageV1().StorageClasses().Delete(ctx, name, metav1.DeleteOptions{})
+	case KindServiceAccounts:
+		err = c.client.CoreV1().ServiceAccounts(namespace).Delete(ctx, name, metav1.DeleteOptions{})
+	case KindRoles:
+		err = c.client.RbacV1().Roles(namespace).Delete(ctx, name, metav1.DeleteOptions{})
+	case KindRoleBindings:
+		err = c.client.RbacV1().RoleBindings(namespace).Delete(ctx, name, metav1.DeleteOptions{})
+	case KindClusterRoles:
+		err = c.client.RbacV1().ClusterRoles().Delete(ctx, name, metav1.DeleteOptions{})
+	case KindClusterRoleBindings:
+		err = c.client.RbacV1().ClusterRoleBindings().Delete(ctx, name, metav1.DeleteOptions{})
 	default:
 		// A kind the cluster defines deletes through the dynamic client, by
 		// the resource its definition names.
@@ -82,6 +124,12 @@ func (c *Connection) Replicas(ctx context.Context, kind, namespace, name string)
 			return 0, fmt.Errorf("read %s %s: %w", kind, qualified(namespace, name), err)
 		}
 		return derefReplicas(object.Spec.Replicas), nil
+	case KindReplicaSets:
+		object, err := c.client.AppsV1().ReplicaSets(namespace).Get(ctx, name, metav1.GetOptions{})
+		if err != nil {
+			return 0, fmt.Errorf("read %s %s: %w", kind, qualified(namespace, name), err)
+		}
+		return derefReplicas(object.Spec.Replicas), nil
 	}
 	return 0, fmt.Errorf("%s has no replicas to set", kind)
 }
@@ -109,6 +157,13 @@ func (c *Connection) Scale(ctx context.Context, kind, namespace, name string, re
 		}
 		object.Spec.Replicas = &n
 		_, err = c.client.AppsV1().StatefulSets(namespace).Update(ctx, object, metav1.UpdateOptions{})
+	case KindReplicaSets:
+		object, err := c.client.AppsV1().ReplicaSets(namespace).Get(ctx, name, metav1.GetOptions{})
+		if err != nil {
+			return fmt.Errorf("scale %s %s: %w", kind, qualified(namespace, name), err)
+		}
+		object.Spec.Replicas = &n
+		_, err = c.client.AppsV1().ReplicaSets(namespace).Update(ctx, object, metav1.UpdateOptions{})
 	default:
 		return fmt.Errorf("%s cannot be scaled", kind)
 	}
@@ -162,9 +217,93 @@ func (c *Connection) Cordon(ctx context.Context, node string, unschedulable bool
 // CanCordon reports whether a kind is a node, the only object that is cordoned.
 func CanCordon(kind string) bool { return kind == KindNodes }
 
+// Drain cordons a node and evicts its running non-mirror pods (optionally
+// skipping DaemonSet pods). It returns how many pods were evicted.
+func (c *Connection) Drain(ctx context.Context, node string, ignoreDaemonSets bool) (int, error) {
+	if err := c.Cordon(ctx, node, true); err != nil {
+		return 0, err
+	}
+	pods, err := c.client.CoreV1().Pods("").List(ctx, metav1.ListOptions{
+		FieldSelector: "spec.nodeName=" + node,
+	})
+	if err != nil {
+		return 0, fmt.Errorf("list pods on %s: %w", node, err)
+	}
+	evicted := 0
+	for i := range pods.Items {
+		pod := &pods.Items[i]
+		if pod.Spec.NodeName != node {
+			continue
+		}
+		if pod.Status.Phase == corev1.PodSucceeded || pod.Status.Phase == corev1.PodFailed {
+			continue
+		}
+		if _, mirror := pod.Annotations[corev1.MirrorPodAnnotationKey]; mirror {
+			continue
+		}
+		if ignoreDaemonSets {
+			if ctrl := metav1.GetControllerOf(pod); ctrl != nil && ctrl.Kind == "DaemonSet" {
+				continue
+			}
+		}
+		err := c.client.CoreV1().Pods(pod.Namespace).EvictV1(ctx, &policyv1.Eviction{
+			ObjectMeta: metav1.ObjectMeta{Name: pod.Name, Namespace: pod.Namespace},
+		})
+		if err != nil && !apierrors.IsNotFound(err) {
+			return evicted, fmt.Errorf("evict %s/%s: %w", pod.Namespace, pod.Name, err)
+		}
+		evicted++
+	}
+	return evicted, nil
+}
+
 // CanScale reports whether a kind runs a number of replicas to set.
 func CanScale(kind string) bool {
-	return kind == KindDeployments || kind == KindStatefulSets
+	return kind == KindDeployments || kind == KindStatefulSets || kind == KindReplicaSets
+}
+
+// CanTrigger reports whether a kind can be manually triggered to run a Job.
+func CanTrigger(kind string) bool {
+	return kind == KindCronJobs
+}
+
+// TriggerCronJob creates an immediate Job from a CronJob's jobTemplate, as
+// `kubectl create job --from=cronjob/<name>` does.
+func (c *Connection) TriggerCronJob(ctx context.Context, namespace, name string) (string, error) {
+	cj, err := c.client.BatchV1().CronJobs(namespace).Get(ctx, name, metav1.GetOptions{})
+	if err != nil {
+		return "", fmt.Errorf("read cronjob %s: %w", qualified(namespace, name), err)
+	}
+	suffix := fmt.Sprintf("-manual-%d", time.Now().Unix()%100000)
+	base := name
+	if len(base)+len(suffix) > 63 {
+		base = base[:63-len(suffix)]
+	}
+	jobName := base + suffix
+	annotations := make(map[string]string, len(cj.Spec.JobTemplate.Annotations)+1)
+	for k, v := range cj.Spec.JobTemplate.Annotations {
+		annotations[k] = v
+	}
+	annotations["cronjob.kubernetes.io/instantiate"] = "manual"
+	labels := make(map[string]string, len(cj.Spec.JobTemplate.Labels))
+	for k, v := range cj.Spec.JobTemplate.Labels {
+		labels[k] = v
+	}
+	job := &batchv1.Job{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:            jobName,
+			Namespace:       namespace,
+			Labels:          labels,
+			Annotations:     annotations,
+			OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(cj, batchv1.SchemeGroupVersion.WithKind("CronJob"))},
+		},
+		Spec: cj.Spec.JobTemplate.Spec,
+	}
+	created, err := c.client.BatchV1().Jobs(namespace).Create(ctx, job, metav1.CreateOptions{})
+	if err != nil {
+		return "", fmt.Errorf("trigger cronjob %s: %w", qualified(namespace, name), err)
+	}
+	return created.Name, nil
 }
 
 // CanRestart reports whether a kind has pods a restart rolls.

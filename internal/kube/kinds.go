@@ -58,22 +58,44 @@ type Kind struct {
 // Sidebar headings, in the order the catalog shows them.
 const (
 	GroupWorkloads = "Workloads"
+	GroupConfig    = "Config"
 	GroupNetwork   = "Network"
+	GroupStorage   = "Storage"
+	GroupAccess    = "Access"
 	GroupCluster   = "Cluster"
 )
 
 // Kind names, as the sidebar shows them.
 const (
-	KindPods         = "Pods"
-	KindDeployments  = "Deployments"
-	KindStatefulSets = "StatefulSets"
-	KindDaemonSets   = "DaemonSets"
-	KindJobs         = "Jobs"
-	KindCronJobs     = "CronJobs"
-	KindServices     = "Services"
-	KindIngresses    = "Ingresses"
-	KindNodes        = "Nodes"
-	KindEvents       = "Events"
+	KindPods                = "Pods"
+	KindDeployments         = "Deployments"
+	KindStatefulSets        = "StatefulSets"
+	KindDaemonSets          = "DaemonSets"
+	KindReplicaSets         = "ReplicaSets"
+	KindJobs                = "Jobs"
+	KindCronJobs            = "CronJobs"
+	KindConfigMaps          = "ConfigMaps"
+	KindSecrets             = "Secrets"
+	KindHPAs                = "HPAs"
+	KindPDBs                = "PodDisruptionBudgets"
+	KindResourceQuotas      = "ResourceQuotas"
+	KindLimitRanges         = "LimitRanges"
+	KindServices            = "Services"
+	KindIngresses           = "Ingresses"
+	KindEndpoints           = "Endpoints"
+	KindEndpointSlices      = "EndpointSlices"
+	KindNetworkPolicies     = "NetworkPolicies"
+	KindPVCs                = "PersistentVolumeClaims"
+	KindPVs                 = "PersistentVolumes"
+	KindStorageClasses      = "StorageClasses"
+	KindServiceAccounts     = "ServiceAccounts"
+	KindRoles               = "Roles"
+	KindRoleBindings        = "RoleBindings"
+	KindClusterRoles        = "ClusterRoles"
+	KindClusterRoleBindings = "ClusterRoleBindings"
+	KindNodes               = "Nodes"
+	KindNamespaces          = "Namespaces"
+	KindEvents              = "Events"
 )
 
 // kinds are every resource kind the window browses, in sidebar order.
@@ -86,16 +108,59 @@ var kinds = []Kind{
 		Watch: watchStatefulSets, Row: statefulSetRow, Detail: statefulSetDetail},
 	{Name: KindDaemonSets, KindName: "DaemonSet", Group: GroupWorkloads, Object: &appsv1.DaemonSet{}, Resource: appsv1.SchemeGroupVersion.WithResource("daemonsets"),
 		Watch: watchDaemonSets, Row: daemonSetRow, Detail: daemonSetDetail},
+	{Name: KindReplicaSets, KindName: "ReplicaSet", Group: GroupWorkloads, Object: &appsv1.ReplicaSet{}, Resource: appsv1.SchemeGroupVersion.WithResource("replicasets"),
+		Watch: watchReplicaSets, Row: replicaSetRow, Detail: replicaSetDetail},
 	{Name: KindJobs, KindName: "Job", Group: GroupWorkloads, Object: &batchv1.Job{}, Resource: batchv1.SchemeGroupVersion.WithResource("jobs"),
 		Watch: watchJobs, Row: jobRow, Detail: jobDetail},
 	{Name: KindCronJobs, KindName: "CronJob", Group: GroupWorkloads, Object: &batchv1.CronJob{}, Resource: batchv1.SchemeGroupVersion.WithResource("cronjobs"),
 		Watch: watchCronJobs, Row: cronJobRow, Detail: cronJobDetail},
+
+	{Name: KindConfigMaps, KindName: "ConfigMap", Group: GroupConfig, Object: &corev1.ConfigMap{}, Resource: corev1.SchemeGroupVersion.WithResource("configmaps"),
+		Watch: watchConfigMaps, Row: configMapRow, Detail: configMapDetail},
+	{Name: KindSecrets, KindName: "Secret", Group: GroupConfig, Object: &corev1.Secret{}, Resource: corev1.SchemeGroupVersion.WithResource("secrets"),
+		Watch: watchSecrets, Row: secretRow, Detail: secretDetail},
+	{Name: KindHPAs, KindName: "HorizontalPodAutoscaler", Group: GroupConfig, Object: hpaObject(), Resource: hpaGVR,
+		Watch: watchHPAs, Row: hpaRow, Detail: hpaDetail},
+	{Name: KindPDBs, KindName: "PodDisruptionBudget", Group: GroupConfig, Object: pdbObject(), Resource: pdbGVR,
+		Watch: watchPDBs, Row: pdbRow, Detail: pdbDetail},
+	{Name: KindResourceQuotas, KindName: "ResourceQuota", Group: GroupConfig, Object: &corev1.ResourceQuota{}, Resource: corev1.SchemeGroupVersion.WithResource("resourcequotas"),
+		Watch: watchResourceQuotas, Row: resourceQuotaRow, Detail: resourceQuotaDetail},
+	{Name: KindLimitRanges, KindName: "LimitRange", Group: GroupConfig, Object: &corev1.LimitRange{}, Resource: corev1.SchemeGroupVersion.WithResource("limitranges"),
+		Watch: watchLimitRanges, Row: limitRangeRow, Detail: limitRangeDetail},
+
 	{Name: KindServices, KindName: "Service", Group: GroupNetwork, Object: &corev1.Service{}, Resource: corev1.SchemeGroupVersion.WithResource("services"),
 		Watch: watchServices, Row: serviceRow, Detail: serviceDetail},
+	{Name: KindEndpoints, KindName: "Endpoints", Group: GroupNetwork, Object: &corev1.Endpoints{}, Resource: corev1.SchemeGroupVersion.WithResource("endpoints"),
+		Watch: watchEndpoints, Row: endpointsRow, Detail: endpointsDetail},
+	{Name: KindEndpointSlices, KindName: "EndpointSlice", Group: GroupNetwork, Object: endpointSliceObject(), Resource: endpointSliceGVR,
+		Watch: watchEndpointSlices, Row: endpointSliceRow, Detail: endpointSliceDetail},
 	{Name: KindIngresses, KindName: "Ingress", Group: GroupNetwork, Object: &networkingv1.Ingress{}, Resource: networkingv1.SchemeGroupVersion.WithResource("ingresses"),
 		Watch: watchIngresses, Row: ingressRow, Detail: ingressDetail},
+	{Name: KindNetworkPolicies, KindName: "NetworkPolicy", Group: GroupNetwork, Object: &networkingv1.NetworkPolicy{}, Resource: networkingv1.SchemeGroupVersion.WithResource("networkpolicies"),
+		Watch: watchNetworkPolicies, Row: networkPolicyRow, Detail: networkPolicyDetail},
+
+	{Name: KindPVCs, KindName: "PersistentVolumeClaim", Group: GroupStorage, Object: &corev1.PersistentVolumeClaim{}, Resource: corev1.SchemeGroupVersion.WithResource("persistentvolumeclaims"),
+		Watch: watchPVCs, Row: pvcRow, Detail: pvcDetail},
+	{Name: KindPVs, KindName: "PersistentVolume", Group: GroupStorage, ClusterScoped: true, Object: &corev1.PersistentVolume{}, Resource: corev1.SchemeGroupVersion.WithResource("persistentvolumes"),
+		Watch: watchPVs, Row: pvRow, Detail: pvDetail},
+	{Name: KindStorageClasses, KindName: "StorageClass", Group: GroupStorage, ClusterScoped: true, Object: storageClassObject(), Resource: storageClassGVR,
+		Watch: watchStorageClasses, Row: storageClassRow, Detail: storageClassDetail},
+
+	{Name: KindServiceAccounts, KindName: "ServiceAccount", Group: GroupAccess, Object: &corev1.ServiceAccount{}, Resource: corev1.SchemeGroupVersion.WithResource("serviceaccounts"),
+		Watch: watchServiceAccounts, Row: serviceAccountRow, Detail: serviceAccountDetail},
+	{Name: KindRoles, KindName: "Role", Group: GroupAccess, Object: roleObject(), Resource: roleGVR,
+		Watch: watchRoles, Row: roleRow, Detail: roleDetail},
+	{Name: KindRoleBindings, KindName: "RoleBinding", Group: GroupAccess, Object: roleBindingObject(), Resource: roleBindingGVR,
+		Watch: watchRoleBindings, Row: roleBindingRow, Detail: roleBindingDetail},
+	{Name: KindClusterRoles, KindName: "ClusterRole", Group: GroupAccess, ClusterScoped: true, Object: clusterRoleObject(), Resource: clusterRoleGVR,
+		Watch: watchClusterRoles, Row: clusterRoleRow, Detail: clusterRoleDetail},
+	{Name: KindClusterRoleBindings, KindName: "ClusterRoleBinding", Group: GroupAccess, ClusterScoped: true, Object: clusterRoleBindingObject(), Resource: clusterRoleBindingGVR,
+		Watch: watchClusterRoleBindings, Row: clusterRoleBindingRow, Detail: clusterRoleBindingDetail},
+
 	{Name: KindNodes, KindName: "Node", Group: GroupCluster, ClusterScoped: true, Object: &corev1.Node{}, Resource: corev1.SchemeGroupVersion.WithResource("nodes"),
 		Watch: watchNodes, Row: nodeRow, Detail: nodeDetail},
+	{Name: KindNamespaces, KindName: "Namespace", Group: GroupCluster, ClusterScoped: true, Object: &corev1.Namespace{}, Resource: corev1.SchemeGroupVersion.WithResource("namespaces"),
+		Watch: watchNamespaces, Row: namespaceRow, Detail: namespaceDetail},
 	{Name: KindEvents, KindName: "Event", Group: GroupCluster, Object: &corev1.Event{}, Resource: corev1.SchemeGroupVersion.WithResource("events"),
 		Watch: watchEvents, Row: eventRow, Detail: eventDetail},
 }
@@ -238,7 +303,11 @@ func rowOf(schema *model.Schema, object metav1.Object, status string, created ti
 	all := make([]string, 0, len(cells)+1)
 	all = append(all, ageOf(created))
 	all = append(all, cells...)
-	return model.NewRow(schema, object.GetNamespace(), object.GetName(), status, created, all...)
+	row := model.NewRow(schema, object.GetNamespace(), object.GetName(), status, created, all...)
+	if labels := object.GetLabels(); len(labels) > 0 {
+		row.Labels = labels
+	}
+	return row
 }
 
 // replicas reads a workload's wanted replicas, one when it says nothing, as

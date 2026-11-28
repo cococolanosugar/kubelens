@@ -87,6 +87,9 @@ func (s *State) logError(what string, err error) {
 // shell sets it, because only the shell may talk to the desktop.
 func (s *State) SetOpenFolder(open func(path string)) { s.openFolder = open }
 
+// SetOpenURL names the way to launch an http/https URL in the desktop browser.
+func (s *State) SetOpenURL(open func(url string)) { s.openURL = open }
+
 // openLogFolder shows the folder the log lives in.
 func (s *State) openLogFolder() {
 	dir, err := crashlog.Dir()

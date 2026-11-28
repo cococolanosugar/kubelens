@@ -594,3 +594,83 @@ func TestDiscoveryAddsTheClustersOwnKinds(t *testing.T) {
 		t.Fatalf("the column menu cannot show a wide column: %v", shown)
 	}
 }
+
+func TestMultiNamespaceSelectionFiltersRows(t *testing.T) {
+	s, d := testState(t)
+	s.nsOptions = []string{allNamespaces, "default", "kube-system", "zadig"}
+	rows := []model.Row{
+		model.NewRow(kube.PodsSchema, "default", "pod-a", "Running", time.Now()),
+		model.NewRow(kube.PodsSchema, "kube-system", "coredns", "Running", time.Now()),
+		model.NewRow(kube.PodsSchema, "zadig", "aslan", "Pending", time.Now()),
+	}
+	s.src.(*fakeSource).rows = rows
+	s.rows = rows
+	s.rowsDirty = true
+	s.flush()
+
+	// Select first namespace -> narrows watch directly to "default".
+	s.toggleNamespace("default")
+	s.flush()
+	if got := d.last().ns; got != "default" {
+		t.Fatalf("single toggle watched %q, want default", got)
+	}
+
+	// Add second namespace -> watches cluster-wide ("") and filters shown rows to both.
+	s.toggleNamespace("zadig")
+	s.flush()
+	if got := d.last().ns; got != "" {
+		t.Fatalf("multi toggle watched %q, want cluster-wide empty", got)
+	}
+	if s.namespaceDropdownLabel() != "2 namespaces" {
+		t.Fatalf("dropdown label %q, want 2 namespaces", s.namespaceDropdownLabel())
+	}
+	s.src.(*fakeSource).rows = rows
+	s.rows = rows
+	s.rowsDirty = true
+	s.refresh()
+	if len(s.shown) != 2 {
+		t.Fatalf("shown %d rows across 2 namespaces, want 2", len(s.shown))
+	}
+	for _, r := range s.shown {
+		if r.Namespace == "kube-system" {
+			t.Fatalf("unexpected row from unselected namespace: %+v", r)
+		}
+	}
+
+	// Reset via All namespaces.
+	s.toggleNamespace(allNamespaces)
+	s.flush()
+	if s.nsValue != allNamespaces || len(s.nsMulti) != 0 {
+		t.Fatalf("after All namespaces: nsValue=%q nsMulti=%v", s.nsValue, s.nsMulti)
+	}
+}
+
+func TestLabelAndStatusFilters(t *testing.T) {
+	s, _ := testState(t)
+	r1 := model.NewRow(kube.PodsSchema, "default", "api-1", "Running", time.Now())
+	r1.Labels = map[string]string{"app": "api", "tier": "backend"}
+	r2 := model.NewRow(kube.PodsSchema, "default", "web-1", "CrashLoopBackOff", time.Now())
+	r2.Labels = map[string]string{"app": "web", "tier": "frontend"}
+	s.rows = []model.Row{r1, r2}
+	s.rowsDirty = true
+	s.refresh()
+
+	s.query = "app=web"
+	s.refresh()
+	if len(s.shown) != 1 || s.shown[0].Name != "web-1" {
+		t.Fatalf("label filter app=web got %v, want web-1", s.shown)
+	}
+
+	s.query = "l:tier=backend"
+	s.refresh()
+	if len(s.shown) != 1 || s.shown[0].Name != "api-1" {
+		t.Fatalf("label filter l:tier=backend got %v, want api-1", s.shown)
+	}
+
+	s.query = ""
+	s.statusFilter = "CrashLoopBackOff"
+	s.refresh()
+	if len(s.shown) != 1 || s.shown[0].Name != "web-1" {
+		t.Fatalf("statusFilter CrashLoopBackOff got %v, want web-1", s.shown)
+	}
+}

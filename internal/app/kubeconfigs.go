@@ -65,9 +65,10 @@ func (s *State) setKubeconfigs(paths []string) {
 	}
 	// The context of before, when the files still name it: changing where the
 	// contexts are read from is not a reason to leave the one shown.
-	for i, ctx := range s.contexts {
+	for _, ctx := range s.contexts {
 		if ctx.Name == previous {
-			s.active, s.contextIdx, s.lastContext = ctx.Name, i, i
+			s.active = ctx.Name
+			s.syncContextIndex()
 			break
 		}
 	}

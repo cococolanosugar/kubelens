@@ -352,7 +352,11 @@ func dynamicRow(columns []Column) func(any) model.Row {
 				cells = append(cells, value)
 			}
 		}
-		return model.NewRow(schema, object.GetNamespace(), object.GetName(), status, created, cells...)
+		row := model.NewRow(schema, object.GetNamespace(), object.GetName(), status, created, cells...)
+		if labels := object.GetLabels(); len(labels) > 0 {
+			row.Labels = labels
+		}
+		return row
 	}
 }
 

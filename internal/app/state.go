@@ -27,6 +27,9 @@ import (
 // allNamespaces is the filter choice that watches every namespace.
 const allNamespaces = "All namespaces"
 
+// statusFilterAll shows every status in non-Event resource tables.
+const statusFilterAll = "All statuses"
+
 // phase is how the window stands with its cluster.
 type phase int
 
@@ -36,6 +39,14 @@ const (
 	phaseError
 	phaseNoContext
 )
+
+// clusterHealth remembers what the window last saw from one kubeconfig context,
+// so switching away does not erase whether a cluster was live or failed to
+// dial.
+type clusterHealth struct {
+	phase phase
+	err   string
+}
 
 // Source is the live data behind the window: the real one watches a cluster
 // through client-go, tests use a fake.
@@ -98,9 +109,16 @@ type State struct {
 	active     string // the context the window is looking at
 	contextErr string
 
-	contextList ui.ListState
-	contextIdx  int
-	lastContext int
+	contextIdx       int
+	lastContext      int
+	clustersFolded   bool
+	clusterQuery     string
+	lastClusterQuery string
+	clusterStatus    map[string]clusterHealth
+	disconnected     bool
+	clustersOpen     bool
+	clustersQuery    string
+	switchTarget     int
 
 	// The connection, dialled in the background so the window never blocks.
 	ctx        context.Context
@@ -307,8 +325,10 @@ type State struct {
 	onboardErr  string
 
 	// The appearance the window draws in (theme.go): the preset chosen in the
-	// settings page, and whether the system's light or dark decides for it.
+	// settings page, the dark preset used when following a dark desktop, and
+	// whether the system's light or dark decides for it.
 	themeChoice  themeChoice
+	darkChoice   themeChoice
 	followSystem bool
 
 	// selectionMark is the accent the window draws in before the table's own
@@ -349,16 +369,21 @@ type State struct {
 
 	// The metrics page: the Prometheus the window reads, what it answered of
 	// the object the panel shows, and the channel the background brings it on.
-	prom      *metrics.Client
-	metrics   metricCharts
-	metricAsk chan metricAnswer
-	metricGen int
+	prom            *metrics.Client
+	promAutoLabel   string
+	promAutoGen     int
+	promDiscovering bool
+	promDiscs       chan promDiscovery
+	metrics         metricCharts
+	metricAsk       chan metricAnswer
+	metricGen       int
 	// metricsWindowIdx is the window the charts cover, an index into
 	// metricsWindows; the settings file keeps its label.
 	metricsWindowIdx int
 	// The cluster page: what it answered, and the channel it comes back on.
-	cluster    clusterMetrics
-	clusterAsk chan clusterAnswer
+	cluster        clusterMetrics
+	clusterAsk     chan clusterAnswer
+	secretRevealed map[string]bool
 
 	status string
 
@@ -372,6 +397,7 @@ type State struct {
 	crashReport string
 	crashFrames int
 	openFolder  func(path string)
+	openURL     func(url string)
 
 	// The desktop's dialogs, and what they answered: only the shell may show
 	// one, and a dialog blocks until it is answered, so it runs on a goroutine
@@ -566,6 +592,7 @@ func newState(load func() ([]kube.Context, string, error), dial Fetcher) *State 
 		metricAsk:      make(chan metricAnswer, 2),
 		clusterAsk:     make(chan clusterAnswer, 2),
 		promTests:      make(chan promTest, 2),
+		promDiscs:      make(chan promDiscovery, 2),
 		updateChecks:   make(chan updateCheckResult, 2),
 		updateTicks:    make(chan updateTick, 8),
 		updateInstalls: make(chan updateInstallResult, 2),
@@ -577,16 +604,17 @@ func newState(load func() ([]kube.Context, string, error), dial Fetcher) *State 
 		pins:           map[string][]Pin{},
 		hidden:         map[string]map[string]bool{},
 		savedNS:        map[string]string{},
+		clusterStatus:  map[string]clusterHealth{},
+		switchTarget:   -1,
 	}
 	s.nsOptions = []string{allNamespaces}
-	s.themeChoice, s.followSystem = themePaper, true
+	s.themeChoice, s.darkChoice, s.followSystem = themePaper, themeGraphite, true
 	s.views, s.tabIdx = newViews(), 0
 	s.viewState = s.views[0]
 	s.splitPct, s.lastSplitPct = 50, 50
 	s.pendingPane = -1
 	s.paneRowSeen = [2]int{-1, -1}
 	s.wireMenus(s.views[0])
-	s.contextList.Selected = &s.contextIdx
 	s.initKinds()
 	s.loader = load
 	s.reload(load)
@@ -605,7 +633,9 @@ func (s *State) initKinds() {
 
 // shippedKinds is the catalog Kubelens itself knows, before the kinds the cluster
 // defines: the ten resources it ships, and the Helm releases helm reads.
-func shippedKinds() []kube.Kind { return append(kube.Kinds(), helmKind(), clusterMetricsKind()) }
+func shippedKinds() []kube.Kind {
+	return append(kube.Kinds(), helmKind(), clusterOverviewKind(), clusterMetricsKind())
+}
 
 // kindGroups lists the catalog: the kinds under their heading, in sidebar
 // order. Each group's list chooses from its own kinds. A kind joins the heading
@@ -646,9 +676,9 @@ func (s *State) setKind(name string) {
 	s.rowIdx, s.lastRowIdx, s.selectedID = -1, -1, ""
 	s.sortOrder = s.defaultSort()
 	s.status = "showing " + name
-	// The Helm releases are read and the cluster page is asked: neither is
+	// The Helm releases are read and the cluster pages are asked: neither is
 	// watched, so there is no kind to point the connection at.
-	if s.src != nil && name != kindHelm && name != kindClusterMetrics {
+	if s.src != nil && name != kindHelm && name != kindClusterMetrics && name != kindClusterOverview {
 		s.src.SetKind(kind.Name)
 	}
 }
@@ -711,6 +741,7 @@ func (s *State) reload(load func() ([]kube.Context, string, error)) {
 		s.contexts, s.contextErr = nil, err.Error()
 		s.phase = phaseNoContext
 		s.status = "kubeconfig: " + err.Error()
+		s.syncContextIndex()
 		return
 	}
 	s.contexts, s.contextErr = contexts, ""
@@ -720,12 +751,7 @@ func (s *State) reload(load func() ([]kube.Context, string, error)) {
 	}
 	// Keep the list's choice on the active context, and do not treat that
 	// initial choice as a click.
-	for i, ctx := range contexts {
-		if ctx.Name == s.active {
-			s.contextIdx, s.lastContext = i, i
-			break
-		}
-	}
+	s.syncContextIndex()
 	if len(contexts) == 0 {
 		s.phase = phaseNoContext
 		s.status = "no contexts in kubeconfig"
@@ -776,12 +802,21 @@ func (s *State) connect(name string) {
 		s.src.Close()
 		s.src = nil
 	}
+	s.disconnected = false
 	s.phase, s.connErr = phaseConnecting, ""
 	s.connectingAt = time.Now()
+	if s.clusterStatus != nil {
+		s.clusterStatus[name] = clusterHealth{phase: phaseConnecting}
+	}
+	s.syncContextIndex()
 	// The metrics of the cluster left behind are not the new one's, and neither
 	// is what its own page answered.
 	s.forgetMetrics()
 	s.cluster = clusterMetrics{}
+	s.promAutoLabel, s.promAutoGen, s.promDiscovering = "", 0, false
+	if strings.TrimSpace(s.prometheus) == "" {
+		s.prom = nil
+	}
 	// The namespace this context was left on, in the tab the window shows; a
 	// namespace the cluster no longer has is dropped when it lists.
 	if ns := s.savedNS[name]; ns != "" {
@@ -841,12 +876,18 @@ func (s *State) applyDial(r dialResult) {
 	}
 	if r.err != nil {
 		s.phase, s.connErr = phaseError, r.err.Error()
+		if s.clusterStatus != nil {
+			s.clusterStatus[s.active] = clusterHealth{phase: phaseError, err: r.err.Error()}
+		}
 		s.status = "connection failed"
 		s.logError("connecting to the cluster", r.err)
 		return
 	}
 	s.src = r.src
 	s.phase = phaseLive
+	if s.clusterStatus != nil {
+		s.clusterStatus[s.active] = clusterHealth{phase: phaseLive}
+	}
 	s.connectedAt = time.Now()
 	s.nsWarning = ""
 	// A cluster whose credentials may not list namespaces still works: the
@@ -864,7 +905,7 @@ func (s *State) applyDial(r dialResult) {
 	// namespace would ask this cluster for objects it cannot list.
 	dropped := s.dropForeignNamespaces()
 	// The fresh connection watches pods until it is told otherwise.
-	if s.kind != kube.KindPods && s.kind != kindHelm {
+	if s.kind != kube.KindPods && s.kind != kindHelm && s.kind != kindClusterMetrics && s.kind != kindClusterOverview {
 		r.src.SetKind(s.kind)
 	}
 	// helm answers for the context the window just opened, not for the one the
@@ -881,6 +922,9 @@ func (s *State) applyDial(r dialResult) {
 	// they join the window's catalog here, in the same frame as the rows.
 	if lister, ok := r.src.(interface{ Kinds() []kube.Kind }); ok {
 		s.addKinds(lister.Kinds())
+	}
+	if s.prom == nil && strings.TrimSpace(s.prometheus) == "" {
+		s.startPromDiscovery(false)
 	}
 }
 
@@ -907,6 +951,27 @@ func (s *State) dropForeignNamespaces() int {
 func (s *State) dropForeignIn(views []*viewState) int {
 	moved := 0
 	for _, v := range views {
+		if len(v.nsMulti) > 0 {
+			for ns := range v.nsMulti {
+				if !slices.Contains(s.nsOptions, ns) {
+					delete(v.nsMulti, ns)
+					moved++
+				}
+			}
+			switch len(v.nsMulti) {
+			case 0:
+				v.nsValue, v.nsApplied, v.ns = allNamespaces, allNamespaces, ""
+			case 1:
+				for ns := range v.nsMulti {
+					v.nsValue, v.nsApplied, v.ns = ns, ns, ns
+				}
+			default:
+				v.nsValue, v.nsApplied, v.ns = allNamespaces, allNamespaces, ""
+			}
+			v.nsMultiVer++
+			v.clearRows()
+			continue
+		}
 		if v.nsValue == allNamespaces || v.nsValue == "" || slices.Contains(s.nsOptions, v.nsValue) {
 			continue
 		}
@@ -946,9 +1011,20 @@ func (s *State) addKinds(kinds []kube.Kind) {
 // watchNamespace points the watch at the namespace the filter chose. force
 // starts the watch of a fresh connection, whose rows are not yet set.
 func (s *State) watchNamespace(force bool) {
-	ns := watchedNamespace(s.nsValue)
+	if s.nsValue != s.nsApplied {
+		if s.nsValue == allNamespaces || s.nsValue == "" {
+			if len(s.nsMulti) <= 1 {
+				s.nsMulti = nil
+			}
+		} else {
+			s.nsMulti = map[string]bool{s.nsValue: true}
+		}
+	}
+	ns := s.effectiveWatchNamespace()
 	if !force && ns == s.ns {
 		s.nsApplied = s.nsValue
+		s.nsMultiApplied = s.nsMultiVer
+		s.rowsDirty = true
 		return
 	}
 	s.ns = ns
@@ -960,6 +1036,7 @@ func (s *State) watchNamespace(force bool) {
 	s.rowIdx, s.lastRowIdx, s.selectedID = -1, -1, ""
 	s.closeDetail()
 	s.nsApplied = s.nsValue
+	s.nsMultiApplied = s.nsMultiVer
 	// The namespace filter is what the next run opens with.
 	s.rememberNamespace()
 	// helm lists per namespace, so a tab whose filter changed asks again.
@@ -1003,7 +1080,7 @@ func (s *State) flush() {
 	s.flushRollout()
 	// The Helm releases come from helm rather than from the watch: taking the
 	// watch's rows here would write another kind's objects into their table.
-	if s.src != nil && s.kind != kindHelm && s.kind != kindClusterMetrics {
+	if s.src != nil && s.kind != kindHelm && s.kind != kindClusterMetrics && s.kind != kindClusterOverview {
 		if rows, changed := s.src.Take(); changed {
 			s.rows, s.rowsDirty = rows, true
 			// A split pane showing the same kind and namespace reads what the
@@ -1013,7 +1090,7 @@ func (s *State) flush() {
 			s.refreshDetail()
 		}
 	}
-	if s.nsValue != s.nsApplied {
+	if s.nsValue != s.nsApplied || s.nsMultiVer != s.nsMultiApplied {
 		s.watchNamespace(false)
 	}
 	s.flushStreams()
@@ -1035,11 +1112,13 @@ func (s *State) refresh() {
 		}
 	}
 	if !s.rowsDirty && s.query == s.queryApplied && s.sortOrder == s.sortApplied &&
-		s.eventType == s.eventTypeApplied && s.eventReason == s.eventReasonApplied {
+		s.eventType == s.eventTypeApplied && s.eventReason == s.eventReasonApplied &&
+		s.statusFilter == s.statusFilterApplied {
 		return
 	}
 	s.queryApplied, s.sortApplied = s.query, s.sortOrder
 	s.eventTypeApplied, s.eventReasonApplied = s.eventType, s.eventReason
+	s.statusFilterApplied = s.statusFilter
 
 	if s.kind == kube.KindEvents {
 		s.reasonOptions = reasonMenu(s.rows)
@@ -1049,14 +1128,26 @@ func (s *State) refresh() {
 			s.eventReason = eventReasonAll
 			s.eventReasonApplied = eventReasonAll
 		}
-	} else if s.reasonOptions != nil {
-		s.reasonOptions = nil
+		s.statusOptions = nil
+	} else {
+		if s.reasonOptions != nil {
+			s.reasonOptions = nil
+		}
+		s.statusOptions = statusMenu(s.rows)
+		if sf := statusFilterValue(s.statusFilter); sf != "" && !slices.Contains(s.statusOptions, sf) {
+			s.statusFilter = statusFilterAll
+			s.statusFilterApplied = statusFilterAll
+		}
 	}
 
 	query := strings.ToLower(strings.TrimSpace(s.query))
 	eventType, eventReason := s.eventFilters()
+	statusWant := statusFilterValue(s.statusFilter)
 	shown := s.shown[:0]
 	for _, row := range s.rows {
+		if len(s.nsMulti) > 1 && !s.nsMulti[row.Namespace] {
+			continue
+		}
 		if query != "" && !matches(row, query) {
 			continue
 		}
@@ -1064,6 +1155,9 @@ func (s *State) refresh() {
 			continue
 		}
 		if eventReason != "" && row.Value(model.KeyReason) != eventReason {
+			continue
+		}
+		if statusWant != "" && !strings.EqualFold(row.Status, statusWant) {
 			continue
 		}
 		shown = append(shown, row)
@@ -1089,11 +1183,93 @@ func (s *State) refresh() {
 	}
 }
 
-// matches reports whether the row passes the filter: its name or the namespace
-// it sits in contains the query, as Lens filters.
+// matches reports whether the row passes the filter: supports plain substrings
+// (name, namespace, status, labels) as well as space-separated key=value,
+// l:key=value, label:key=value, ns=value, and s:status expressions.
 func matches(row model.Row, query string) bool {
-	return strings.Contains(strings.ToLower(row.Name), query) ||
-		strings.Contains(strings.ToLower(row.Namespace), query)
+	terms := strings.Fields(query)
+	if len(terms) == 0 {
+		return true
+	}
+	for _, term := range terms {
+		if !matchTerm(row, term) {
+			return false
+		}
+	}
+	return true
+}
+
+func matchTerm(row model.Row, term string) bool {
+	switch {
+	case strings.HasPrefix(term, "label:"):
+		return matchLabelExpr(row.Labels, strings.TrimPrefix(term, "label:"))
+	case strings.HasPrefix(term, "l:"):
+		return matchLabelExpr(row.Labels, strings.TrimPrefix(term, "l:"))
+	case strings.HasPrefix(term, "status:"):
+		return strings.Contains(strings.ToLower(row.Status), strings.TrimPrefix(term, "status:"))
+	case strings.HasPrefix(term, "s:"):
+		return strings.Contains(strings.ToLower(row.Status), strings.TrimPrefix(term, "s:"))
+	case strings.HasPrefix(term, "ns="):
+		return strings.Contains(strings.ToLower(row.Namespace), strings.TrimPrefix(term, "ns="))
+	case strings.HasPrefix(term, "namespace="):
+		return strings.Contains(strings.ToLower(row.Namespace), strings.TrimPrefix(term, "namespace="))
+	}
+	if strings.Contains(term, "=") {
+		return matchLabelExpr(row.Labels, term)
+	}
+	if strings.Contains(strings.ToLower(row.Name), term) ||
+		strings.Contains(strings.ToLower(row.Namespace), term) ||
+		strings.Contains(strings.ToLower(row.Status), term) {
+		return true
+	}
+	for k, v := range row.Labels {
+		if strings.Contains(strings.ToLower(k), term) || strings.Contains(strings.ToLower(v), term) {
+			return true
+		}
+	}
+	return false
+}
+
+func matchLabelExpr(labels map[string]string, expr string) bool {
+	if expr == "" || len(labels) == 0 {
+		return false
+	}
+	key, val, hasEq := strings.Cut(expr, "=")
+	for k, v := range labels {
+		kl := strings.ToLower(k)
+		if key != "" && !strings.Contains(kl, key) {
+			continue
+		}
+		if !hasEq || val == "" {
+			return true
+		}
+		if strings.Contains(strings.ToLower(v), val) {
+			return true
+		}
+	}
+	return false
+}
+
+func statusMenu(rows []model.Row) []string {
+	seen := make(map[string]bool, 8)
+	out := make([]string, 1, 9)
+	out[0] = statusFilterAll
+	for _, r := range rows {
+		if r.Status == "" || seen[r.Status] {
+			continue
+		}
+		seen[r.Status] = true
+		out = append(out, r.Status)
+	}
+	sort.Strings(out[1:])
+	return out
+}
+
+func statusFilterValue(choice string) string {
+	if choice == "" || choice == statusFilterAll {
+		return ""
+	}
+	return choice
 }
 
 // compare orders two rows by a column's key: counts, shares and durations as
@@ -1145,7 +1321,7 @@ func (s *State) activate(i int) {
 	if i < 0 || i >= len(s.contexts) {
 		return
 	}
-	if name := s.contexts[i].Name; name != s.active {
+	if name := s.contexts[i].Name; name != s.active || s.disconnected {
 		s.active = name
 		s.ensurePins()
 		// The context the window looks at is what the next run opens.
@@ -1167,10 +1343,109 @@ func (s *State) selectRow() {
 
 // namespaceLabel is the filter's choice as the filter bar shows it.
 func (s *State) namespaceLabel() string {
+	if len(s.nsMulti) > 1 {
+		return fmt.Sprintf("%d namespaces", len(s.nsMulti))
+	}
 	if s.nsValue == allNamespaces {
 		return "all namespaces"
 	}
 	return s.nsValue
+}
+
+func (s *State) namespaceDropdownLabel() string {
+	if len(s.nsMulti) > 1 {
+		return fmt.Sprintf("%d namespaces", len(s.nsMulti))
+	}
+	if s.nsValue == "" {
+		return allNamespaces
+	}
+	return s.nsValue
+}
+
+func (s *State) namespaceTooltip() string {
+	if len(s.nsMulti) <= 1 {
+		return "Filter by one or more namespaces"
+	}
+	names := make([]string, 0, len(s.nsMulti))
+	for ns := range s.nsMulti {
+		names = append(names, ns)
+	}
+	sort.Strings(names)
+	return "Namespaces: " + strings.Join(names, ", ")
+}
+
+func (s *State) effectiveWatchNamespace() string {
+	if len(s.nsMulti) > 1 {
+		return ""
+	}
+	if len(s.nsMulti) == 1 {
+		for ns := range s.nsMulti {
+			return ns
+		}
+	}
+	return watchedNamespace(s.nsValue)
+}
+
+func (s *State) isNamespaceChecked(ns string) bool {
+	if ns == allNamespaces {
+		return len(s.nsMulti) == 0 && s.nsValue == allNamespaces
+	}
+	if len(s.nsMulti) > 0 {
+		return s.nsMulti[ns]
+	}
+	return s.nsValue == ns
+}
+
+func (s *State) toggleNamespace(ns string) {
+	if ns == allNamespaces {
+		s.nsMulti = nil
+		s.nsValue = allNamespaces
+		s.nsMultiVer++
+		s.rowsDirty = true
+		s.status = "namespace: " + s.namespaceLabel()
+		return
+	}
+	if s.nsMulti == nil {
+		s.nsMulti = map[string]bool{}
+		if s.nsValue != "" && s.nsValue != allNamespaces {
+			s.nsMulti[s.nsValue] = true
+		}
+	}
+	if s.nsMulti[ns] {
+		delete(s.nsMulti, ns)
+	} else {
+		s.nsMulti[ns] = true
+	}
+	switch len(s.nsMulti) {
+	case 0:
+		s.nsMulti = nil
+		s.nsValue = allNamespaces
+	case 1:
+		for only := range s.nsMulti {
+			s.nsValue = only
+		}
+	default:
+		s.nsValue = allNamespaces
+	}
+	s.nsMultiVer++
+	s.rowsDirty = true
+	s.status = "namespace: " + s.namespaceLabel()
+}
+
+func (s *State) namespaceMenu(m *ui.Menu) {
+	s.checkItem(m, allNamespaces, s.isNamespaceChecked(allNamespaces), false, func(*ui.Context) {
+		s.toggleNamespace(allNamespaces)
+	})
+	if len(s.nsOptions) <= 1 {
+		return
+	}
+	m.Separator()
+	for _, ns := range s.nsOptions[1:] {
+		name := ns
+		s.checkItem(m, name, s.isNamespaceChecked(name), false, func(*ui.Context) {
+			s.toggleNamespace(name)
+		})
+	}
 }
 
 // synced reports whether the watch has listed the pods it watches.
@@ -1202,6 +1477,7 @@ func (s *State) openDetail() {
 		return
 	}
 	s.detail, s.detailOpen = &detail, true
+	s.secretRevealed = nil
 	s.yaml.Buffer.Reset(detail.YAML)
 }
 
@@ -1232,6 +1508,8 @@ func (s *State) refreshDetail() {
 // closeDetail hides the panel, and with it the metrics page that was reading.
 func (s *State) closeDetail() {
 	s.detailOpen, s.detail = false, nil
+	s.secretRevealed = nil
+	s.detailEventsFor = ""
 	s.forgetMetrics()
 }
 
@@ -1476,6 +1754,109 @@ var columnsByKind = map[string][]columnDef{
 		{Key: model.KeyUpToDate, Title: "Up-to-date", Width: 104, Align: ui.End, Priority: 2},
 		ageColumn,
 	},
+	kube.KindReplicaSets: {
+		nameColumn,
+		{Key: model.KeyStatus, Title: "Status", Width: 120, Priority: 1},
+		{Key: model.KeyDesired, Title: "Desired", Width: 76, Align: ui.End, Priority: 1},
+		{Key: model.KeyCurrent, Title: "Current", Width: 76, Align: ui.End, Priority: 2},
+		{Key: model.KeyReadyReplicas, Title: "Ready", Width: 70, Priority: 1},
+		ageColumn,
+	},
+	kube.KindConfigMaps: {
+		nameColumn,
+		{Key: model.KeyKeys, Title: "Keys", Width: 76, Align: ui.End, Priority: 1},
+		ageColumn,
+	},
+	kube.KindSecrets: {
+		nameColumn,
+		{Key: model.KeyStatus, Title: "Type", Width: 210, Priority: 1},
+		{Key: model.KeyKeys, Title: "Keys", Width: 76, Align: ui.End, Priority: 2},
+		ageColumn,
+	},
+	kube.KindHPAs: {
+		nameColumn,
+		{Key: model.KeyStatus, Title: "Status", Width: 100, Priority: 1},
+		{Key: model.KeyReference, Title: "Reference", Width: 180, Priority: 1},
+		{Key: model.KeyTargets, Title: "Targets", Width: 140, Priority: 2},
+		{Key: model.KeyMinMax, Title: "Min/Max", Width: 86, Align: ui.End, Priority: 2},
+		{Key: model.KeyReadyReplicas, Title: "Replicas", Width: 86, Align: ui.End, Priority: 2},
+		ageColumn,
+	},
+	kube.KindPDBs: {
+		nameColumn,
+		{Key: model.KeyStatus, Title: "Status", Width: 110, Priority: 1},
+		{Key: model.KeyMinAvailable, Title: "Min avail", Width: 90, Align: ui.End, Priority: 1},
+		{Key: model.KeyMaxUnavail, Title: "Max unavail", Width: 100, Align: ui.End, Priority: 2},
+		{Key: model.KeyAllowed, Title: "Allowed", Width: 80, Align: ui.End, Priority: 2},
+		ageColumn,
+	},
+	kube.KindResourceQuotas: {
+		nameColumn,
+		{Key: model.KeyScopes, Title: "Scopes", Width: 220, Priority: 2},
+		ageColumn,
+	},
+	kube.KindLimitRanges: {
+		nameColumn,
+		ageColumn,
+	},
+	kube.KindPVCs: {
+		nameColumn,
+		{Key: model.KeyStatus, Title: "Status", Width: 100, Priority: 1},
+		{Key: model.KeyVolume, Title: "Volume", Width: 180, Priority: 2},
+		{Key: model.KeyCapacity, Title: "Capacity", Width: 88, Align: ui.End, Priority: 1},
+		{Key: model.KeyAccessModes, Title: "Access", Width: 84, Priority: 2},
+		{Key: model.KeyStorageClass, Title: "StorageClass", Width: 140, Priority: 3},
+		ageColumn,
+	},
+	kube.KindPVs: {
+		nameColumn,
+		{Key: model.KeyStatus, Title: "Status", Width: 100, Priority: 1},
+		{Key: model.KeyCapacity, Title: "Capacity", Width: 88, Align: ui.End, Priority: 1},
+		{Key: model.KeyAccessModes, Title: "Access", Width: 84, Priority: 2},
+		{Key: model.KeyReclaim, Title: "Reclaim", Width: 88, Priority: 3},
+		{Key: model.KeyClaim, Title: "Claim", Width: 180, Priority: 2},
+		{Key: model.KeyStorageClass, Title: "StorageClass", Width: 130, Priority: 3},
+		ageColumn,
+	},
+	kube.KindStorageClasses: {
+		nameColumn,
+		{Key: model.KeyProvisioner, Title: "Provisioner", Width: 220, Priority: 1},
+		{Key: model.KeyReclaim, Title: "Reclaim", Width: 88, Priority: 2},
+		{Key: model.KeyBindingMode, Title: "Binding", Width: 160, Priority: 2},
+		ageColumn,
+	},
+	kube.KindServiceAccounts: {
+		nameColumn,
+		{Key: model.KeySecrets, Title: "Secrets", Width: 76, Align: ui.End, Priority: 1},
+		ageColumn,
+	},
+	kube.KindRoles: {
+		nameColumn,
+		{Key: model.KeyRules, Title: "Rules", Width: 76, Align: ui.End, Priority: 1},
+		ageColumn,
+	},
+	kube.KindRoleBindings: {
+		nameColumn,
+		{Key: model.KeyRole, Title: "Role", Width: 180, Priority: 1},
+		{Key: model.KeySubjects, Title: "Subjects", Width: 220, Priority: 2},
+		ageColumn,
+	},
+	kube.KindClusterRoles: {
+		nameColumn,
+		{Key: model.KeyRules, Title: "Rules", Width: 76, Align: ui.End, Priority: 1},
+		ageColumn,
+	},
+	kube.KindClusterRoleBindings: {
+		nameColumn,
+		{Key: model.KeyRole, Title: "Role", Width: 180, Priority: 1},
+		{Key: model.KeySubjects, Title: "Subjects", Width: 220, Priority: 2},
+		ageColumn,
+	},
+	kube.KindNamespaces: {
+		nameColumn,
+		{Key: model.KeyStatus, Title: "Status", Width: 110, Priority: 1},
+		ageColumn,
+	},
 	kube.KindJobs: {
 		nameColumn,
 		{Key: model.KeyStatus, Title: "Status", Width: 110, Priority: 1},
@@ -1505,6 +1886,24 @@ var columnsByKind = map[string][]columnDef{
 		{Key: model.KeyStatus, Title: "Class", Width: 100, Priority: 1},
 		{Key: model.KeyHosts, Title: "Hosts", Width: 220, Priority: 2},
 		{Key: model.KeyAddress, Title: "Address", Width: 140, Priority: 3},
+		ageColumn,
+	},
+	kube.KindEndpoints: {
+		nameColumn,
+		{Key: model.KeyStatus, Title: "Status", Width: 96, Priority: 1},
+		{Key: model.KeyEndpoints, Title: "Endpoints", Width: 300, Priority: 1},
+		ageColumn,
+	},
+	kube.KindEndpointSlices: {
+		nameColumn,
+		{Key: model.KeyAddressType, Title: "AddressType", Width: 110, Priority: 2},
+		{Key: model.KeyPorts, Title: "Ports", Width: 110, Priority: 2},
+		{Key: model.KeyEndpoints, Title: "Endpoints", Width: 260, Priority: 1},
+		ageColumn,
+	},
+	kube.KindNetworkPolicies: {
+		nameColumn,
+		{Key: model.KeyPodSelector, Title: "Pod selector", Width: 240, Priority: 1},
 		ageColumn,
 	},
 	kube.KindNodes: {

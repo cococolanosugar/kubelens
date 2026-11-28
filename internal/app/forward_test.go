@@ -11,6 +11,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/xushc/kubelens/internal/kube"
+	"github.com/xushc/kubelens/internal/model"
 )
 
 // A port forward in the dock is a session the cluster opens and a row that says
@@ -277,5 +278,34 @@ func TestTheFormRefusesAPortThatIsNotOne(t *testing.T) {
 	}
 	if len(tab.sessions) != 0 {
 		t.Error("a session was opened for a port that is not one")
+	}
+}
+
+func TestForwardDetailPortStartsImmediatelyAndOpensURL(t *testing.T) {
+	s, src := testForwardState(t)
+	var opened string
+	s.SetOpenURL(func(url string) { opened = url })
+
+	podDetail := &model.Detail{
+		Kind:      "Pod",
+		Namespace: "default",
+		Name:      "api-7d9f2c-2kx",
+		Ports: []model.PortDetail{
+			{Name: "http", Port: 8080, Target: "app", Protocol: "TCP"},
+		},
+	}
+	s.forwardDetailPort(podDetail, podDetail.Ports[0])
+	tab, ok := s.currentTab().(*forwardTab)
+	if !ok {
+		t.Fatalf("expected forward tab, got %T", s.currentTab())
+	}
+	waitForwards(t, s, func() bool { return len(tab.sessions) == 1 && tab.sessions[0].forward != nil })
+	if len(src.asked) != 1 || src.asked[0].RemotePort != 8080 || src.asked[0].Pod != "api-7d9f2c-2kx" {
+		t.Fatalf("unexpected forward request: %+v", src.asked)
+	}
+
+	s.openForwardBrowser(tab.sessions[0])
+	if opened != "http://127.0.0.1:18888" {
+		t.Fatalf("opened URL %q, want http://127.0.0.1:18888", opened)
 	}
 }

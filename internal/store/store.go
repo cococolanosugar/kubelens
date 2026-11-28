@@ -54,9 +54,12 @@ type Config struct {
 	// Onboarded says the window was opened before, and its first run's welcome
 	// page was answered: a file without it is a first run.
 	Onboarded bool `json:"onboarded,omitempty"`
-	// Theme is the appearance the window draws in: "paper", "graphite" or
-	// "slate"; empty is paper, the light preset.
+	// Theme is the appearance the window draws in: "paper", "graphite",
+	// "slate" or "midnight"; empty is paper, the light preset.
 	Theme string `json:"theme,omitempty"`
+	// DarkTheme is the dark preset used when FollowSystem matches a dark
+	// desktop: "graphite", "slate" or "midnight".
+	DarkTheme string `json:"darkTheme,omitempty"`
 	// FollowSystem picks the dark or the light preset from the system's
 	// appearance while it is true. A file without it follows the system.
 	FollowSystem *bool `json:"followSystem,omitempty"`

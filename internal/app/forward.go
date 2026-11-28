@@ -187,6 +187,15 @@ func (t *forwardTab) row(c *ui.Context, s *State, i int) {
 			}
 			ui.Spacer(c)
 			ui.Text(c, session.age()).FontSize(11).TextColor(theme.TextMuted)
+			if session.local > 0 && !session.stopped && !session.ended && session.err == "" {
+				if ui.Button(c, "Open").Tooltip("Open http://" + session.localAddress() + " in browser").Clicked() {
+					s.openForwardBrowser(session)
+				}
+				if ui.Button(c, "Copy").Tooltip("Copy " + session.localAddress()).Clicked() {
+					c.WriteClipboard(session.localAddress())
+					s.status = "copied " + session.localAddress()
+				}
+			}
 			if session.forward != nil && !session.stopped {
 				if ui.Button(c, "Stop").Tooltip("Close this forward").Clicked() {
 					session.forward.Stop()
@@ -330,6 +339,39 @@ func (s *State) openForwardSelected() {
 	default:
 		s.status = "port forwards reach pods and services: choose one in the catalog"
 	}
+}
+
+// forwardDetailPort starts a port forward immediately from a port row in the
+// Pod or Service detail panel.
+func (s *State) forwardDetailPort(detail *model.Detail, port model.PortDetail) {
+	if detail == nil || port.Port <= 0 {
+		return
+	}
+	tab := s.openForward()
+	target := detail.Name
+	if detail.Namespace != "" {
+		target = detail.Namespace + "/" + detail.Name
+	}
+	if detail.Kind == "Service" {
+		target = "svc/" + target
+	}
+	tab.pod = target
+	tab.remote = strconv.FormatInt(int64(port.Port), 10)
+	tab.local = ""
+	s.startForwardFromForm(tab)
+}
+
+func (s *State) openForwardBrowser(session *forwardSession) {
+	if session == nil || session.local <= 0 {
+		return
+	}
+	url := "http://" + session.localAddress()
+	if s.openURL == nil {
+		s.status = "open in browser: " + url
+		return
+	}
+	s.openURL(url)
+	s.status = "opened " + url
 }
 
 // firstPortOf reads the first port out of a services table's ports cell.

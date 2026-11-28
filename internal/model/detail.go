@@ -25,6 +25,21 @@ type Detail struct {
 	Conditions []ConditionDetail
 	// Labels are the object's labels, by name.
 	Labels []Label
+	// Links are related cluster objects (owners, scheduled node, backend
+	// services, PVCs) that the detail panel can navigate to directly.
+	Links []Link
+	// SecretData holds Secret keys and decoded values; Overview masks values by
+	// default until explicitly revealed by the user.
+	SecretData []SecretEntry
+	// ConfigData holds non-sensitive ConfigMap entries for Overview preview.
+	ConfigData []Label
+	// Ports lists container or service ports available for one-click forwarding.
+	Ports []PortDetail
+	// Volumes lists a pod's configured volumes (PVC, ConfigMap, Secret, EmptyDir, etc.).
+	Volumes []VolumeDetail
+	// Selector carries label selectors for workloads and services so the detail
+	// panel can list matching pods directly.
+	Selector map[string]string
 
 	// YAML is the object as the cluster holds it, for the read-only tab.
 	YAML string
@@ -34,6 +49,21 @@ type Detail struct {
 	// revision the controller counts.
 	Paused   bool
 	Revision int
+}
+
+// Link identifies a related Kubernetes object reachable from the detail panel.
+type Link struct {
+	Label     string
+	Kind      string
+	Namespace string
+	Name      string
+}
+
+// SecretEntry holds one key of a Secret with its decoded value and byte size.
+type SecretEntry struct {
+	Key   string
+	Value string
+	Size  int
 }
 
 // Label is one named value: a field of a kind, or one of an object's labels.
@@ -49,6 +79,32 @@ type ContainerDetail struct {
 	State    string // Running, Waiting: CrashLoopBackOff, Terminated: Completed
 	Ready    bool
 	Restarts int32
+	Init     bool
+	Mounts   []VolumeMountDetail
+	EnvRefs  []EnvRefDetail
+}
+
+// VolumeMountDetail describes one volume mount inside a container.
+type VolumeMountDetail struct {
+	Name      string
+	MountPath string
+	ReadOnly  bool
+}
+
+// EnvRefDetail describes an environment variable or envFrom source on a container.
+type EnvRefDetail struct {
+	Name    string
+	Source  string
+	Kind    string // "ConfigMap", "Secret", or ""
+	RefName string
+}
+
+// VolumeDetail describes a volume attached to a pod.
+type VolumeDetail struct {
+	Name    string
+	Source  string
+	Kind    string // "PersistentVolumeClaim", "ConfigMap", "Secret", or ""
+	RefName string
 }
 
 // ConditionDetail is one of a pod's conditions.
@@ -56,4 +112,27 @@ type ConditionDetail struct {
 	Type   string
 	Status string
 	Reason string
+}
+
+// PortDetail describes a Pod container port or Service port shown in Overview.
+type PortDetail struct {
+	Name     string
+	Port     int32
+	Target   string
+	Protocol string
+}
+
+// ClusterCapacity summarizes requested/limited CPU and memory from Pod specs
+// against node allocatable capacity without requiring Prometheus.
+type ClusterCapacity struct {
+	CPUCapacityMillis    int64
+	CPUAllocatableMillis int64
+	CPURequestMillis     int64
+	CPULimitMillis       int64
+	MemCapacityBytes     int64
+	MemAllocatableBytes  int64
+	MemRequestBytes      int64
+	MemLimitBytes        int64
+	PodCapacity          int64
+	PodCount             int
 }

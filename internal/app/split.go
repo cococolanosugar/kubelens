@@ -318,7 +318,7 @@ func (s *State) activatePane(i int) {
 // modalBlocking reports whether a dialog, a page or a write has the window: a
 // pane cannot take it while one does.
 func (s *State) modalBlocking() bool {
-	return s.modalOpen || s.creating || s.editing || s.diffOpen || s.applyBusy || s.upgradeOpen || s.historyOpen
+	return s.modalOpen || s.creating || s.editing || s.diffOpen || s.applyBusy || s.upgradeOpen || s.historyOpen || s.clustersOpen
 }
 
 // paneName names a pane the way the window says it: the pane the keyboard and

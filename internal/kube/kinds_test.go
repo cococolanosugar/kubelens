@@ -7,10 +7,17 @@ import (
 	"time"
 
 	appsv1 "k8s.io/api/apps/v1"
+	autoscalingv2 "k8s.io/api/autoscaling/v2"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
+	discoveryv1 "k8s.io/api/discovery/v1"
 	networkingv1 "k8s.io/api/networking/v1"
+	policyv1 "k8s.io/api/policy/v1"
+	rbacv1 "k8s.io/api/rbac/v1"
+	storagev1 "k8s.io/api/storage/v1"
+	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/util/intstr"
 	"k8s.io/client-go/kubernetes/fake"
 
 	"github.com/xushc/kubelens/internal/model"
@@ -137,6 +144,124 @@ func testObjects() map[string]any {
 				Kind: "Pod", Name: "api-7d9", Namespace: "default", APIVersion: "v1",
 			},
 			LastTimestamp: metav1.NewTime(time.Now().Add(-5 * time.Minute)),
+		},
+		KindReplicaSets: &appsv1.ReplicaSet{
+			ObjectMeta: meta("api-7d9"),
+			Spec: appsv1.ReplicaSetSpec{
+				Replicas: &replicas,
+				Template: corev1.PodTemplateSpec{Spec: corev1.PodSpec{Containers: []corev1.Container{image}}},
+			},
+			Status: appsv1.ReplicaSetStatus{Replicas: 2, ReadyReplicas: 2},
+		},
+		KindConfigMaps: &corev1.ConfigMap{
+			ObjectMeta: meta("app-config"),
+			Data:       map[string]string{"ENV": "prod"},
+		},
+		KindSecrets: &corev1.Secret{
+			ObjectMeta: meta("app-secret"),
+			Type:       corev1.SecretTypeOpaque,
+			Data:       map[string][]byte{"token": []byte("s3cr3t")},
+		},
+		KindHPAs: &autoscalingv2.HorizontalPodAutoscaler{
+			ObjectMeta: meta("api-hpa"),
+			Spec: autoscalingv2.HorizontalPodAutoscalerSpec{
+				ScaleTargetRef: autoscalingv2.CrossVersionObjectReference{Kind: "Deployment", Name: "api"},
+				MaxReplicas:    10,
+			},
+		},
+		KindPVCs: &corev1.PersistentVolumeClaim{
+			ObjectMeta: meta("data-pvc"),
+			Spec: corev1.PersistentVolumeClaimSpec{
+				AccessModes: []corev1.PersistentVolumeAccessMode{corev1.ReadWriteOnce},
+				VolumeName:  "pv-01",
+			},
+			Status: corev1.PersistentVolumeClaimStatus{
+				Phase:    corev1.ClaimBound,
+				Capacity: corev1.ResourceList{corev1.ResourceStorage: resource.MustParse("10Gi")},
+			},
+		},
+		KindPVs: &corev1.PersistentVolume{
+			ObjectMeta: metav1.ObjectMeta{Name: "pv-01", CreationTimestamp: created},
+			Spec: corev1.PersistentVolumeSpec{
+				Capacity:                      corev1.ResourceList{corev1.ResourceStorage: resource.MustParse("10Gi")},
+				AccessModes:                   []corev1.PersistentVolumeAccessMode{corev1.ReadWriteOnce},
+				PersistentVolumeReclaimPolicy: corev1.PersistentVolumeReclaimRetain,
+			},
+			Status: corev1.PersistentVolumeStatus{Phase: corev1.VolumeBound},
+		},
+		KindStorageClasses: &storagev1.StorageClass{
+			ObjectMeta:  metav1.ObjectMeta{Name: "standard", CreationTimestamp: created},
+			Provisioner: "kubernetes.io/no-provisioner",
+		},
+		KindServiceAccounts: &corev1.ServiceAccount{
+			ObjectMeta: meta("sa-api"),
+		},
+		KindRoles: &rbacv1.Role{
+			ObjectMeta: meta("pod-reader"),
+			Rules:      []rbacv1.PolicyRule{{Verbs: []string{"get"}, Resources: []string{"pods"}}},
+		},
+		KindRoleBindings: &rbacv1.RoleBinding{
+			ObjectMeta: meta("read-pods"),
+			RoleRef:    rbacv1.RoleRef{Kind: "Role", Name: "pod-reader"},
+			Subjects:   []rbacv1.Subject{{Kind: "ServiceAccount", Name: "sa-api", Namespace: "default"}},
+		},
+		KindClusterRoles: &rbacv1.ClusterRole{
+			ObjectMeta: metav1.ObjectMeta{Name: "view-all", CreationTimestamp: created},
+			Rules:      []rbacv1.PolicyRule{{Verbs: []string{"list"}, Resources: []string{"nodes"}}},
+		},
+		KindClusterRoleBindings: &rbacv1.ClusterRoleBinding{
+			ObjectMeta: metav1.ObjectMeta{Name: "view-all-binding", CreationTimestamp: created},
+			RoleRef:    rbacv1.RoleRef{Kind: "ClusterRole", Name: "view-all"},
+			Subjects:   []rbacv1.Subject{{Kind: "ServiceAccount", Name: "sa-api", Namespace: "default"}},
+		},
+		KindNamespaces: &corev1.Namespace{
+			ObjectMeta: metav1.ObjectMeta{Name: "default", CreationTimestamp: created},
+			Status:     corev1.NamespaceStatus{Phase: corev1.NamespaceActive},
+		},
+		KindPDBs: &policyv1.PodDisruptionBudget{
+			ObjectMeta: meta("api-pdb"),
+			Spec: policyv1.PodDisruptionBudgetSpec{
+				MinAvailable: ptr(intstr.FromInt32(1)),
+				Selector:     &metav1.LabelSelector{MatchLabels: labels},
+			},
+			Status: policyv1.PodDisruptionBudgetStatus{DisruptionsAllowed: 1, CurrentHealthy: 2, DesiredHealthy: 1, ExpectedPods: 2},
+		},
+		KindResourceQuotas: &corev1.ResourceQuota{
+			ObjectMeta: meta("ns-quota"),
+			Spec:       corev1.ResourceQuotaSpec{Hard: corev1.ResourceList{corev1.ResourcePods: resource.MustParse("20")}},
+			Status: corev1.ResourceQuotaStatus{
+				Hard: corev1.ResourceList{corev1.ResourcePods: resource.MustParse("20")},
+				Used: corev1.ResourceList{corev1.ResourcePods: resource.MustParse("4")},
+			},
+		},
+		KindLimitRanges: &corev1.LimitRange{
+			ObjectMeta: meta("ns-limits"),
+			Spec: corev1.LimitRangeSpec{
+				Limits: []corev1.LimitRangeItem{{
+					Type:    corev1.LimitTypeContainer,
+					Default: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("500m")},
+				}},
+			},
+		},
+		KindEndpoints: &corev1.Endpoints{
+			ObjectMeta: meta("api"),
+			Subsets: []corev1.EndpointSubset{{
+				Addresses: []corev1.EndpointAddress{{IP: "10.0.0.5"}},
+				Ports:     []corev1.EndpointPort{{Port: 8080}},
+			}},
+		},
+		KindEndpointSlices: &discoveryv1.EndpointSlice{
+			ObjectMeta:  meta("api-slice"),
+			AddressType: discoveryv1.AddressTypeIPv4,
+			Endpoints:   []discoveryv1.Endpoint{{Addresses: []string{"10.0.0.5"}}},
+			Ports:       []discoveryv1.EndpointPort{{Port: ptr(int32(8080))}},
+		},
+		KindNetworkPolicies: &networkingv1.NetworkPolicy{
+			ObjectMeta: meta("deny-all"),
+			Spec: networkingv1.NetworkPolicySpec{
+				PodSelector: metav1.LabelSelector{MatchLabels: labels},
+				PolicyTypes: []networkingv1.PolicyType{networkingv1.PolicyTypeIngress},
+			},
 		},
 	}
 }

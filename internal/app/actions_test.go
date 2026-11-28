@@ -29,12 +29,19 @@ type fakeActions struct {
 	scaled    []scaleCall
 	restarted []string
 	cordoned  []cordonCall
+	drained   []drainCall
+	triggered []string
 }
 
 // cordonCall is one node and the state a cordon asked it to take.
 type cordonCall struct {
 	node          string
 	unschedulable bool
+}
+
+type drainCall struct {
+	node             string
+	ignoreDaemonSets bool
 }
 
 type scaleCall struct {
@@ -93,6 +100,26 @@ func (f *fakeActions) Cordon(_ context.Context, node string, unschedulable bool)
 	}
 	f.cordoned = append(f.cordoned, cordonCall{node: node, unschedulable: unschedulable})
 	return nil
+}
+
+func (f *fakeActions) Drain(_ context.Context, node string, ignoreDaemonSets bool) (int, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.err != nil {
+		return 0, f.err
+	}
+	f.drained = append(f.drained, drainCall{node: node, ignoreDaemonSets: ignoreDaemonSets})
+	return 2, nil
+}
+
+func (f *fakeActions) TriggerCronJob(_ context.Context, namespace, name string) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.err != nil {
+		return "", f.err
+	}
+	f.triggered = append(f.triggered, namespace+"/"+name)
+	return name + "-manual-1", nil
 }
 
 // callsCordoned is what the window asked of which nodes.
@@ -276,5 +303,32 @@ func TestEscapeDropsTheDialogWithoutChangingAnything(t *testing.T) {
 	deleted, _, _ := src.calls()
 	if len(deleted) != 0 {
 		t.Errorf("Escape deleted %v", deleted)
+	}
+}
+
+func TestCronJobTriggerDialogCreatesJob(t *testing.T) {
+	s, src := testActionState(t)
+	s.kind = kube.KindCronJobs
+	s.detail = &model.Detail{Kind: "CronJob", Namespace: "default", Name: "nightly"}
+
+	s.askTrigger()
+	if s.confirm != confirmTrigger || !s.modalOpen {
+		t.Fatalf("confirm=%v open=%v, want confirmTrigger", s.confirm, s.modalOpen)
+	}
+	tt := ui.NewTester(s.View, 1440, 900)
+	if !tt.HasText("Trigger CronJob nightly now?") {
+		t.Errorf("trigger dialog missing prompt; texts %q", tt.Texts())
+	}
+
+	s.runTrigger()
+	waitActions(t, s, func() bool { return s.confirm == confirmNone })
+	src.mu.Lock()
+	triggered := append([]string(nil), src.triggered...)
+	src.mu.Unlock()
+	if len(triggered) != 1 || triggered[0] != "default/nightly" {
+		t.Fatalf("triggered=%v, want default/nightly", triggered)
+	}
+	if !strings.Contains(s.status, "nightly-manual-1") {
+		t.Errorf("status=%q, want job name", s.status)
 	}
 }

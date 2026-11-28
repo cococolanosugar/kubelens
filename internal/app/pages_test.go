@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -211,5 +212,49 @@ func TestResetSettingsPutsTheKeptStateBack(t *testing.T) {
 	}
 	if s.hiddenFor(kube.KindPods)[model.KeyNode] {
 		t.Error("the reset kept the hidden column")
+	}
+}
+
+type fakePromDiscoverySource struct {
+	*fakeSource
+	url   string
+	label string
+	found bool
+}
+
+func (f *fakePromDiscoverySource) DiscoverPrometheus(context.Context) (string, http.RoundTripper, string, bool) {
+	return f.url, http.DefaultTransport, f.label, f.found
+}
+
+func TestAutoDetectPrometheusWiresClusterProxy(t *testing.T) {
+	server := promServer(t, "")
+	defer server.Close()
+
+	s, d := testState(t)
+	s.prometheus, s.settingsProm, s.prom = "", "", nil
+	s.src = &fakePromDiscoverySource{
+		fakeSource: d.last(),
+		url:        server.URL,
+		label:      "monitoring/kube-prometheus-stack-prometheus:http-web (cluster proxy)",
+		found:      true,
+	}
+
+	tt := ui.NewTester(s.View, 1440, 900)
+	tt.Key(ui.Ctrl, ui.KeyComma)
+	tt.Frame()
+	if err := tt.Click("Auto-detect"); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for s.promDiscovering && time.Now().Before(deadline) {
+		s.flush()
+		time.Sleep(time.Millisecond)
+	}
+	s.flush()
+	if s.prom == nil || s.prom.Address() != server.URL {
+		t.Fatalf("prom=%v, want %q", s.prom, server.URL)
+	}
+	if !s.promTestOK || !strings.Contains(s.promTestMsg, "kube-prometheus-stack-prometheus") {
+		t.Fatalf("unexpected discovery status ok=%v msg=%q", s.promTestOK, s.promTestMsg)
 	}
 }

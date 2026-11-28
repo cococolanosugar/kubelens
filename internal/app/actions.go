@@ -26,6 +26,17 @@ type ActionSource interface {
 	Cordon(ctx context.Context, node string, unschedulable bool) error
 }
 
+// DrainSource is an ActionSource that can also cordon a node and evict its
+// workloads cleanly.
+type DrainSource interface {
+	Drain(ctx context.Context, node string, ignoreDaemonSets bool) (int, error)
+}
+
+// TriggerSource can manually spawn a Job from a CronJob.
+type TriggerSource interface {
+	TriggerCronJob(ctx context.Context, namespace, name string) (string, error)
+}
+
 // confirm is what the dialog is asking about, if anything.
 type confirm int
 
@@ -37,6 +48,8 @@ const (
 	// confirmCordon is a node: the change is reversible, so it asks once rather
 	// than for the name typed.
 	confirmCordon
+	// confirmDrain cordons a node and evicts non-mirror pods running on it.
+	confirmDrain
 	// confirmHelmUninstall is a Helm release rather than an object: it asks for
 	// the release's name, as a delete does, because helm keeps the history of
 	// what it removes and a mis-click costs a release.
@@ -50,6 +63,11 @@ const (
 	// go on): both are reversible, so each asks once.
 	confirmRollback
 	confirmPause
+	// confirmSwitchCluster asks before closing active terminal or port-forward
+	// sessions when switching to another cluster.
+	confirmSwitchCluster
+	// confirmTrigger asks before creating a manual Job from a CronJob.
+	confirmTrigger
 )
 
 // actionTarget is the object a dialog will change, and what it will set it to.
@@ -64,6 +82,8 @@ type actionTarget struct {
 	Replicas string
 	// Unschedulable is what a cordon sets: true to keep pods off the node.
 	Unschedulable bool
+	// DrainIgnoreDaemonSets skips DaemonSet-owned pods when draining a node.
+	DrainIgnoreDaemonSets bool
 	// Revision is the revision a rollback goes back to, Images the pod
 	// template it ran and CurrentRevision the one the deployment is on now,
 	// which the confirm dialog names so the move is not a number alone.
@@ -158,6 +178,34 @@ func (s *State) askCordon() {
 	s.confirm, s.modalOpen = confirmCordon, true
 }
 
+// askDrain asks before cordoning a node and evicting its workloads.
+func (s *State) askDrain() {
+	detail := s.detail
+	if detail == nil {
+		return
+	}
+	s.target = actionTarget{
+		Kind:                  detail.Kind,
+		Plural:                s.kind,
+		Namespace:             detail.Namespace,
+		Name:                  detail.Name,
+		DrainIgnoreDaemonSets: true,
+	}
+	s.actionErr = ""
+	s.confirm, s.modalOpen = confirmDrain, true
+}
+
+// askTrigger asks before manually instantiating a Job from a CronJob.
+func (s *State) askTrigger() {
+	detail := s.detail
+	if detail == nil {
+		return
+	}
+	s.target = actionTarget{Kind: detail.Kind, Plural: s.kind, Namespace: detail.Namespace, Name: detail.Name}
+	s.actionErr = ""
+	s.confirm, s.modalOpen = confirmTrigger, true
+}
+
 // nodeIsCordoned reports whether a node's status says it takes no new pods.
 func nodeIsCordoned(status string) bool {
 	return strings.Contains(status, "SchedulingDisabled")
@@ -165,11 +213,16 @@ func nodeIsCordoned(status string) bool {
 
 // closeDialog drops the dialog and what it asked.
 func (s *State) closeDialog() {
+	wasSwitch := s.confirm == confirmSwitchCluster
 	s.confirm, s.modalOpen = confirmNone, false
 	s.typed, s.actionErr = "", ""
+	s.switchTarget = -1
 	s.batchRows, s.batchErrList = nil, nil
 	s.batchDone, s.batchTotal, s.batchName = 0, 0, ""
 	s.batchRunning, s.batchFinished = false, false
+	if wasSwitch {
+		s.syncContextIndex()
+	}
 }
 
 // dialogs draws the dialog of the change being asked about, over the window.
@@ -190,6 +243,13 @@ func (s *State) dialogs(c *ui.Context) {
 		ui.Modal(c, &s.settingsOpen, func() { s.settingsPage(c) })
 		if !s.settingsOpen {
 			s.closeSettingsPage()
+		}
+		return
+	}
+	if s.clustersOpen {
+		ui.Modal(c, &s.clustersOpen, func() { s.clustersPage(c) })
+		if !s.clustersOpen {
+			s.closeClusters()
 		}
 		return
 	}
@@ -346,6 +406,20 @@ func (s *State) dialogBody(c *ui.Context) {
 				s.runCordon()
 			}
 		})
+	case confirmDrain:
+		ui.Text(c, "Drain node "+s.target.Name+"?").Bold().MaxWidth(460)
+		ui.Text(c, s.target.where()).FontSize(11).TextColor(t.TextMuted)
+		ui.Text(c, "The node is marked unschedulable first, then pods running on it are evicted via the Kubernetes Eviction API.").
+			FontSize(12).TextColor(t.TextMuted).MaxWidth(460)
+		ui.Checkbox(c, &s.target.DrainIgnoreDaemonSets, "Ignore DaemonSet pods")
+		ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
+			if ui.Button(c, "Cancel").Clicked() {
+				s.closeDialog()
+			}
+			if ui.PrimaryButton(c, "Drain").Clicked() {
+				s.runDrain()
+			}
+		})
 	case confirmRollback:
 		ui.Text(c, "Roll "+s.target.Kind+" "+s.target.Name+" back to revision "+
 			strconv.Itoa(s.target.Revision)+"?").Bold().MaxWidth(460)
@@ -410,6 +484,32 @@ func (s *State) dialogBody(c *ui.Context) {
 		s.deleteManyDialog(c)
 	case confirmCordonMany:
 		s.cordonManyDialog(c)
+	case confirmSwitchCluster:
+		ui.Text(c, "Switch to "+s.target.Name+"?").Bold().MaxWidth(460)
+		ui.Text(c, "Cluster · "+s.active).FontSize(11).TextColor(t.TextMuted)
+		ui.Text(c, "Active terminal or port-forward sessions in "+s.active+" will be closed.").
+			FontSize(12).TextColor(t.TextMuted).MaxWidth(460)
+		ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
+			if ui.Button(c, "Cancel").Clicked() {
+				s.closeDialog()
+			}
+			if ui.PrimaryButton(c, "Switch cluster").Clicked() {
+				s.confirmSwitch()
+			}
+		})
+	case confirmTrigger:
+		ui.Text(c, "Trigger CronJob "+s.target.Name+" now?").Bold().MaxWidth(460)
+		ui.Text(c, s.target.where()).FontSize(11).TextColor(t.TextMuted)
+		ui.Text(c, "Creates a new Job immediately from this CronJob's jobTemplate.").
+			FontSize(12).TextColor(t.TextMuted).MaxWidth(460)
+		ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
+			if ui.Button(c, "Cancel").Clicked() {
+				s.closeDialog()
+			}
+			if ui.PrimaryButton(c, "Trigger").Clicked() {
+				s.runTrigger()
+			}
+		})
 	}
 	if s.actionErr != "" {
 		ui.Text(c, s.actionErr).FontSize(11).TextColor(t.Danger).MaxWidth(460)
@@ -461,6 +561,44 @@ func (s *State) runCordon() {
 	s.runAction(what, func(ctx context.Context, src ActionSource) error {
 		return src.Cordon(ctx, target.Name, target.Unschedulable)
 	})
+}
+
+func (s *State) runDrain() {
+	ds, ok := s.src.(DrainSource)
+	if !ok {
+		s.actionErr = "draining a node needs a live connection"
+		return
+	}
+	target := s.target
+	s.actionErr = ""
+	gen := s.gen
+	go func() {
+		evicted, err := ds.Drain(s.ctx, target.Name, target.DrainIgnoreDaemonSets)
+		what := fmt.Sprintf("drained node %s (%d pods evicted)", target.Name, evicted)
+		s.actions <- actionResult{gen: gen, what: what, err: err}
+		if wake := s.wake; wake != nil {
+			wake()
+		}
+	}()
+}
+
+func (s *State) runTrigger() {
+	ts, ok := s.src.(TriggerSource)
+	if !ok {
+		s.actionErr = "triggering a cronjob needs a live connection"
+		return
+	}
+	target := s.target
+	s.actionErr = ""
+	gen := s.gen
+	go func() {
+		jobName, err := ts.TriggerCronJob(s.ctx, target.Namespace, target.Name)
+		what := "triggered job " + jobName
+		s.actions <- actionResult{gen: gen, what: what, err: err}
+		if wake := s.wake; wake != nil {
+			wake()
+		}
+	}()
 }
 
 // runAction changes the cluster in the background: the dialog stays open with
@@ -540,7 +678,26 @@ func (s *State) actionButtons(c *ui.Context) {
 		})
 		return
 	}
-	ui.Row(c).Padding(0, 12, 8, 12).Gap(6).AlignItems(ui.Center).Children(func() {
+	ui.Row(c).Padding(0, 12, 8, 12).Gap(5).AlignItems(ui.Center).Children(func() {
+		if s.kind == kube.KindPods {
+			if ui.Button(c, "Logs").Tooltip("Read the pod's logs (Ctrl+Shift+L)").Clicked() {
+				s.openLogsSelected()
+			}
+			if ui.Button(c, "Terminal").Tooltip("Run a shell in the pod").Clicked() {
+				s.openTerminalSelected()
+			}
+			if ui.Button(c, "Attach").Tooltip("Attach to the running container").Clicked() {
+				s.openAttachSelected()
+			}
+			if ui.Button(c, "Forward").Tooltip("Forward a pod port locally").Clicked() {
+				s.openForwardSelected()
+			}
+		}
+		if s.kind == kube.KindServices {
+			if ui.Button(c, "Forward").Tooltip("Forward a service port through a pod").Clicked() {
+				s.openForwardSelected()
+			}
+		}
 		if kube.CanRestart(s.kind) {
 			if ui.Button(c, "Restart").Tooltip("Roll its pods, one by one").Clicked() {
 				s.askRestart()
@@ -551,6 +708,11 @@ func (s *State) actionButtons(c *ui.Context) {
 				s.askScale()
 			}
 		}
+		if kube.CanTrigger(s.kind) {
+			if ui.Button(c, "Trigger").Tooltip("Run a Job from this CronJob now").Clicked() {
+				s.askTrigger()
+			}
+		}
 		if kube.CanCordon(s.kind) {
 			label, tip := "Cordon", "Keep new pods off this node"
 			if nodeIsCordoned(detail.Status) {
@@ -558,6 +720,9 @@ func (s *State) actionButtons(c *ui.Context) {
 			}
 			if ui.Button(c, label).Tooltip(tip).Clicked() {
 				s.askCordon()
+			}
+			if ui.Button(c, "Drain").Tooltip("Cordon this node and evict its workloads").Clicked() {
+				s.askDrain()
 			}
 		}
 		if kube.CanRollback(s.kind) {

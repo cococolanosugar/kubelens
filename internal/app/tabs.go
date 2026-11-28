@@ -143,11 +143,15 @@ func (s *State) mayLeaveView() bool {
 // coming back within its limit fills the table at once.
 func (s *State) pointWatch() {
 	s.nsApplied = s.nsValue
-	s.ns = watchedNamespace(s.nsValue)
+	s.nsMultiApplied = s.nsMultiVer
+	s.ns = s.effectiveWatchNamespace()
 	// A Helm tab reads its releases through helm rather than watching the
 	// cluster, so the watch of the tab left behind stays where it was, warm.
 	if s.kind == kindHelm {
 		s.loadHelm(false)
+		return
+	}
+	if s.kind == kindClusterOverview || s.kind == kindClusterMetrics {
 		return
 	}
 	if s.src == nil {

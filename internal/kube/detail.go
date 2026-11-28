@@ -27,6 +27,18 @@ func detailOf(object metav1.Object, kind, apiVersion, status string, fields []mo
 // detailAt is detailOf for a kind whose headline time is not its creation, as
 // an event's last sighting.
 func detailAt(object metav1.Object, kind, apiVersion, status string, at time.Time, fields []model.Label) model.Detail {
+	var links []model.Link
+	for _, ref := range object.GetOwnerReferences() {
+		if ref.Kind == "" || ref.Name == "" {
+			continue
+		}
+		links = append(links, model.Link{
+			Label:     "Controlled by",
+			Kind:      ref.Kind,
+			Namespace: object.GetNamespace(),
+			Name:      ref.Name,
+		})
+	}
 	return model.Detail{
 		Kind:      kind,
 		Namespace: object.GetNamespace(),
@@ -36,6 +48,7 @@ func detailAt(object metav1.Object, kind, apiVersion, status string, at time.Tim
 		Created:   at,
 		Fields:    fields,
 		Labels:    sortedLabels(object.GetLabels()),
+		Links:     links,
 		YAML:      yamlOf(object, apiVersion, kind),
 	}
 }
@@ -120,28 +133,186 @@ func podDetail(obj any) model.Detail {
 	})
 	detail.Containers = containerDetails(pod)
 	detail.Conditions = conditionDetails(pod)
+	for _, container := range pod.Spec.Containers {
+		for _, port := range container.Ports {
+			if port.ContainerPort <= 0 {
+				continue
+			}
+			proto := string(port.Protocol)
+			if proto == "" {
+				proto = "TCP"
+			}
+			detail.Ports = append(detail.Ports, model.PortDetail{
+				Name:     port.Name,
+				Port:     port.ContainerPort,
+				Target:   container.Name,
+				Protocol: proto,
+			})
+		}
+	}
+	if pod.Spec.NodeName != "" {
+		detail.Links = append(detail.Links, model.Link{
+			Label: "Node", Kind: "Node", Name: pod.Spec.NodeName,
+		})
+	}
+	if pod.Spec.ServiceAccountName != "" {
+		detail.Links = append(detail.Links, model.Link{
+			Label: "Service account", Kind: "ServiceAccount", Namespace: pod.Namespace, Name: pod.Spec.ServiceAccountName,
+		})
+	}
+	seenLink := map[string]bool{}
+	addLink := func(label, kind, name string) {
+		if name == "" {
+			return
+		}
+		key := kind + "/" + name
+		if seenLink[key] {
+			return
+		}
+		seenLink[key] = true
+		detail.Links = append(detail.Links, model.Link{
+			Label: label, Kind: kind, Namespace: pod.Namespace, Name: name,
+		})
+	}
+	detail.Volumes = podVolumes(pod)
+	for _, v := range detail.Volumes {
+		switch v.Kind {
+		case "PersistentVolumeClaim":
+			addLink("Volume claim", v.Kind, v.RefName)
+		case "ConfigMap":
+			addLink("ConfigMap", v.Kind, v.RefName)
+		case "Secret":
+			addLink("Secret", v.Kind, v.RefName)
+		}
+	}
+	for _, container := range detail.Containers {
+		for _, env := range container.EnvRefs {
+			if env.Kind != "" && env.RefName != "" {
+				addLink(env.Kind, env.Kind, env.RefName)
+			}
+		}
+	}
 	return detail
 }
 
-// containerDetails describes each container of the pod, its image and where it
-// stands.
+// containerDetails describes each init and regular container of the pod, its
+// image, state, volume mounts, and environment sources.
 func containerDetails(pod *corev1.Pod) []model.ContainerDetail {
+	initStatuses := make(map[string]corev1.ContainerStatus, len(pod.Status.InitContainerStatuses))
+	for _, status := range pod.Status.InitContainerStatuses {
+		initStatuses[status.Name] = status
+	}
 	statuses := make(map[string]corev1.ContainerStatus, len(pod.Status.ContainerStatuses))
 	for _, status := range pod.Status.ContainerStatuses {
 		statuses[status.Name] = status
 	}
-	details := make([]model.ContainerDetail, 0, len(pod.Spec.Containers))
+	details := make([]model.ContainerDetail, 0, len(pod.Spec.InitContainers)+len(pod.Spec.Containers))
+	for _, container := range pod.Spec.InitContainers {
+		details = append(details, buildContainerDetail(container, initStatuses[container.Name], true))
+	}
 	for _, container := range pod.Spec.Containers {
-		status := statuses[container.Name]
-		details = append(details, model.ContainerDetail{
-			Name:     container.Name,
-			Image:    container.Image,
-			State:    containerState(status),
-			Ready:    status.Ready,
-			Restarts: status.RestartCount,
-		})
+		details = append(details, buildContainerDetail(container, statuses[container.Name], false))
 	}
 	return details
+}
+
+func buildContainerDetail(container corev1.Container, status corev1.ContainerStatus, init bool) model.ContainerDetail {
+	mounts := make([]model.VolumeMountDetail, 0, len(container.VolumeMounts))
+	for _, m := range container.VolumeMounts {
+		mounts = append(mounts, model.VolumeMountDetail{
+			Name:      m.Name,
+			MountPath: m.MountPath,
+			ReadOnly:  m.ReadOnly,
+		})
+	}
+	var envs []model.EnvRefDetail
+	for _, ef := range container.EnvFrom {
+		if ef.ConfigMapRef != nil && ef.ConfigMapRef.Name != "" {
+			envs = append(envs, model.EnvRefDetail{
+				Name:    "*",
+				Source:  "envFrom ConfigMap/" + ef.ConfigMapRef.Name,
+				Kind:    "ConfigMap",
+				RefName: ef.ConfigMapRef.Name,
+			})
+		}
+		if ef.SecretRef != nil && ef.SecretRef.Name != "" {
+			envs = append(envs, model.EnvRefDetail{
+				Name:    "*",
+				Source:  "envFrom Secret/" + ef.SecretRef.Name,
+				Kind:    "Secret",
+				RefName: ef.SecretRef.Name,
+			})
+		}
+	}
+	for _, e := range container.Env {
+		ref := model.EnvRefDetail{Name: e.Name}
+		switch {
+		case e.ValueFrom != nil && e.ValueFrom.ConfigMapKeyRef != nil:
+			cm := e.ValueFrom.ConfigMapKeyRef
+			ref.Source = fmt.Sprintf("ConfigMap/%s (%s)", cm.Name, cm.Key)
+			ref.Kind, ref.RefName = "ConfigMap", cm.Name
+		case e.ValueFrom != nil && e.ValueFrom.SecretKeyRef != nil:
+			sec := e.ValueFrom.SecretKeyRef
+			ref.Source = fmt.Sprintf("Secret/%s (%s)", sec.Name, sec.Key)
+			ref.Kind, ref.RefName = "Secret", sec.Name
+		case e.ValueFrom != nil && e.ValueFrom.FieldRef != nil:
+			ref.Source = "fieldRef: " + e.ValueFrom.FieldRef.FieldPath
+		case e.ValueFrom != nil && e.ValueFrom.ResourceFieldRef != nil:
+			ref.Source = "resourceField: " + e.ValueFrom.ResourceFieldRef.Resource
+		default:
+			ref.Source = e.Value
+		}
+		envs = append(envs, ref)
+	}
+	return model.ContainerDetail{
+		Name:     container.Name,
+		Image:    container.Image,
+		State:    containerState(status),
+		Ready:    status.Ready,
+		Restarts: status.RestartCount,
+		Init:     init,
+		Mounts:   mounts,
+		EnvRefs:  envs,
+	}
+}
+
+func podVolumes(pod *corev1.Pod) []model.VolumeDetail {
+	out := make([]model.VolumeDetail, 0, len(pod.Spec.Volumes))
+	for _, vol := range pod.Spec.Volumes {
+		item := model.VolumeDetail{Name: vol.Name}
+		switch {
+		case vol.PersistentVolumeClaim != nil:
+			item.Kind = "PersistentVolumeClaim"
+			item.RefName = vol.PersistentVolumeClaim.ClaimName
+			item.Source = "PVC: " + vol.PersistentVolumeClaim.ClaimName
+		case vol.ConfigMap != nil:
+			item.Kind = "ConfigMap"
+			item.RefName = vol.ConfigMap.Name
+			item.Source = "ConfigMap: " + vol.ConfigMap.Name
+		case vol.Secret != nil:
+			item.Kind = "Secret"
+			item.RefName = vol.Secret.SecretName
+			item.Source = "Secret: " + vol.Secret.SecretName
+		case vol.EmptyDir != nil:
+			if vol.EmptyDir.Medium == corev1.StorageMediumMemory {
+				item.Source = "EmptyDir (Memory)"
+			} else {
+				item.Source = "EmptyDir"
+			}
+		case vol.HostPath != nil:
+			item.Source = "HostPath: " + vol.HostPath.Path
+		case vol.Projected != nil:
+			item.Source = "Projected"
+		case vol.DownwardAPI != nil:
+			item.Source = "DownwardAPI"
+		case vol.CSI != nil:
+			item.Source = "CSI: " + vol.CSI.Driver
+		default:
+			item.Source = "Other"
+		}
+		out = append(out, item)
+	}
+	return out
 }
 
 // containerState says where a container stands, as kubectl describes it.
@@ -204,6 +375,9 @@ func deploymentDetail(obj any) model.Detail {
 	}
 	detail := detailOf(deployment, "Deployment", "apps/v1", deploymentStatus(deployment), fields)
 	detail.Paused, detail.Revision = deployment.Spec.Paused, revision
+	if deployment.Spec.Selector != nil && len(deployment.Spec.Selector.MatchLabels) > 0 {
+		detail.Selector = deployment.Spec.Selector.MatchLabels
+	}
 	return detail
 }
 
@@ -212,13 +386,17 @@ func statefulSetDetail(obj any) model.Detail {
 	if !ok {
 		return model.Detail{}
 	}
-	return detailOf(set, "StatefulSet", "apps/v1", statefulSetRow(set).Status, []model.Label{
+	detail := detailOf(set, "StatefulSet", "apps/v1", statefulSetRow(set).Status, []model.Label{
 		{Name: "Ready", Value: fmt.Sprintf("%d/%d", set.Status.ReadyReplicas, replicas(set.Spec.Replicas))},
 		{Name: "Current", Value: fmt.Sprint(set.Status.CurrentReplicas)},
 		{Name: "Service", Value: orNone(set.Spec.ServiceName)},
 		{Name: "Strategy", Value: string(set.Spec.UpdateStrategy.Type)},
 		{Name: "Images", Value: orNone(images(set.Spec.Template.Spec.Containers))},
 	})
+	if set.Spec.Selector != nil && len(set.Spec.Selector.MatchLabels) > 0 {
+		detail.Selector = set.Spec.Selector.MatchLabels
+	}
+	return detail
 }
 
 func daemonSetDetail(obj any) model.Detail {
@@ -226,13 +404,17 @@ func daemonSetDetail(obj any) model.Detail {
 	if !ok {
 		return model.Detail{}
 	}
-	return detailOf(set, "DaemonSet", "apps/v1", daemonSetRow(set).Status, []model.Label{
+	detail := detailOf(set, "DaemonSet", "apps/v1", daemonSetRow(set).Status, []model.Label{
 		{Name: "Desired", Value: fmt.Sprint(set.Status.DesiredNumberScheduled)},
 		{Name: "Ready", Value: fmt.Sprint(set.Status.NumberReady)},
 		{Name: "Available", Value: fmt.Sprint(set.Status.NumberAvailable)},
 		{Name: "Strategy", Value: string(set.Spec.UpdateStrategy.Type)},
 		{Name: "Images", Value: orNone(images(set.Spec.Template.Spec.Containers))},
 	})
+	if set.Spec.Selector != nil && len(set.Spec.Selector.MatchLabels) > 0 {
+		detail.Selector = set.Spec.Selector.MatchLabels
+	}
+	return detail
 }
 
 func jobDetail(obj any) model.Detail {
@@ -248,7 +430,7 @@ func jobDetail(obj any) model.Detail {
 	if job.Status.StartTime != nil {
 		started = job.Status.StartTime.Format("2006-01-02 15:04:05")
 	}
-	return detailOf(job, "Job", "batch/v1", jobStatus(job), []model.Label{
+	detail := detailOf(job, "Job", "batch/v1", jobStatus(job), []model.Label{
 		{Name: "Completions", Value: fmt.Sprintf("%d/%d", job.Status.Succeeded, want)},
 		{Name: "Duration", Value: jobDuration(job)},
 		{Name: "Active", Value: fmt.Sprint(job.Status.Active)},
@@ -256,6 +438,10 @@ func jobDetail(obj any) model.Detail {
 		{Name: "Started", Value: started},
 		{Name: "Images", Value: orNone(images(job.Spec.Template.Spec.Containers))},
 	})
+	if job.Spec.Selector != nil && len(job.Spec.Selector.MatchLabels) > 0 {
+		detail.Selector = job.Spec.Selector.MatchLabels
+	}
+	return detail
 }
 
 func cronJobDetail(obj any) model.Detail {
@@ -284,7 +470,7 @@ func serviceDetail(obj any) model.Detail {
 	if !ok {
 		return model.Detail{}
 	}
-	return detailOf(service, "Service", "v1", string(service.Spec.Type), []model.Label{
+	detail := detailOf(service, "Service", "v1", string(service.Spec.Type), []model.Label{
 		{Name: "Type", Value: string(service.Spec.Type)},
 		{Name: "Cluster IP", Value: orNone(service.Spec.ClusterIP)},
 		{Name: "External IP", Value: externalAddresses(service)},
@@ -292,6 +478,29 @@ func serviceDetail(obj any) model.Detail {
 		{Name: "Selector", Value: orNone(selectorText(service.Spec.Selector))},
 		{Name: "Session affinity", Value: orNone(string(service.Spec.SessionAffinity))},
 	})
+	for _, port := range service.Spec.Ports {
+		if port.Port <= 0 {
+			continue
+		}
+		proto := string(port.Protocol)
+		if proto == "" {
+			proto = "TCP"
+		}
+		target := ""
+		if s := port.TargetPort.String(); s != "" && s != "0" {
+			target = s
+		}
+		detail.Ports = append(detail.Ports, model.PortDetail{
+			Name:     port.Name,
+			Port:     port.Port,
+			Target:   target,
+			Protocol: proto,
+		})
+	}
+	if len(service.Spec.Selector) > 0 {
+		detail.Selector = service.Spec.Selector
+	}
+	return detail
 }
 
 // selectorText writes a selector the way kubectl shows one.
@@ -312,13 +521,31 @@ func ingressDetail(obj any) model.Detail {
 	if !ok {
 		return model.Detail{}
 	}
-	return detailOf(ingress, "Ingress", "networking.k8s.io/v1", ingressClass(ingress), []model.Label{
+	detail := detailOf(ingress, "Ingress", "networking.k8s.io/v1", ingressClass(ingress), []model.Label{
 		{Name: "Class", Value: orNone(ingressClass(ingress))},
 		{Name: "Hosts", Value: ingressHosts(ingress)},
 		{Name: "Address", Value: ingressAddress(ingress)},
 		{Name: "Paths", Value: orNone(ingressPaths(ingress))},
 		{Name: "TLS", Value: orNone(ingressTLS(ingress))},
 	})
+	seenSvc := map[string]bool{}
+	for _, rule := range ingress.Spec.Rules {
+		if rule.HTTP == nil {
+			continue
+		}
+		for _, path := range rule.HTTP.Paths {
+			if path.Backend.Service != nil && path.Backend.Service.Name != "" {
+				name := path.Backend.Service.Name
+				if !seenSvc[name] {
+					seenSvc[name] = true
+					detail.Links = append(detail.Links, model.Link{
+						Label: "Backend service", Kind: "Service", Namespace: ingress.Namespace, Name: name,
+					})
+				}
+			}
+		}
+	}
+	return detail
 }
 
 // ingressPaths lists what each rule sends where.

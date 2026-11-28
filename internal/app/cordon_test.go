@@ -104,3 +104,32 @@ func TestNodeIsCordonedReadsTheStatus(t *testing.T) {
 		t.Error("a cordoned node does not read as cordoned")
 	}
 }
+
+func TestDrainDialogAsksAndEvicts(t *testing.T) {
+	s, src := testActionState(t)
+	s.kind = kube.KindNodes
+	s.detail = nodeDetail("Ready")
+
+	s.askDrain()
+	if s.confirm != confirmDrain || !s.modalOpen || !s.target.DrainIgnoreDaemonSets {
+		t.Fatalf("drain dialog state unexpected: confirm=%v open=%v ignoreDS=%v", s.confirm, s.modalOpen, s.target.DrainIgnoreDaemonSets)
+	}
+	tt := ui.NewTester(s.View, 1440, 900)
+	for _, want := range []string{"Drain node desktop-control-plane?", "Ignore DaemonSet pods", "Eviction API"} {
+		if !tt.HasText(want) {
+			t.Errorf("drain dialog missing %q; texts %q", want, tt.Texts())
+		}
+	}
+
+	s.runDrain()
+	waitActions(t, s, func() bool { return s.confirm == confirmNone })
+	src.mu.Lock()
+	calls := append([]drainCall(nil), src.drained...)
+	src.mu.Unlock()
+	if len(calls) != 1 || calls[0].node != "desktop-control-plane" || !calls[0].ignoreDaemonSets {
+		t.Fatalf("drain calls=%+v, want desktop-control-plane ignoreDaemonSets=true", calls)
+	}
+	if !strings.Contains(s.status, "2 pods evicted") {
+		t.Errorf("status %q does not mention evicted count", s.status)
+	}
+}

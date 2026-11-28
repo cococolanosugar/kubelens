@@ -31,6 +31,9 @@ func (s *State) dockView(c *ui.Context) {
 			for i, tab := range s.tabs {
 				s.dockTabRow(c, i, tab)
 			}
+			if ui.Button(c, "+ Shell").Tooltip("Open a local shell terminal tab").Clicked() {
+				s.openLocalTerminal()
+			}
 			ui.Spacer(c)
 			// The dock takes the window, or folds away; the tabs stay either
 			// way, as the log page asks for 折叠/全屏.

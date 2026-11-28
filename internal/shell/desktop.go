@@ -3,6 +3,7 @@ package shell
 import (
 	"os/exec"
 	"runtime"
+	"strings"
 
 	"github.com/egoist/mygo"
 
@@ -46,10 +47,35 @@ func announceCrash(path string) {
 	}).Show()
 }
 
+// openURL launches an http/https URL in the user's default browser.
+func openURL(url string) {
+	if !strings.HasPrefix(url, "http://") && !strings.HasPrefix(url, "https://") {
+		return
+	}
+	cmd := openURLCmd(runtime.GOOS, url)
+	if cmd == nil {
+		return
+	}
+	_ = cmd.Start()
+}
+
+func openURLCmd(goos, url string) *exec.Cmd {
+	switch goos {
+	case "windows":
+		return exec.Command("rundll32", "url.dll,FileProtocolHandler", url)
+	case "darwin":
+		return exec.Command("open", url)
+	case "linux", "freebsd", "openbsd", "netbsd":
+		return exec.Command("xdg-open", url)
+	}
+	return nil
+}
+
 // wireDesktop hands the window the things only the shell can do for it: show a
 // folder, show the desktop's file dialogs, and say that a crash went to the log.
 func wireDesktop(state *app.State) {
 	state.SetOpenFolder(openFolder)
+	state.SetOpenURL(openURL)
 	state.SetPickPaths(pickPaths)
 	state.SetSaveFile(saveFile)
 	crashlog.SetNotify(announceCrash)

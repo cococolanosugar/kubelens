@@ -454,6 +454,10 @@ func (s *State) metricsTab(c *ui.Context) {
 		return
 	}
 	if s.prom == nil {
+		if s.promDiscovering {
+			s.note(c, "Discovering Prometheus…", "Scanning cluster services for a Prometheus endpoint.")
+			return
+		}
 		s.noteWith(c, "No Prometheus configured",
 			"Set prometheusUrl in "+settingsPathHint()+" to the Prometheus that scrapes this cluster, "+
 				"or start Kubelens with KUBELENS_PROMETHEUS=http://host:9090, and open this page again.",

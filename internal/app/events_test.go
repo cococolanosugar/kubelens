@@ -203,11 +203,12 @@ func TestAnEventOpensTheObjectItIsAbout(t *testing.T) {
 	}
 }
 
-// An event about a kind the catalog does not browse, as a ReplicaSet is, opens
-// the event and says so: a click that did nothing would read as a broken page.
+// An event about a kind the catalog does not browse, as a Lease is,
+// opens the event and says so: a click that did nothing would read as a broken
+// page.
 func TestAnEventAboutAKindTheCatalogDoesNotBrowse(t *testing.T) {
 	src := &kindSource{byKind: map[string][]model.Row{
-		kube.KindEvents: {eventOf("default", "web.17f0", "Warning", "FailedCreate", "ReplicaSet", "apps/v1", "web-1", "default")},
+		kube.KindEvents: {eventOf("default", "web.17f0", "Warning", "FailedCreate", "Lease", "coordination.k8s.io/v1", "web-1", "default")},
 	}}
 	s := eventState(t, src)
 	s.setKind(kube.KindEvents)

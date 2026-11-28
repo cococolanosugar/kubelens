@@ -501,3 +501,51 @@ func TestSplitLogStampShowsTheTimeTheClusterStamped(t *testing.T) {
 		t.Errorf("a line without a stamp became %q, %q", stamp, message)
 	}
 }
+
+func TestLogsAllContainersSinceAndContextFind(t *testing.T) {
+	s, src := testLogsState(t)
+	s.openLogs("default", "api-7d9f2c-2kx")
+	tab := s.currentLogTab()
+	waitLogs(t, s, func() bool { return !tab.opening })
+
+	// Switch to All containers + 15m since window.
+	tab.container = allContainersChoice
+	tab.since = "15m"
+	s.applyLogControls(tab)
+	waitLogs(t, s, func() bool { return !tab.opening && len(tab.lines) >= 4 })
+
+	opened := src.openedStreams()
+	lastTwo := opened[len(opened)-2:]
+	for _, opts := range lastTwo {
+		if opts.SinceSeconds != 900 {
+			t.Errorf("SinceSeconds = %d, want 900", opts.SinceSeconds)
+		}
+	}
+	joined := strings.Join(tab.lines, "\n")
+	if !strings.Contains(joined, "[app] ") || !strings.Contains(joined, "[sidecar] ") {
+		t.Fatalf("merged log stream missing container tags:\n%s", joined)
+	}
+
+	// Context mode preserves all lines while matchCounter + jumpMatch step through hits.
+	tab.filter = "starting|ready"
+	tab.filterRegex = true
+	tab.contextMode = true
+	tab.refilter(tab.filter)
+	if len(tab.shown) != len(tab.lines) {
+		t.Fatalf("context mode hid lines: shown=%d total=%d", len(tab.shown), len(tab.lines))
+	}
+	if got := tab.matchCounter(); got != "1/2" {
+		t.Fatalf("matchCounter = %q, want 1/2", got)
+	}
+	tab.jumpMatch(1)
+	if got := tab.matchCounter(); got != "2/2" {
+		t.Fatalf("after Next matchCounter = %q, want 2/2", got)
+	}
+	if tab.follow {
+		t.Error("jumpMatch should pause follow mode so the jumped match stays visible")
+	}
+	tab.jumpMatch(-1)
+	if got := tab.matchCounter(); got != "1/2" {
+		t.Fatalf("after Prev matchCounter = %q, want 1/2", got)
+	}
+}

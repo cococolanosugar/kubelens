@@ -28,3 +28,23 @@ func TestOpenFolderCmdNamesTheDesktop(t *testing.T) {
 		t.Errorf("plan9 got %q", cmd.Args)
 	}
 }
+
+func TestOpenURLCmdNamesTheDesktop(t *testing.T) {
+	url := "http://127.0.0.1:8080"
+	for goos, want := range map[string]string{
+		"windows": "rundll32",
+		"darwin":  "open",
+		"linux":   "xdg-open",
+	} {
+		cmd := openURLCmd(goos, url)
+		if cmd == nil {
+			t.Fatalf("%s: no command", goos)
+		}
+		if cmd.Args[0] != want {
+			t.Errorf("%s opens URL with %q, want %q", goos, cmd.Args[0], want)
+		}
+	}
+	if cmd := openURLCmd("plan9", url); cmd != nil {
+		t.Errorf("plan9 got %q", cmd.Args)
+	}
+}

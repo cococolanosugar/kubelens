@@ -19,6 +19,7 @@ import (
 func (s *State) useSettings(cfg store.Config) {
 	// The appearance first: every page below is drawn in the theme it picks.
 	s.themeChoice = themeNamed(cfg.Theme)
+	s.darkChoice = darkThemeNamed(cfg.DarkTheme, s.themeChoice)
 	if cfg.FollowSystem != nil {
 		s.followSystem = *cfg.FollowSystem
 	}
@@ -103,9 +104,10 @@ func (s *State) useSettings(cfg store.Config) {
 	// has it: a context that is gone is the kubeconfig's business, not the
 	// settings'.
 	if cfg.LastContext != "" && cfg.LastContext != s.active {
-		for i, ctx := range s.contexts {
+		for _, ctx := range s.contexts {
 			if ctx.Name == cfg.LastContext {
-				s.active, s.contextIdx, s.lastContext = ctx.Name, i, i
+				s.active = ctx.Name
+				s.syncContextIndex()
 				break
 			}
 		}
@@ -150,6 +152,7 @@ func (s *State) settings() store.Config {
 		Split:          s.split,
 		SplitPct:       s.splitPct,
 		Theme:          string(s.themeChoice),
+		DarkTheme:      string(s.darkChoice),
 		FollowSystem:   &s.followSystem,
 	}
 	if len(s.expanded) > 0 {

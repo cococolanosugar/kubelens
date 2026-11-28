@@ -7,7 +7,11 @@ import (
 	"time"
 
 	appsv1 "k8s.io/api/apps/v1"
+	autoscalingv2 "k8s.io/api/autoscaling/v2"
+	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
+	rbacv1 "k8s.io/api/rbac/v1"
+	storagev1 "k8s.io/api/storage/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes/fake"
 )
@@ -132,5 +136,150 @@ func TestTheKindsSayWhatCanChange(t *testing.T) {
 	}
 	if !CanCordon(KindNodes) || CanCordon(KindPods) {
 		t.Error("the cordon check is wrong")
+	}
+}
+
+func TestDeleteSupportsAllExtendedBuiltInKinds(t *testing.T) {
+	ctx := context.Background()
+	client := fake.NewClientset(
+		&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "team-a"}},
+		&appsv1.ReplicaSet{ObjectMeta: metav1.ObjectMeta{Name: "rs-1", Namespace: "default"}},
+		&corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: "cm-1", Namespace: "default"}},
+		&corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "sec-1", Namespace: "default"}},
+		&autoscalingv2.HorizontalPodAutoscaler{ObjectMeta: metav1.ObjectMeta{Name: "hpa-1", Namespace: "default"}},
+		&corev1.PersistentVolumeClaim{ObjectMeta: metav1.ObjectMeta{Name: "pvc-1", Namespace: "default"}},
+		&corev1.PersistentVolume{ObjectMeta: metav1.ObjectMeta{Name: "pv-1"}},
+		&storagev1.StorageClass{ObjectMeta: metav1.ObjectMeta{Name: "sc-1"}},
+		&corev1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Name: "sa-1", Namespace: "default"}},
+		&rbacv1.Role{ObjectMeta: metav1.ObjectMeta{Name: "role-1", Namespace: "default"}},
+		&rbacv1.RoleBinding{ObjectMeta: metav1.ObjectMeta{Name: "rb-1", Namespace: "default"}},
+		&rbacv1.ClusterRole{ObjectMeta: metav1.ObjectMeta{Name: "cr-1"}},
+		&rbacv1.ClusterRoleBinding{ObjectMeta: metav1.ObjectMeta{Name: "crb-1"}},
+	)
+	conn := &Connection{client: client}
+
+	cases := []struct {
+		kind, ns, name string
+	}{
+		{KindNamespaces, "", "team-a"},
+		{KindReplicaSets, "default", "rs-1"},
+		{KindConfigMaps, "default", "cm-1"},
+		{KindSecrets, "default", "sec-1"},
+		{KindHPAs, "default", "hpa-1"},
+		{KindPVCs, "default", "pvc-1"},
+		{KindPVs, "", "pv-1"},
+		{KindStorageClasses, "", "sc-1"},
+		{KindServiceAccounts, "default", "sa-1"},
+		{KindRoles, "default", "role-1"},
+		{KindRoleBindings, "default", "rb-1"},
+		{KindClusterRoles, "", "cr-1"},
+		{KindClusterRoleBindings, "", "crb-1"},
+	}
+	for _, tc := range cases {
+		if err := conn.Delete(ctx, tc.kind, tc.ns, tc.name); err != nil {
+			t.Errorf("delete %s %s/%s: %v", tc.kind, tc.ns, tc.name, err)
+		}
+	}
+}
+
+func TestDrainCordonsAndEvictsNonDaemonSetPods(t *testing.T) {
+	ctx := context.Background()
+	client := fake.NewClientset(
+		&corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "node-1"}},
+		&corev1.Pod{
+			ObjectMeta: metav1.ObjectMeta{Name: "web-1", Namespace: "default"},
+			Spec:       corev1.PodSpec{NodeName: "node-1"},
+			Status:     corev1.PodStatus{Phase: corev1.PodRunning},
+		},
+		&corev1.Pod{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:      "ds-agent",
+				Namespace: "kube-system",
+				OwnerReferences: []metav1.OwnerReference{{
+					Kind:       "DaemonSet",
+					Name:       "agent",
+					Controller: ptr(true),
+				}},
+			},
+			Spec:   corev1.PodSpec{NodeName: "node-1"},
+			Status: corev1.PodStatus{Phase: corev1.PodRunning},
+		},
+		&corev1.Pod{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:        "kube-apiserver-node-1",
+				Namespace:   "kube-system",
+				Annotations: map[string]string{corev1.MirrorPodAnnotationKey: "mirror"},
+			},
+			Spec:   corev1.PodSpec{NodeName: "node-1"},
+			Status: corev1.PodStatus{Phase: corev1.PodRunning},
+		},
+		&corev1.Pod{
+			ObjectMeta: metav1.ObjectMeta{Name: "other-pod", Namespace: "default"},
+			Spec:       corev1.PodSpec{NodeName: "node-2"},
+			Status:     corev1.PodStatus{Phase: corev1.PodRunning},
+		},
+	)
+	conn := &Connection{client: client}
+	evicted, err := conn.Drain(ctx, "node-1", true)
+	if err != nil {
+		t.Fatalf("drain: %v", err)
+	}
+	if evicted != 1 {
+		t.Fatalf("evicted %d pods, want 1", evicted)
+	}
+	node, err := client.CoreV1().Nodes().Get(ctx, "node-1", metav1.GetOptions{})
+	if err != nil || !node.Spec.Unschedulable {
+		t.Fatalf("node-1 should be cordoned after drain, err=%v node=%+v", err, node)
+	}
+}
+
+func TestScaleReplicaSetAndTriggerCronJob(t *testing.T) {
+	ctx := context.Background()
+	client := fake.NewClientset(
+		&appsv1.ReplicaSet{
+			ObjectMeta: metav1.ObjectMeta{Name: "web-rs", Namespace: "default"},
+			Spec:       appsv1.ReplicaSetSpec{Replicas: ptr(int32(1))},
+		},
+		&batchv1.CronJob{
+			ObjectMeta: metav1.ObjectMeta{Name: "nightly", Namespace: "default"},
+			Spec: batchv1.CronJobSpec{
+				Schedule: "0 0 * * *",
+				JobTemplate: batchv1.JobTemplateSpec{
+					ObjectMeta: metav1.ObjectMeta{Labels: map[string]string{"app": "nightly"}},
+					Spec: batchv1.JobSpec{
+						Template: corev1.PodTemplateSpec{
+							Spec: corev1.PodSpec{
+								RestartPolicy: corev1.RestartPolicyNever,
+								Containers:    []corev1.Container{{Name: "job", Image: "busybox"}},
+							},
+						},
+					},
+				},
+			},
+		},
+	)
+	conn := &Connection{client: client}
+
+	if err := conn.Scale(ctx, KindReplicaSets, "default", "web-rs", 3); err != nil {
+		t.Fatalf("scale replicaset: %v", err)
+	}
+	got, err := conn.Replicas(ctx, KindReplicaSets, "default", "web-rs")
+	if err != nil || got != 3 {
+		t.Fatalf("replicaset replicas=%d err=%v, want 3", got, err)
+	}
+
+	jobName, err := conn.TriggerCronJob(ctx, "default", "nightly")
+	if err != nil {
+		t.Fatalf("trigger cronjob: %v", err)
+	}
+	job, err := client.BatchV1().Jobs("default").Get(ctx, jobName, metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("get triggered job: %v", err)
+	}
+	if job.Annotations["cronjob.kubernetes.io/instantiate"] != "manual" {
+		t.Errorf("missing manual instantiate annotation: %v", job.Annotations)
+	}
+	if len(job.OwnerReferences) != 1 || job.OwnerReferences[0].Name != "nightly" {
+		t.Errorf("unexpected ownerReferences: %+v", job.OwnerReferences)
 	}
 }
