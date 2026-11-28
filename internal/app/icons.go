@@ -42,7 +42,7 @@ func catalogGroupIcon(group string) *ui.SVG {
 		return iconWorkloads
 	case kube.GroupConfig:
 		return iconConfig
-	case kube.GroupNetwork:
+	case kube.GroupNetwork, kube.GroupGatewayAPI:
 		return iconNetwork
 	case kube.GroupStorage:
 		return iconStorage

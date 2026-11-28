@@ -76,6 +76,7 @@
 ├─ ▸ WORKLOADS       Overview · Pods · Deployments · Daemon Sets · Stateful Sets · Replica Sets · Jobs · Cron Jobs
 ├─ ▸ CONFIG          ConfigMaps · Secrets · Resource Quotas · Limit Ranges · Horizontal Pod Autoscalers · Pod Disruption Budgets
 ├─ ▸ NETWORK         Services · Endpoints · Endpoint Slices · Ingresses · Network Policies
+├─ ▸ GATEWAY API     Gateways · Gateway Classes · HTTP Routes · gRPC Routes · TCP Routes · UDP Routes · TLS Routes · Listener Sets · Reference Grants · Backend TLS Policies
 ├─ ▸ STORAGE         Persistent Volume Claims · Persistent Volumes · Storage Classes
 ├─ Namespaces
 ├─ Events
@@ -85,13 +86,14 @@
 ```
 
 - 分区标题用 API group 原名（`gateway.solo.io`），不另起 "CUSTOM RES." 汇总层：一个 group 一个分区，扫起来比 `<group>/<kind>` 的长条短标签快。
-- **默认折叠**：分组（WORKLOADS / NETWORK / CLUSTER / HELM 以及每个 CRD group）打开窗口时只显示标题与 ▾/▸ 指示，点标题展开或收起；CLUSTERS（context 列表）与 HOTBAR 不折叠——那是选集群与快捷入口的门，折起来会把人挡在外面
+- **默认折叠**：分组（WORKLOADS / NETWORK / GATEWAY API / CLUSTER / HELM 以及每个 CRD group）打开窗口时只显示标题与 ▾/▸ 指示，点标题展开或收起；CLUSTERS（context 列表）与 HOTBAR 不折叠——那是选集群与快捷入口的门，折起来会把人挡在外面
 - 展开状态按分组名存进配置文件（`expandedGroups`），展开过一次下次启动就还在；`Ctrl+T` 的键盘走查会临时打开全部分组（不写回设置）
 - 折叠的分组仍会说出自己藏着哪个 kind：标题显示成 `WORKLOADS · Deployments`，所以从 Hotbar / 命令面板 / 标签切到某个资源时，侧栏不会对它沉默
 - 折叠时该分组的列表不构建，键盘焦点顺序里没有它
 - **一个标题只出现一次**：应用自己追加的目录项（HELM 的 releases、CLUSTER 的 Cluster metrics）必须归进已有的分组——Cluster metrics 与 Nodes / Events 同在 CLUSTER 下。两个同名标题折起来后长得一模一样，只能靠展开才知道内容不同，测试盯着这条（`TestTheCatalogHeadsEveryGroupOnce`）。
 - 下方分区随集群变化（装/删 CRD 后重连即变），侧栏整体可滚动，Hotbar 始终在底部可见。
 - 只有 CRD 定义的资源会进侧栏；API server 自带的其余资源（ConfigMaps、Secrets 等）仍走各自规划中的分区，不靠 discovery 顺手加。
+- **Gateway API**（`gateway.networking.k8s.io`）不进 Custom Resources：集群能 list+watch 对应 CRD 时，单独成组、紧挨 NETWORK。没装的 kind 不出现（实验通道的 TCP / UDP / TLS Route 与 Listener Set 也是这样）。装上或卸掉之后重连刷新，时机与其它动态 kind 相同。列按 Lens 的表（Gateway 为 Class / Addresses / Programmed / Listeners，HTTP 与 gRPC 为 Hostnames / Parent Gateways / Rules，等等），不是只照抄 `additionalPrinterColumns`。Service 详情多一个 Routes 标签，列出把该 Service 当作后端的路由。
 
 **Hotbar（Lens 经典集群快捷栏）**：
 - 位于窗口最左侧竖条，**只允许固定集群**（不混入资源类型/命名空间书签），每个集群显示双字母 Monogram 方块与连接状态圆点
@@ -214,6 +216,19 @@ Lens 把「应用」定义成共享推荐标签的一组对象（[Applications v
 - 详情与核心资源一致：字段来自同一批列，YAML 走 dynamic client，`metadata.managedFields` 同样去掉
 - 删除、YAML 编辑 → dry run → diff → apply 也走 dynamic client；Secret 不进通用表（值需要专门的安全视图）
 
+### 4.11.1 Gateway API
+
+集群 discovery 读到 `gateway.networking.k8s.io` 且该资源支持 list 与 watch 时，侧栏在 Network 后面放一组 **Gateway API**。对象仍走 dynamic client（unstructured），表格、命名空间过滤、搜索、列设置、详情与 YAML 与其它 CRD 相同。
+
+侧栏顺序与 Lens 一致，只列出集群实际有的 kind：
+
+- 标准通道：Gateways、Gateway Classes、HTTP Routes、gRPC Routes、Reference Grants、Backend TLS Policies
+- 实验通道：TCP Routes、UDP Routes、TLS Routes、Listener Sets
+
+列是按 Lens 文档整理的，不单靠 CRD 的 `additionalPrinterColumns`（那些列往往只有 Age）。例如 Gateways 的列是 Name、Namespace、Class、Addresses、Programmed、Listeners、Age。
+
+Service 详情在目录里至少有一种路由 kind 时多一个 **Routes** 标签，列出把该 Service 当作 `backendRef` 的 HTTPRoute / GRPCRoute / TCPRoute / UDPRoute / TLSRoute：Kind、Name、Hostnames、Parent Gateways、Age。点一行打开那条路由。没有命中时显示 No routes。
+
 ### 4.12 指标（需 Prometheus）
 - 对象级图表：CPU 使用、内存使用、网络收发四张；Pod 的 CPU/内存图上另画 **requests** 与 **limits** 虚线参考线（读自 Pod spec，按容器求和；容器没写就不画线）
 - 多容器 Pod：每个容器一条线，超过一个容器再加一条 `pod` 汇总线
@@ -311,7 +326,7 @@ Lens 把「应用」定义成共享推荐标签的一组对象（[Applications v
 
 | Lens 能力 | Kubelens MVP | 说明 |
 |---|---|---|
-| Catalog 分类导航 | ✅ | 六组 + 动态 CR；Overview 下有 Applications |
+| Catalog 分类导航 | ✅ | 分组导航 + 动态 CR；Overview 下有 Applications；集群有 Gateway API CRD 时另有 Gateway API 组 |
 | Applications | ✅ | 按 `app.kubernetes.io/instance` 聚合工作负载（Helm 为 managed-by）；不含 Security Center |
 | **Hotbar**（自定义/彩色/拖拽） | ✅ | 拖拽排序 + `Alt+↑↓`，本地 JSON 配置，按集群区分；图标/颜色/名称与数量徽标未做 |
 | 多标签页 | ✅ | 开/切/关与新标签；拖拽重排与中键关闭已做 |

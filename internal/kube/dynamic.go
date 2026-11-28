@@ -111,15 +111,28 @@ func Discover(ctx context.Context, disco resourceLister, dyn dynamic.Interface) 
 				continue
 			}
 			kind := dynamicKind(gv, resource, declared.columns[key])
-			kind.Name = uniqueKindName(kind.Name, kind.Group, taken)
+			if styleGatewayAPI(&kind) {
+				// Lens names this group itself. A same-spelled kind from another
+				// API group (gateway.solo.io's Gateway) keeps a qualified name
+				// so the standard kind can keep "Gateways".
+				kind.Name = preferKindName(kind.Name, found, taken)
+			} else {
+				kind.Name = uniqueKindName(kind.Name, kind.Group, taken)
+			}
 			taken[kind.Name] = true
 			found = append(found, kind)
 		}
 	}
 	// Sidebar order: one heading per API group, the kinds under it by name.
+	// Gateway API keeps the Lens navigator order instead of sorting by name.
 	sort.SliceStable(found, func(i, j int) bool {
 		if found[i].Group != found[j].Group {
 			return found[i].Group < found[j].Group
+		}
+		if ri, ok := gatewayCatalogRank(found[i]); ok {
+			if rj, ok := gatewayCatalogRank(found[j]); ok && ri != rj {
+				return ri < rj
+			}
 		}
 		return found[i].Name < found[j].Name
 	})

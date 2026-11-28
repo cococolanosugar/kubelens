@@ -37,6 +37,9 @@ type fakeSource struct {
 	// byKind is what a watch for another kind holds, for the pane on the other
 	// side of a split: the fake cluster serves the kinds a test gives it.
 	byKind map[string][]model.Row
+	// serviceRoutes is what RoutesForService answers for the Service detail tab.
+	serviceRoutes    []kube.ServiceRoute
+	serviceRoutesErr error
 	// warmed are the (kind, namespace) watches the window asked to keep open.
 	warmed []string
 }
@@ -86,6 +89,14 @@ func (f *fakeSource) rolloutCalls() (rolledBack []int, pausedTo []bool) {
 
 // Kinds answers with the kinds the test's cluster defines.
 func (f *fakeSource) Kinds() []kube.Kind { return f.kinds }
+
+// RoutesForService answers the Gateway API routes the test attached to a Service.
+func (f *fakeSource) RoutesForService(context.Context, string, string) ([]kube.ServiceRoute, error) {
+	if f.serviceRoutesErr != nil {
+		return nil, f.serviceRoutesErr
+	}
+	return append([]kube.ServiceRoute(nil), f.serviceRoutes...), nil
+}
 
 func (f *fakeSource) Take() ([]model.Row, bool) {
 	if f.sent {

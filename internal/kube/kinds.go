@@ -68,12 +68,13 @@ func (k Kind) DisplayName() string {
 
 // Sidebar headings, in Lens top-to-bottom catalog order.
 const (
-	GroupCluster   = "Cluster"
-	GroupWorkloads = "Workloads"
-	GroupConfig    = "Config"
-	GroupNetwork   = "Network"
-	GroupStorage   = "Storage"
-	GroupAccess    = "Access Control"
+	GroupCluster    = "Cluster"
+	GroupWorkloads  = "Workloads"
+	GroupConfig     = "Config"
+	GroupNetwork    = "Network"
+	GroupGatewayAPI = "Gateway API"
+	GroupStorage    = "Storage"
+	GroupAccess     = "Access Control"
 )
 
 // Kind names, as the sidebar shows them (aligned with Lens 2024).

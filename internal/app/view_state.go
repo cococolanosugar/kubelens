@@ -72,8 +72,14 @@ type viewState struct {
 	yaml            editor.State
 	detailEventsFor string
 	detailEvents    []model.Row
-	detailPodsFor   string
-	detailPods      []model.Row
+	// Gateway API routes that target the Service this tab has open.
+	routeReq          int
+	serviceRoutesBusy bool
+	serviceRoutesFor  string
+	serviceRoutes     []kube.ServiceRoute
+	serviceRoutesErr  string
+	detailPodsFor     string
+	detailPods        []model.Row
 
 	// The events page's own filters: the type and the reason shown, each
 	// "all" until chosen, and the reason menu the rows fill.
@@ -161,6 +167,11 @@ func (v *viewState) clearRows() {
 	v.rowIdx, v.lastRowIdx, v.selectedID = -1, -1, ""
 	v.sel.Clear()
 	v.detail, v.detailOpen = nil, false
+	v.routeReq++
+	v.serviceRoutesBusy = false
+	v.serviceRoutesFor = ""
+	v.serviceRoutes = nil
+	v.serviceRoutesErr = ""
 	v.apps, v.appsListed, v.appsNS, v.appsHelmSig, v.appDetailSig = nil, false, "", "", ""
 }
 
