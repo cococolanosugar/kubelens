@@ -439,6 +439,13 @@ type State struct {
 	// routeAsk carries Gateway API route listings back to the main thread.
 	// Each tab keeps the listing it asked for.
 	routeAsk chan serviceRouteAnswer
+	// draAsk carries Device Resources listings: the claim allocation index
+	// behind Resource Slice rows, and the claim state or node devices a
+	// detail panel asked for. sliceAllocGen is the connection generation the
+	// index was built for.
+	draAsk         chan draAnswer
+	sliceAllocBusy bool
+	sliceAllocGen  int
 	// metricsWindowIdx is the window the charts cover, an index into
 	// metricsWindows; the settings file keeps its label.
 	metricsWindowIdx int
@@ -691,6 +698,7 @@ func newState(load func() ([]kube.Context, string, error), dial Fetcher) *State 
 		applies:        make(chan applyOutcome, 4),
 		metricAsk:      make(chan metricAnswer, 2),
 		routeAsk:       make(chan serviceRouteAnswer, 4),
+		draAsk:         make(chan draAnswer, 4),
 		clusterAsk:     make(chan clusterAnswer, 2),
 		liveAsk:        make(chan liveMetricsAnswer, 2),
 		promTests:      make(chan promTest, 2),
@@ -805,10 +813,11 @@ func kindGroups(kinds []kube.Kind) []kindGroup {
 		at[kind.Group] = len(groups)
 		groups = append(groups, kindGroup{name: kind.Group, dynamic: catalogDynamic(kind), idx: -1, last: -1, kinds: []kube.Kind{kind}})
 	}
-	// Gateway API is a first-class heading next to Network. The pointer into
-	// each group's selection is taken after the move, so it addresses the
-	// group where the sidebar actually draws it.
-	groups = placeGatewayAPIGroup(groups)
+	// Gateway API sits beside Network, and Device Resources beside Storage.
+	// The pointer into each group's selection is taken after the move, so it
+	// addresses the group where the sidebar actually draws it.
+	groups = placeGroupAfter(groups, kube.GroupGatewayAPI, kube.GroupNetwork)
+	groups = placeGroupAfter(groups, kube.GroupDeviceResources, kube.GroupStorage)
 	for i := range groups {
 		groups[i].list.Selected = &groups[i].idx
 	}
@@ -816,16 +825,18 @@ func kindGroups(kinds []kube.Kind) []kindGroup {
 }
 
 // catalogDynamic reports whether a kind is filed under Custom Resources.
-// Gateway API kinds are dynamic objects, but Lens gives them their own heading.
+// Gateway API and Device Resources are dynamic objects, but Lens gives each
+// its own heading.
 func catalogDynamic(kind kube.Kind) bool {
-	return kind.Dynamic && kind.Group != kube.GroupGatewayAPI
+	return kind.Dynamic && kind.Group != kube.GroupGatewayAPI && kind.Group != kube.GroupDeviceResources
 }
 
-// placeGatewayAPIGroup puts Gateway API immediately after Network.
-func placeGatewayAPIGroup(groups []kindGroup) []kindGroup {
+// placeGroupAfter moves the group named name to sit immediately after the
+// group named after. A missing group leaves the catalog as it is.
+func placeGroupAfter(groups []kindGroup, name, after string) []kindGroup {
 	idx := -1
 	for i, group := range groups {
-		if group.name == kube.GroupGatewayAPI {
+		if group.name == name {
 			idx = i
 			break
 		}
@@ -833,18 +844,18 @@ func placeGatewayAPIGroup(groups []kindGroup) []kindGroup {
 	if idx < 0 {
 		return groups
 	}
-	gw := groups[idx]
+	moved := groups[idx]
 	groups = append(groups[:idx], groups[idx+1:]...)
 	at := len(groups)
 	for i, group := range groups {
-		if group.name == kube.GroupNetwork {
+		if group.name == after {
 			at = i + 1
 			break
 		}
 	}
 	groups = append(groups, kindGroup{})
 	copy(groups[at+1:], groups[at:])
-	groups[at] = gw
+	groups[at] = moved
 	return groups
 }
 
@@ -1008,6 +1019,9 @@ func (s *State) connect(name string) {
 	// is what its own page answered.
 	s.forgetMetrics()
 	s.invalidateAllServiceRoutes()
+	s.sliceAllocBusy = false
+	s.sliceAllocGen = 0
+	s.invalidateAllDRA()
 	s.cluster = clusterMetrics{}
 	s.liveMetrics, s.liveAsked, s.liveBusy = model.ClusterMetricsSnapshot{}, time.Time{}, false
 	s.promAutoLabel, s.promAutoGen, s.promDiscovering = "", 0, false
@@ -1283,6 +1297,16 @@ func (s *State) flush() {
 			drained = true
 		}
 	}
+	// Allocation answers land before Take, so a Resource Slice table rebuilt
+	// from the new index is the one this frame draws.
+	for drained := false; !drained; {
+		select {
+		case answer := <-s.draAsk:
+			s.applyDRA(answer)
+		default:
+			drained = true
+		}
+	}
 	for drained := false; !drained; {
 		select {
 		case answer := <-s.clusterAsk:
@@ -1320,6 +1344,7 @@ func (s *State) flush() {
 	s.tickClusterMetrics()
 	s.tickLiveMetrics()
 	s.tickServiceRoutes()
+	s.tickDRA()
 }
 
 // refresh applies the filter and the sort, when either or the rows changed.
@@ -1718,6 +1743,7 @@ func (s *State) openDetail() {
 	s.yaml.Buffer.Reset(detail.YAML)
 	if !sameObject {
 		s.invalidateServiceRoutes()
+		s.invalidateDRADetail()
 	}
 }
 
@@ -1756,6 +1782,7 @@ func (s *State) closeDetail() {
 	s.detailEventsFor = ""
 	s.forgetMetrics()
 	s.invalidateServiceRoutes()
+	s.invalidateDRADetail()
 }
 
 // ── The columns ──────────────────────────────────────────────────────────
@@ -2112,6 +2139,9 @@ func (s *State) dynamicColumns() []columnDef {
 
 // dynamicWidth estimates the room a declared column's values take.
 func dynamicWidth(column kube.Column) float32 {
+	if column.Width > 0 {
+		return column.Width
+	}
 	switch column.Type {
 	case kube.ColumnInteger, kube.ColumnNumber:
 		return 90

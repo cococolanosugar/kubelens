@@ -56,6 +56,11 @@ type Detail struct {
 	// Selector carries label selectors for workloads and services so the detail
 	// panel can list matching pods directly.
 	Selector map[string]string
+	// PodClaims are the DRA claims a pod references. Empty when it uses none.
+	PodClaims []PodClaim
+	// DRADevices are devices a ResourceClaim was allocated, or that a
+	// ResourceSlice publishes. A node's devices are loaded separately.
+	DRADevices []DRADevice
 
 	// YAML is the object as the cluster holds it, for the read-only tab.
 	YAML string
@@ -65,6 +70,38 @@ type Detail struct {
 	// revision the controller counts.
 	Paused   bool
 	Revision int
+}
+
+// PodClaim is one Dynamic Resource Allocation claim a pod uses.
+type PodClaim struct {
+	// Name is the pod-local name (spec.resourceClaims[].name).
+	Name string
+	// Source is "claim" when the pod names a ResourceClaim, or "template"
+	// when it names a ResourceClaimTemplate.
+	Source string
+	// Ref is that object's name.
+	Ref string
+	// Claim is the ResourceClaim object. A template leaves it empty until the
+	// control plane writes the generated name into pod status.
+	Claim string
+	// Containers lists the containers that request this claim, comma-separated.
+	Containers string
+	// State is Pending, Allocated, or Allocated (reserved: N) when the claim
+	// object has been read. Empty until then.
+	State string
+}
+
+// DRADevice is one device published by a ResourceSlice or allocated to a claim.
+type DRADevice struct {
+	Name       string
+	Driver     string
+	Pool       string
+	Attributes string
+	Capacity   string
+	Taints     string
+	Claim      string
+	ClaimNS    string
+	Health     string
 }
 
 // Link identifies a related Kubernetes object reachable from the detail panel.

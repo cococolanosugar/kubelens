@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	appsv1 "k8s.io/api/apps/v1"
@@ -56,6 +57,11 @@ type Kind struct {
 	// Columns are the columns a cluster-defined kind declares. The kinds
 	// Kubelens ships name theirs in the window (internal/app).
 	Columns []Column
+	// sliceAlloc is the claim-allocation index Resource Slice rows read.
+	// Only that kind sets it. Copies of the kind share the pointer, so a
+	// later listing of ResourceClaims can fill Allocated without rebuilding
+	// the kind.
+	sliceAlloc *atomic.Pointer[sliceAllocIndex]
 }
 
 // DisplayName returns the sidebar label for this kind, defaulting to Name.
@@ -68,53 +74,58 @@ func (k Kind) DisplayName() string {
 
 // Sidebar headings, in Lens top-to-bottom catalog order.
 const (
-	GroupCluster    = "Cluster"
-	GroupWorkloads  = "Workloads"
-	GroupConfig     = "Config"
-	GroupNetwork    = "Network"
-	GroupGatewayAPI = "Gateway API"
-	GroupStorage    = "Storage"
-	GroupAccess     = "Access Control"
+	GroupCluster         = "Cluster"
+	GroupWorkloads       = "Workloads"
+	GroupConfig          = "Config"
+	GroupNetwork         = "Network"
+	GroupGatewayAPI      = "Gateway API"
+	GroupDeviceResources = "Device Resources"
+	GroupStorage         = "Storage"
+	GroupAccess          = "Access Control"
 )
 
 // Kind names, as the sidebar shows them (aligned with Lens 2024).
 const (
-	KindNodes               = "Nodes"
-	KindNamespaces          = "Namespaces"
-	KindEvents              = "Events"
-	KindPods                = "Pods"
-	KindDeployments         = "Deployments"
-	KindDaemonSets          = "Daemon Sets"
-	KindStatefulSets        = "Stateful Sets"
-	KindReplicaSets         = "Replica Sets"
-	KindJobs                = "Jobs"
-	KindCronJobs            = "Cron Jobs"
-	KindConfigMaps          = "ConfigMaps"
-	KindSecrets             = "Secrets"
-	KindResourceQuotas      = "Resource Quotas"
-	KindLimitRanges         = "Limit Ranges"
-	KindHPAs                = "Horizontal Pod Autoscalers"
-	KindPDBs                = "Pod Disruption Budgets"
-	KindPriorityClasses     = "Priority Classes"
-	KindRuntimeClasses      = "Runtime Classes"
-	KindLeases              = "Leases"
-	KindMutatingWebhooks    = "Mutating Webhooks"
-	KindValidatingWebhooks  = "Validating Webhooks"
-	KindServices            = "Services"
-	KindEndpoints           = "Endpoints"
-	KindEndpointSlices      = "Endpoint Slices"
-	KindIngresses           = "Ingresses"
-	KindIngressClasses      = "Ingress Classes"
-	KindNetworkPolicies     = "Network Policies"
-	KindPVCs                = "Persistent Volume Claims"
-	KindPVs                 = "Persistent Volumes"
-	KindStorageClasses      = "Storage Classes"
-	KindVolumeAttachments   = "Volume Attachments"
-	KindServiceAccounts     = "Service Accounts"
-	KindClusterRoles        = "Cluster Roles"
-	KindRoles               = "Roles"
-	KindClusterRoleBindings = "Cluster Role Bindings"
-	KindRoleBindings        = "Role Bindings"
+	KindNodes                  = "Nodes"
+	KindNamespaces             = "Namespaces"
+	KindEvents                 = "Events"
+	KindPods                   = "Pods"
+	KindDeployments            = "Deployments"
+	KindDaemonSets             = "Daemon Sets"
+	KindStatefulSets           = "Stateful Sets"
+	KindReplicaSets            = "Replica Sets"
+	KindJobs                   = "Jobs"
+	KindCronJobs               = "Cron Jobs"
+	KindConfigMaps             = "ConfigMaps"
+	KindSecrets                = "Secrets"
+	KindResourceQuotas         = "Resource Quotas"
+	KindLimitRanges            = "Limit Ranges"
+	KindHPAs                   = "Horizontal Pod Autoscalers"
+	KindPDBs                   = "Pod Disruption Budgets"
+	KindPriorityClasses        = "Priority Classes"
+	KindRuntimeClasses         = "Runtime Classes"
+	KindLeases                 = "Leases"
+	KindMutatingWebhooks       = "Mutating Webhooks"
+	KindValidatingWebhooks     = "Validating Webhooks"
+	KindServices               = "Services"
+	KindEndpoints              = "Endpoints"
+	KindEndpointSlices         = "Endpoint Slices"
+	KindIngresses              = "Ingresses"
+	KindIngressClasses         = "Ingress Classes"
+	KindNetworkPolicies        = "Network Policies"
+	KindPVCs                   = "Persistent Volume Claims"
+	KindPVs                    = "Persistent Volumes"
+	KindStorageClasses         = "Storage Classes"
+	KindVolumeAttachments      = "Volume Attachments"
+	KindServiceAccounts        = "Service Accounts"
+	KindClusterRoles           = "Cluster Roles"
+	KindRoles                  = "Roles"
+	KindClusterRoleBindings    = "Cluster Role Bindings"
+	KindRoleBindings           = "Role Bindings"
+	KindResourceClaims         = "Resource Claims"
+	KindResourceClaimTemplates = "Resource Claim Templates"
+	KindDeviceClasses          = "Device Classes"
+	KindResourceSlices         = "Resource Slices"
 )
 
 // kinds are every resource kind the window browses, in Lens 2024 sidebar order.

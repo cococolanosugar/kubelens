@@ -40,6 +40,14 @@ type fakeSource struct {
 	// serviceRoutes is what RoutesForService answers for the Service detail tab.
 	serviceRoutes    []kube.ServiceRoute
 	serviceRoutesErr error
+	// Device Resources answers for a pod's claims and a node's devices.
+	podClaims      []model.PodClaim
+	claimStates    map[string]string
+	claimStatesErr error
+	nodeDevices    []model.DRADevice
+	nodeDevicesErr error
+	draDevices     []model.DRADevice
+	detailKind     string
 	// warmed are the (kind, namespace) watches the window asked to keep open.
 	warmed []string
 }
@@ -98,6 +106,24 @@ func (f *fakeSource) RoutesForService(context.Context, string, string) ([]kube.S
 	return append([]kube.ServiceRoute(nil), f.serviceRoutes...), nil
 }
 
+func (f *fakeSource) ResourceClaimStates(context.Context, string, []string) (map[string]string, error) {
+	if f.claimStatesErr != nil {
+		return nil, f.claimStatesErr
+	}
+	out := make(map[string]string, len(f.claimStates))
+	for name, state := range f.claimStates {
+		out[name] = state
+	}
+	return out, nil
+}
+
+func (f *fakeSource) NodeDevices(context.Context, string, map[string]string) ([]model.DRADevice, error) {
+	if f.nodeDevicesErr != nil {
+		return nil, f.nodeDevicesErr
+	}
+	return append([]model.DRADevice(nil), f.nodeDevices...), nil
+}
+
 func (f *fakeSource) Take() ([]model.Row, bool) {
 	if f.sent {
 		return nil, false
@@ -136,8 +162,16 @@ func (f *fakeSource) Detail(namespace, name string) (model.Detail, bool) {
 		if row.Namespace != namespace || row.Name != name {
 			continue
 		}
+		kindName := strings.TrimSuffix(f.kind, "s")
+		if f.detailKind != "" {
+			kindName = f.detailKind
+		}
+		var claims []model.PodClaim
+		if f.kind == kube.KindPods {
+			claims = append([]model.PodClaim(nil), f.podClaims...)
+		}
 		return model.Detail{
-			Kind:      strings.TrimSuffix(f.kind, "s"),
+			Kind:      kindName,
 			Namespace: row.Namespace,
 			Name:      row.Name,
 			Status:    row.Status,
@@ -153,6 +187,8 @@ func (f *fakeSource) Detail(namespace, name string) (model.Detail, bool) {
 			}},
 			Conditions: []model.ConditionDetail{{Type: "Ready", Status: "True"}},
 			Labels:     []model.Label{{Name: "app", Value: row.Name}},
+			PodClaims:  claims,
+			DRADevices: append([]model.DRADevice(nil), f.draDevices...),
 			YAML:       "apiVersion: v1\nkind: Pod\nmetadata:\n  name: " + row.Name + "\n",
 		}, true
 	}

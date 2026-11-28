@@ -78,6 +78,7 @@
 ├─ ▸ NETWORK         Services · Endpoints · Endpoint Slices · Ingresses · Network Policies
 ├─ ▸ GATEWAY API     Gateways · Gateway Classes · HTTP Routes · gRPC Routes · TCP Routes · UDP Routes · TLS Routes · Listener Sets · Reference Grants · Backend TLS Policies
 ├─ ▸ STORAGE         Persistent Volume Claims · Persistent Volumes · Storage Classes
+├─ ▸ DEVICE RESOURCES  Resource Claims · Resource Claim Templates · Device Classes · Resource Slices
 ├─ Namespaces
 ├─ Events
 ├─ ▸ HELM            Charts · Releases
@@ -86,7 +87,7 @@
 ```
 
 - 分区标题用 API group 原名（`gateway.solo.io`），不另起 "CUSTOM RES." 汇总层：一个 group 一个分区，扫起来比 `<group>/<kind>` 的长条短标签快。
-- **默认折叠**：分组（WORKLOADS / NETWORK / GATEWAY API / CLUSTER / HELM 以及每个 CRD group）打开窗口时只显示标题与 ▾/▸ 指示，点标题展开或收起；CLUSTERS（context 列表）与 HOTBAR 不折叠——那是选集群与快捷入口的门，折起来会把人挡在外面
+- **默认折叠**：分组（WORKLOADS / NETWORK / GATEWAY API / STORAGE / DEVICE RESOURCES / CLUSTER / HELM 以及每个 CRD group）打开窗口时只显示标题与 ▾/▸ 指示，点标题展开或收起；CLUSTERS（context 列表）与 HOTBAR 不折叠——那是选集群与快捷入口的门，折起来会把人挡在外面
 - 展开状态按分组名存进配置文件（`expandedGroups`），展开过一次下次启动就还在；`Ctrl+T` 的键盘走查会临时打开全部分组（不写回设置）
 - 折叠的分组仍会说出自己藏着哪个 kind：标题显示成 `WORKLOADS · Deployments`，所以从 Hotbar / 命令面板 / 标签切到某个资源时，侧栏不会对它沉默
 - 折叠时该分组的列表不构建，键盘焦点顺序里没有它
@@ -94,6 +95,7 @@
 - 下方分区随集群变化（装/删 CRD 后重连即变），侧栏整体可滚动，Hotbar 始终在底部可见。
 - 只有 CRD 定义的资源会进侧栏；API server 自带的其余资源（ConfigMaps、Secrets 等）仍走各自规划中的分区，不靠 discovery 顺手加。
 - **Gateway API**（`gateway.networking.k8s.io`）不进 Custom Resources：集群能 list+watch 对应 CRD 时，单独成组、紧挨 NETWORK。没装的 kind 不出现（实验通道的 TCP / UDP / TLS Route 与 Listener Set 也是这样）。装上或卸掉之后重连刷新，时机与其它动态 kind 相同。列按 Lens 的表（Gateway 为 Class / Addresses / Programmed / Listeners，HTTP 与 gRPC 为 Hostnames / Parent Gateways / Rules，等等），不是只照抄 `additionalPrinterColumns`。Service 详情多一个 Routes 标签，列出把该 Service 当作后端的路由。
+- **Device Resources**（`resource.k8s.io/v1`，Kubernetes 1.34+ 的稳定 DRA）不进 Custom Resources：discovery 能 list+watch、并且这次连接的 list 没有被拒绝时，单独成组、紧挨 STORAGE。只认稳定 `v1`；集群只有 `v1beta1` / `v1beta2` 时整组不出现。四个 kind 任一可列就出现对应项，全部被拒绝则整组不出现。重连会重新 discovery。驱动还没发布设备时表格可以为空。
 
 **Hotbar（Lens 经典集群快捷栏）**：
 - 位于窗口最左侧竖条，**只允许固定集群**（不混入资源类型/命名空间书签），每个集群显示双字母 Monogram 方块与连接状态圆点
@@ -229,6 +231,21 @@ Lens 把「应用」定义成共享推荐标签的一组对象（[Applications v
 
 Service 详情在目录里至少有一种路由 kind 时多一个 **Routes** 标签，列出把该 Service 当作 `backendRef` 的 HTTPRoute / GRPCRoute / TCPRoute / UDPRoute / TLSRoute：Kind、Name、Hostnames、Parent Gateways、Age。点一行打开那条路由。没有命中时显示 No routes。
 
+### 4.11.2 Device Resources
+
+集群 discovery 读到稳定的 `resource.k8s.io/v1`（Kubernetes 1.34 起），资源支持 list 与 watch，并且这次连接实际 list 没有返回 Forbidden / Unauthorized 时，侧栏在 Storage 后面放一组 **Device Resources**。更老的 `v1beta1` / `v1beta2` 不显示。对象走 dynamic client，表格、命名空间过滤、搜索、列设置、详情与 YAML 与其它动态资源相同。空表是正常的：还没有驱动发布设备时列表就是空的。
+
+侧栏顺序与 Lens 一致，只列出这次能列出的 kind：
+
+- Resource Claims（命名空间）：Status（驱动报告设备不健康时的警告；健康时留空）、State（`Pending`、`Allocated`、`Allocated (reserved: N)`）、Device Classes、Age
+- Resource Claim Templates（命名空间）：Device Classes、Age
+- Device Classes（集群级）：Driver、Age。详情另有 Selectors、Config、Extended resource
+- Resource Slices（集群级）：Driver、Pool、Node、Devices、Allocated、Age。Allocated 是这些设备里已被 ResourceClaim 分配走的个数，打开这张表时另列一次 ResourceClaim，不为此再开一个 watch
+
+全部命名空间时，命名空间级的表在 Name 前加 Namespace 列。
+
+Pod 引用了 ResourceClaim 或 ResourceClaimTemplate 时，详情 Overview 多一节 **Resource Claims**（直接声明还是模板、生成出的 claim、用到它的容器、State）。Node 详情在能列出 ResourceSlice 时多一节 **Devices**（该节点上当前代的设备、驱动、池、属性，以及占着它的 claim）；这一节没有设备时不显示。ResourceClaim 详情列出 **Allocation**，ResourceSlice 详情列出 **Devices**。
+
 ### 4.12 指标（需 Prometheus）
 - 对象级图表：CPU 使用、内存使用、网络收发四张；Pod 的 CPU/内存图上另画 **requests** 与 **limits** 虚线参考线（读自 Pod spec，按容器求和；容器没写就不画线）
 - 多容器 Pod：每个容器一条线，超过一个容器再加一条 `pod` 汇总线
@@ -326,7 +343,7 @@ Service 详情在目录里至少有一种路由 kind 时多一个 **Routes** 标
 
 | Lens 能力 | Kubelens MVP | 说明 |
 |---|---|---|
-| Catalog 分类导航 | ✅ | 分组导航 + 动态 CR；Overview 下有 Applications；集群有 Gateway API CRD 时另有 Gateway API 组 |
+| Catalog 分类导航 | ✅ | 分组导航 + 动态 CR；Overview 下有 Applications；集群有 Gateway API CRD 时另有 Gateway API 组；集群提供 `resource.k8s.io/v1` 时另有 Device Resources 组 |
 | Applications | ✅ | 按 `app.kubernetes.io/instance` 聚合工作负载（Helm 为 managed-by）；不含 Security Center |
 | **Hotbar**（自定义/彩色/拖拽） | ✅ | 拖拽排序 + `Alt+↑↓`，本地 JSON 配置，按集群区分；图标/颜色/名称与数量徽标未做 |
 | 多标签页 | ✅ | 开/切/关与新标签；拖拽重排与中键关闭已做 |

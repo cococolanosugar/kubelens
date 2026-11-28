@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -45,6 +46,13 @@ type Column struct {
 	Priority int32
 	// Description is the column's own documentation.
 	Description string
+	// RowKey is the cell key when the heading would otherwise be read as the
+	// status pill. Empty keeps Key's default, so a column named State still
+	// becomes that pill. DRA uses it: the table has both a State pill and a
+	// separate Status warning.
+	RowKey string
+	// Width is the table width in DIPs. Zero estimates one from the type.
+	Width float32
 }
 
 // The column types a printer column may declare.
@@ -60,6 +68,9 @@ const (
 // the age column its creation, a column named like a status takes the status
 // pill, and everything else is its own key.
 func (c Column) Key() string {
+	if c.RowKey != "" {
+		return c.RowKey
+	}
 	switch strings.ToLower(strings.TrimSpace(c.Name)) {
 	case "name":
 		return model.KeyName
@@ -104,19 +115,25 @@ func Discover(ctx context.Context, disco resourceLister, dyn dynamic.Interface) 
 				continue
 			}
 			key := gv.Group + "|" + gv.Version + "|" + resource.Name
-			// Only what a CustomResourceDefinition backs: the cluster's own
-			// kinds. The rest of what an API server serves are the kinds
-			// Kubelens ships, or the plumbing of the API itself.
-			if !declared.resources[key] {
+			// CRDs, plus stable DRA. resource.k8s.io/v1 is a built-in group,
+			// not a CRD. Beta revisions of that group are not the API Lens reads.
+			dra := isStableDRA(gv, resource)
+			if !declared.resources[key] && !dra {
 				continue
 			}
 			kind := dynamicKind(gv, resource, declared.columns[key])
-			if styleGatewayAPI(&kind) {
+			switch {
+			case dra:
+				if !styleDRA(&kind) || !draListable(ctx, dyn, kind.Resource) {
+					continue
+				}
+				kind.Name = uniqueKindName(kind.Name, kind.Group, taken)
+			case styleGatewayAPI(&kind):
 				// Lens names this group itself. A same-spelled kind from another
 				// API group (gateway.solo.io's Gateway) keeps a qualified name
 				// so the standard kind can keep "Gateways".
 				kind.Name = preferKindName(kind.Name, found, taken)
-			} else {
+			default:
 				kind.Name = uniqueKindName(kind.Name, kind.Group, taken)
 			}
 			taken[kind.Name] = true
@@ -129,14 +146,38 @@ func Discover(ctx context.Context, disco resourceLister, dyn dynamic.Interface) 
 		if found[i].Group != found[j].Group {
 			return found[i].Group < found[j].Group
 		}
-		if ri, ok := gatewayCatalogRank(found[i]); ok {
-			if rj, ok := gatewayCatalogRank(found[j]); ok && ri != rj {
+		if ri, ok := discoveredRank(found[i]); ok {
+			if rj, ok := discoveredRank(found[j]); ok && ri != rj {
 				return ri < rj
 			}
 		}
 		return found[i].Name < found[j].Name
 	})
 	return found, nil
+}
+
+// discoveredRank is the Lens order of a kind that has one: Gateway API and
+// Device Resources keep that order instead of sorting by name.
+func discoveredRank(kind Kind) (int, bool) {
+	if rank, ok := gatewayCatalogRank(kind); ok {
+		return rank, true
+	}
+	return draCatalogRank(kind)
+}
+
+// draListable reports whether this client may list one DRA resource. Discovery
+// advertises the verbs the kind supports, not the caller's RBAC. A forbidden
+// list hides that kind; any other error leaves it in the catalog and the table
+// says why the list failed.
+func draListable(ctx context.Context, dyn dynamic.Interface, gvr schema.GroupVersionResource) bool {
+	if dyn == nil || gvr.Resource == "" {
+		return true
+	}
+	_, err := dyn.Resource(gvr).List(ctx, metav1.ListOptions{Limit: 1})
+	if err == nil || (!apierrors.IsForbidden(err) && !apierrors.IsUnauthorized(err)) {
+		return true
+	}
+	return false
 }
 
 // crdIndex is what a cluster's CustomResourceDefinitions say: which resources

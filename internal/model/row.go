@@ -99,6 +99,9 @@ const (
 	KeyAttacher     = "attacher"
 	KeyAttached     = "attached"
 
+	// DRA: the warning a driver reports for a claim, beside the State pill.
+	KeyDeviceHealth = "devicehealth"
+
 	// The object an event is about, which the jump to it reads: its kind as
 	// the API names it, the API version it lives in, its name and the
 	// namespace it sits in.
