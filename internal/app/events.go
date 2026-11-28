@@ -153,15 +153,19 @@ func (s *State) resolvePending() {
 		s.rowIdx, s.lastRowIdx = i, i
 		s.selectedID = s.pendingSelect
 		openPanel := s.pendingOpenDetail
-		s.pendingSelect, s.pendingOpenDetail = "", false
+		logs := s.pendingLogs
+		s.pendingSelect, s.pendingOpenDetail, s.pendingLogs = "", false, false
 		if openPanel {
 			s.openDetail()
+		}
+		if logs {
+			s.openLogsSelected()
 		}
 		s.status = "chose " + s.shown[i].Name
 		return
 	}
 	if time.Since(s.pendingSince) > 5*time.Second {
-		s.pendingSelect, s.pendingOpenDetail = "", false
+		s.pendingSelect, s.pendingOpenDetail, s.pendingLogs = "", false, false
 		s.status = "the object of that event is not in this list"
 	}
 }

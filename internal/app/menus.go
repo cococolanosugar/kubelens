@@ -84,6 +84,10 @@ func (s *State) rowMenu(m *ui.Menu, row int) {
 		s.eventMenu(m, row)
 		return
 	}
+	if s.kind == kindApplications {
+		s.applicationMenu(m, row)
+		return
+	}
 	if s.kind == kindHelm {
 		// A release is changed through helm rather than the API server, so it
 		// has a menu of its own.
@@ -322,7 +326,7 @@ func (s *State) tableMenu(m *ui.Menu) {
 	if s.kind == kindHelm {
 		s.menuItem(m, "Install a release…", !live, 0, 0, func(c *ui.Context) { s.openInstall() })
 		s.menuItem(m, "Repositories…", !live, 0, 0, func(c *ui.Context) { s.openRepos() })
-	} else {
+	} else if s.offersCreate() {
 		s.menuItem(m, "Create…", !live, 0, 0, func(c *ui.Context) { s.openCreate() })
 	}
 	// Reconnecting reads the cluster again from scratch: the table keeps what

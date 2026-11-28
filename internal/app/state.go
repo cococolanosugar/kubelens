@@ -737,8 +737,8 @@ func (s *State) initKinds() {
 // before dynamic CRD kinds are discovered from the cluster.
 func shippedKinds() []kube.Kind {
 	all := kube.Kinds()
-	out := make([]kube.Kind, 0, len(all)+6)
-	out = append(out, clusterOverviewKind(), clusterMetricsKind())
+	out := make([]kube.Kind, 0, len(all)+7)
+	out = append(out, clusterOverviewKind(), applicationsKind(), clusterMetricsKind())
 	insertedWorkloads := false
 	insertedHelm := false
 	insertedPortForwards := false
@@ -768,7 +768,7 @@ func shippedKinds() []kube.Kind {
 
 func isNonWatchKind(name string) bool {
 	switch name {
-	case kindHelm, kindHelmCharts, kindClusterOverview, kindWorkloadsOverview, kindClusterMetrics, kindPortForwards:
+	case kindHelm, kindHelmCharts, kindClusterOverview, kindWorkloadsOverview, kindClusterMetrics, kindPortForwards, kindApplications:
 		return true
 	default:
 		return false
@@ -1281,6 +1281,9 @@ func (s *State) refresh() {
 			s.rows, s.rowsDirty = next, true
 		}
 	}
+	if s.kind == kindApplications {
+		s.syncApplications()
+	}
 	if !s.rowsDirty && s.query == s.queryApplied && s.sortOrder == s.sortApplied &&
 		s.eventType == s.eventTypeApplied && s.eventReason == s.eventReasonApplied &&
 		s.statusFilter == s.statusFilterApplied {
@@ -1637,6 +1640,10 @@ func (s *State) openDetail() {
 		s.openHelmDetail()
 		return
 	}
+	if s.kind == kindApplications {
+		s.openApplicationDetail()
+		return
+	}
 	if s.src == nil || s.rowIdx < 0 || s.rowIdx >= len(s.shown) {
 		return
 	}
@@ -1661,6 +1668,10 @@ func (s *State) refreshDetail() {
 	// A release has no watch behind its panel: it changes when helm changes it,
 	// and the next read of the releases brings that.
 	if s.kind == kindHelm {
+		return
+	}
+	if s.kind == kindApplications {
+		s.refreshApplicationDetail()
 		return
 	}
 	detail, ok := s.src.Detail(s.detail.Namespace, s.detail.Name)
@@ -1961,6 +1972,14 @@ var columnsByKind = map[string][]columnDef{
 	},
 	// The Helm releases read as `helm list` prints them, with the age column
 	// named for what it is there: when the release was last changed.
+	kindApplications: {
+		{Key: model.KeyName, Title: "Instance", MinWidth: 140, Required: true},
+		{Key: model.KeyStatus, Title: "Status", Width: 110, Priority: 1},
+		{Key: appKeyManaged, Title: "Managed by", Width: 120, Priority: 1},
+		{Key: model.KeyAppVersion, Title: "Version", Width: 110, Priority: 2},
+		{Key: appKeyHealth, Title: "Health", Width: 190, Priority: 1},
+		ageColumn,
+	},
 	kindHelm: {
 		nameColumn,
 		{Key: model.KeyRevision, Title: "Revision", Width: 76, Align: ui.End, Priority: 1},

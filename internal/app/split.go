@@ -49,10 +49,13 @@ func (s *State) drawPane(c *ui.Context, i int) {
 	// The pane reads the cluster itself, outside the watch the window shows:
 	// the pool keeps its kind current however often it is looked at.
 	s.warmPane(i)
+	// drawing is set before refresh so a page that warms extra watches
+	// (Applications) can tell this is the pane the window is not acting on
+	// and leave the pool alone.
+	s.drawing = i
 	// The rows this pane holds were brought for its own kind: the filter and
 	// the sort of its own run again over them.
 	s.refresh()
-	s.drawing = i
 	wasModal := s.modalBlocking()
 	s.paneBody(c, i)
 	// A press in this pane opened a dialog or a page: the window acts on this

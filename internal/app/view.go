@@ -286,9 +286,10 @@ func (s *State) sidebar(c *ui.Context) {
 }
 
 // catalog lists the cluster navigation items in Lens 2024 order: direct
-// top-level items (Overview, Cluster metrics, Nodes at top; Namespaces, Events
-// below Storage), collapsible sections (Workloads, Config, Network, Storage,
-// Helm, Access Control), and discovered CRD API groups under Custom Resources.
+// top-level items (Overview, Applications, Cluster metrics, Nodes at top;
+// Namespaces, Events below Storage), collapsible sections (Workloads, Config,
+// Network, Storage, Helm, Access Control), and discovered CRD API groups under
+// Custom Resources.
 func (s *State) catalog(c *ui.Context) {
 	t := c.Theme()
 	q := strings.ToLower(strings.TrimSpace(s.catalogQuery))
@@ -624,7 +625,7 @@ func (s *State) filterBar(c *ui.Context) {
 				}
 			}
 			s.columnsMenu(c)
-			if s.phase == phaseLive && s.kind != kindHelm {
+			if s.phase == phaseLive && s.offersCreate() {
 				if s.iconActionButton(c, iconCreate, "Create", "Make a new object from a template") {
 					s.openCreate()
 				}
@@ -745,7 +746,7 @@ func (s *State) compactFilterBar(c *ui.Context) {
 // actions of the kind shown, and the pages helm reads.
 func (s *State) paneMoreMenu(m *ui.Menu) {
 	live := s.phase == phaseLive
-	s.menuItem(m, "Create…", !live || s.kind == kindHelm, 0, 0, func(c *ui.Context) { s.openCreate() })
+	s.menuItem(m, "Create…", !live || !s.offersCreate(), 0, 0, func(c *ui.Context) { s.openCreate() })
 	m.Submenu("Columns", func(sub *ui.Menu) { s.columnItems(sub) })
 	if s.kind == kindHelm {
 		s.menuItem(m, "Refresh", !live, 0, 0, func(c *ui.Context) { s.loadHelm(true) })
@@ -837,6 +838,8 @@ func (s *State) body(c *ui.Context) {
 		s.helmChartsBody(c)
 	case s.kind == kindClusterOverview:
 		s.clusterOverviewBody(c)
+	case s.kind == kindApplications:
+		s.applicationsBody(c)
 	case s.kind == kindWorkloadsOverview:
 		s.workloadsOverviewBody(c)
 	case s.kind == kindPortForwards:
@@ -1145,6 +1148,14 @@ func (s *State) detailPanel(c *ui.Context) {
 			ui.Text(c, detail.Age).FontSize(11).TextColor(t.TextMuted)
 		})
 		s.actionButtons(c)
+		// An application is a group, not one object: its panel is the instance
+		// and the workloads in it, with no YAML to edit.
+		if detail.Kind == "Application" {
+			ui.Tabs(c, &s.detailTab, s.tr("Overview"))
+			ui.Divider(c)
+			s.overview(c)
+			return
+		}
 		// The metrics page is the third: the first two keep their places, so a
 		// test and a habit that point at YAML point at the same page. Object
 		// events sit at the end for Kubernetes objects.
@@ -1202,6 +1213,10 @@ func (s *State) overview(c *ui.Context) {
 			}
 			fields = append(fields, model.Label{Name: s.tr("Created"), Value: detail.Created.Format("2006-01-02 15:04:05")})
 			s.fields(c, fields)
+
+			if detail.Kind == "Application" {
+				s.applicationResources(c)
+			}
 
 			s.detailNodeCapacity(c, detail)
 

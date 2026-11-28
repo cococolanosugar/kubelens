@@ -91,9 +91,21 @@ type viewState struct {
 	// pendingSelect is the object a jump asked this tab for, which it chooses
 	// once its rows hold it; pendingSince ends the wait for one that never
 	// arrives, as an object deleted since its event was written.
+	// pendingLogs opens that object's logs once the row is chosen, which is
+	// how Applications reaches a pod's logs.
 	pendingSelect     string
 	pendingOpenDetail bool
+	pendingLogs       bool
 	pendingSince      time.Time
+
+	// Applications keeps the instances it grouped for this tab. appsListed is
+	// false until a workload watch has listed, so an empty table is not shown
+	// while the cluster is still answering or refusing the list.
+	apps         map[string]appInstance
+	appsListed   bool
+	appsNS       string
+	appsHelmSig  string
+	appDetailSig string
 }
 
 // newView returns the state of a tab showing kind, empty for the tab that is
@@ -149,6 +161,7 @@ func (v *viewState) clearRows() {
 	v.rowIdx, v.lastRowIdx, v.selectedID = -1, -1, ""
 	v.sel.Clear()
 	v.detail, v.detailOpen = nil, false
+	v.apps, v.appsListed, v.appsNS, v.appsHelmSig, v.appDetailSig = nil, false, "", "", ""
 }
 
 // defaultSortFor is the order a kind's table starts in: events by when they last
