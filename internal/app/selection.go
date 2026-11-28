@@ -95,7 +95,9 @@ func (s *State) selectionActions(c *ui.Context) {
 	t := c.Theme()
 	n := s.sel.Len()
 	ui.Text(c, fmt.Sprintf("%d chosen", n)).FontSize(11).Bold().TextColor(t.Text)
-	if s.kind != kindHelm && s.kind != kube.KindEvents {
+	// An application is a group of objects. Deleting the row would ask the
+	// API for a kind that does not exist.
+	if s.kind != kindHelm && s.kind != kindApplications && s.kind != kube.KindEvents {
 		if ui.Button(c, "Delete…").Tooltip("Delete every chosen object, one by one").Clicked() {
 			s.askDeleteChosen()
 		}
@@ -154,6 +156,10 @@ func (s *State) copyChosenNames(c *ui.Context) {
 // askDeleteChosen asks before deleting every chosen object: the dialog names
 // them and wants the word typed, as one delete wants the object's name.
 func (s *State) askDeleteChosen() {
+	if s.kind == kindApplications {
+		s.status = "an application is a group of objects, not one to delete"
+		return
+	}
 	rows := s.chosenRows()
 	if len(rows) == 0 {
 		return

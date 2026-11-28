@@ -133,7 +133,9 @@ func (s *State) navigateToObject(apiVersion, kindName, namespace, name string, o
 	if s.kind != target.Name {
 		return true
 	}
-	s.pendingSelect, s.pendingOpenDetail, s.pendingSince = rowNS+"/"+name, openPanel, time.Now()
+	// Logs is opted into by the caller after this returns. A jump that only
+	// opens the object must not keep a previous request to open logs.
+	s.pendingSelect, s.pendingOpenDetail, s.pendingLogs, s.pendingSince = rowNS+"/"+name, openPanel, false, time.Now()
 	s.status = "opened " + kindName + " " + name
 	s.requestFrame()
 	return true

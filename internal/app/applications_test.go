@@ -245,3 +245,36 @@ func TestApplicationsExplainsAListThatNeverSyncs(t *testing.T) {
 		t.Fatalf("a fresh list should still be loading; texts %q", tt.Texts())
 	}
 }
+
+func TestApplicationsAreNotDeletedAsObjects(t *testing.T) {
+	s, d := testState(t)
+	now := time.Now()
+	d.last().byKind = map[string][]model.Row{
+		kube.KindDeployments: {
+			appRow("default", "web", "Available", now, map[string]string{labelAppInstance: "web"}),
+			appRow("default", "api", "Available", now, map[string]string{labelAppInstance: "api"}),
+		},
+	}
+	s.openView(kindApplications, allNamespaces)
+	s.flush()
+	if len(s.shown) != 2 {
+		t.Fatalf("shown %d applications, want 2", len(s.shown))
+	}
+	s.chooseRowsForTest(0, 1)
+	tt := ui.NewTester(s.View, 1440, 900)
+	if !tt.HasText("2 chosen") {
+		t.Fatalf("the selection bar did not open; texts %q", tt.Texts())
+	}
+	if tt.HasText("Delete…") {
+		t.Fatalf("a selection of applications offers Delete; texts %q", tt.Texts())
+	}
+	s.askDeleteChosen()
+	if s.modalOpen {
+		t.Fatal("batch delete opened for applications")
+	}
+	s.openRow(0)
+	s.askDelete()
+	if s.modalOpen {
+		t.Fatal("delete opened for an application instance")
+	}
+}

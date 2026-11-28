@@ -123,7 +123,7 @@ Lens 把「应用」定义成共享推荐标签的一组对象（[Applications v
 - 列：Instance、Namespace、Status、Managed by（Helm / 其它管理器 / Labels）、Version（`app.kubernetes.io/version`）、Health（就绪 Pod 与工作负载）、Age
 - 归入同一实例的对象：Deployments、StatefulSets、DaemonSets、Pods、Services。Jobs、CronJobs、ReplicaSets 在它们的 watch 已经开着时也会归进来。页面只常驻这前五种 watch：池子上限是 6，还要留住窗口上一个 kind，再多开就会每帧反复启停 informer。没有这些标签的对象（只有私有 `app=`）不单独成应用
 - 已经用 Helm 页读过的 release，即使工作负载还没带上标签，也会作为 Helm 实例出现
-- 双击或 Enter 打开详情，列出相关工作负载；点名字跳到该对象。Logs 打开其中第一个 Pod 的日志
+- 双击或 Enter 打开详情，列出相关工作负载；点名字跳到该对象。Logs 打开其中第一个 Pod 的日志。应用不是一个 API 对象，所以行菜单和多选都不提供 Delete
 - 空态说明要有 `app.kubernetes.io/instance`。工作负载 list 尚未完成或被拒绝时是解释性空态（加载中 / 权限），不崩
 - 本页不请求 Prometheus。详情里说明健康来自 Pod 与工作负载状态；用量曲线需要在设置里配置 Prometheus。不做 Lens Security Center 的 Violations / 漏洞扫描
 

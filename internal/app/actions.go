@@ -155,6 +155,10 @@ type actionResult struct {
 
 // askDelete asks before deleting the object the panel shows.
 func (s *State) askDelete() {
+	if s.kind == kindApplications {
+		s.status = "an application is a group of objects, not one to delete"
+		return
+	}
 	detail := s.detail
 	if detail == nil {
 		return

@@ -1628,6 +1628,11 @@ func (s *State) synced() bool {
 	if s.kind == kindHelm {
 		return s.helmReady
 	}
+	// Applications has no watch of its own. Once the grouping has run, or the
+	// list has had long enough to fail, the bar should not stay on "syncing".
+	if s.kind == kindApplications {
+		return s.appsListed || (s.src != nil && time.Since(s.connectedAt) >= 5*time.Second)
+	}
 	return s.src != nil && s.src.Synced()
 }
 
