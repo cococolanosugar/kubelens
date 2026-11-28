@@ -155,8 +155,10 @@ type actionResult struct {
 
 // askDelete asks before deleting the object the panel shows.
 func (s *State) askDelete() {
-	if s.kind == kindApplications {
-		s.status = "an application is a group of objects, not one to delete"
+	if !capsOf(s.kind).CanDelete {
+		if capsOf(s.kind).AppAggregate {
+			s.status = "an application is a group of objects, not one to delete"
+		}
 		return
 	}
 	detail := s.detail
@@ -1160,7 +1162,7 @@ func (s *State) actionButtons(c *ui.Context) {
 	if detail == nil {
 		return
 	}
-	if s.kind == kindApplications {
+	if capsOf(s.kind).AppAggregate {
 		ui.Row(c).Padding(0, 12, 8, 12).Gap(6).AlignItems(ui.Center).Children(func() {
 			if ui.Button(c, s.tr("Logs")).Tooltip("Open logs for a pod in this application").Clicked() {
 				s.openApplicationLogs()
@@ -1168,7 +1170,7 @@ func (s *State) actionButtons(c *ui.Context) {
 		})
 		return
 	}
-	if s.kind == kindHelm {
+	if capsOf(s.kind).HelmRelease {
 		release, found := s.releaseOf(model.Row{Namespace: detail.Namespace, Name: detail.Name})
 		ui.Row(c).Padding(0, 12, 8, 12).Gap(6).AlignItems(ui.Center).Children(func() {
 			upgrade := ui.Button(c, "Upgrade").Tooltip("Render new values with a chart")

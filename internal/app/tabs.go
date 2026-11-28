@@ -209,7 +209,7 @@ func (s *State) pointWatch() {
 	s.nsMultiApplied = s.nsMultiVer
 	s.ns = s.effectiveWatchNamespace()
 	// Helm Releases and Charts read via helm CLI rather than watching the cluster.
-	if s.kind == kindHelm {
+	if capsOf(s.kind).HelmRelease {
 		s.loadHelm(false)
 		return
 	}

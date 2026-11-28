@@ -400,7 +400,7 @@ func (s *State) filterBar(c *ui.Context) {
 		// actions off the edge of the window.
 		batch := s.sel.Len() > 1
 		if !batch {
-			if s.kind == kindHelm && s.phase == phaseLive && s.helmErr == "" {
+			if capsOf(s.kind).HelmRelease && s.phase == phaseLive && s.helmErr == "" {
 				// helm has no watch: this is how the table learns of a release
 				// changed outside the window.
 				if ui.Button(c, s.tr("Refresh")).Tooltip("Read the releases with helm again").Clicked() {
@@ -537,7 +537,7 @@ func (s *State) paneMoreMenu(m *ui.Menu) {
 	live := s.phase == phaseLive
 	s.menuItem(m, "Create…", !live || !s.offersCreate(), 0, 0, func(c *ui.Context) { s.openCreate() })
 	m.Submenu("Columns", func(sub *ui.Menu) { s.columnItems(sub) })
-	if s.kind == kindHelm {
+	if capsOf(s.kind).HelmRelease {
 		s.menuItem(m, "Refresh", !live, 0, 0, func(c *ui.Context) { s.loadHelm(true) })
 		s.menuItem(m, "Install…", !live, 0, 0, func(c *ui.Context) { s.openInstall() })
 		s.menuItem(m, "Repositories…", !live, 0, 0, func(c *ui.Context) { s.openRepos() })
