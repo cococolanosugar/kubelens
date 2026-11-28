@@ -64,7 +64,7 @@ Keep `mise.toml` and `go.mod` as the single version source. Changing Go version 
 - `pwsh -File tools\verify-install.ps1` — builds, silent-installs to temp dir, checks exe/dll/uninstaller/registry/shortcuts, runs `KUBELENS_SELFTEST=ghostty` & `=exec`, uninstalls, and verifies cleanup.
 - `just feed` + `tools/verify-update.ps1` — tests end-to-end signed self-update (`KUBELENS_SELFTEST=update` / `=version`) and wrong-key rejection (`-ExpectFailure`).
 - `KUBELENS_LOGS` redirects log output away from user AppData; `KUBELENS_CONFIG` isolates `config.json`.
-- Signing & update keys live in `build\signing\` (gitignored; **never commit or paste keys**). Losing `build\signing\mygo-update.key` permanently breaks updates for installed clients.
+- Signing & update keys live in `build\signing\` (gitignored; **never commit or paste keys**). Losing `build\signing\mygo-update.key` permanently breaks updates for installed clients. Tag release trust chain / secrets: [docs/RELEASE.md](docs/RELEASE.md).
 
 ---
 

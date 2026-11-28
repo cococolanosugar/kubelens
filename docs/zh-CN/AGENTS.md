@@ -64,7 +64,7 @@ Kubelens 是基于 Go + **mygo 原生 UI** 构建的跨平台 Kubernetes 桌面�
 - `pwsh -File tools\verify-install.ps1`：构建 → 静默装入临时目录 → 校验文件/注册表/快捷方式 → 跑 `KUBELENS_SELFTEST=ghostty` 与 `=exec` → 静默卸载 → 校验清空。
 - `just feed` + `tools/verify-update.ps1`：端到端测试签名自更新（`KUBELENS_SELFTEST=update` / `=version`）及错私钥拒绝（`-ExpectFailure`）。
 - 测试用 `KUBELENS_LOGS` 与 `KUBELENS_CONFIG` 隔离真实用户目录。
-- 签名证书与更新密钥位于 `build\signing\`（已 gitignore，**严禁提交或粘贴**）；丢失 `mygo-update.key` 会导致已安装客户端永久无法更新。
+- 签名证书与更新密钥位于 `build\signing\`（已 gitignore，**严禁提交或粘贴**）；丢失 `mygo-update.key` 会导致已安装客户端永久无法更新。Tag 发布信任链 / Secrets：[docs/RELEASE.md](../RELEASE.md)。
 
 ---
 

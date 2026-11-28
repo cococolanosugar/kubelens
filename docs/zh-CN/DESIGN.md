@@ -180,6 +180,6 @@ Kubelens 是对标 Lens / OpenLens 的跨平台 Kubernetes 桌面客户端。去
 
 ## 11. 打包、签名与自动更新
 
-- **代码签名**：`tools/new-signing-cert.ps1` 在 `build/signing/` 生成自签代码签名证书；`tools/build-signed.ps1` 为 `Kubelens.exe`、`ghostty-vt.dll`、安装包与卸载器签名（`NSIS ≥ 3.08`）并核对证书指纹。
-- **自动更新**：使用 `mygo` 的 Ed25519 签名归档（`build/signing/mygo-update.key` + `updates.publicKey`）。`internal/shell/update.go` 封装 `mygo.Updater` 并支持 `KUBELENS_UPDATE_URL` 覆盖（配合 `tools/feedserver` 与 `tools/verify-update.ps1` 验证正/负向更新）。
+- **代码签名**：`tools/new-signing-cert.ps1` 在 `build/signing/` 生成自签代码签名证书；`tools/build-signed.ps1` 为 `Kubelens.exe`、`ghostty-vt.dll`、安装包与卸载器签名（`NSIS ≥ 3.08`）并核对证书指纹。CI 可通过 `WINDOWS_CODESIGN_*` Secrets 注入真签 PFX（`tools/ci-prepare-windows-codesign.ps1`）。
+- **自动更新**：使用 `mygo` 的 Ed25519 签名归档（`build/signing/mygo-update.key` + `updates.publicKey`）。CI 从 `MYGO_UPDATER_PRIVATE_KEY` 落盘密钥（`tools/ci-prepare-update-key.*`）。`mygo.json` 里的 `updates.url` 在真实 feed 就绪前是占位符——见 [docs/RELEASE.md](../RELEASE.md)。`internal/shell/update.go` 封装 `mygo.Updater` 并支持 `KUBELENS_UPDATE_URL` 覆盖（配合 `tools/feedserver` 与 `tools/verify-update.ps1` 验证正/负向更新）。
 - **无窗口自检**：由于 `windowsgui` 无 stdout，通过 `KUBELENS_SELFTEST={ghostty,exec,version,update}` 将结果写入 `KUBELENS_SELFTEST_OUT` 并以退出码表示成败（`tools/verify-install.ps1`）。

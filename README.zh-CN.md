@@ -7,7 +7,7 @@
 ## 安装与运行
 
 - **Windows**：运行 `kubelens-setup-<version>-amd64.exe`（装至 `%LOCALAPPDATA%\Programs\Kubelens`，含 `Kubelens.exe` 与 `ghostty-vt.dll`）。自签构建需将 `build\signing\kubelens-codesign.cer` 导入「受信任的根证书颁发机构」（或点 **更多信息 → 仍要运行**）。拷贝便携版时请保持 `ghostty-vt.dll` 与 exe 同目录。
-- **macOS / Linux**：`.github/workflows/release.yml` 已配置构建通用 `.dmg` 与 `.deb` / `.rpm` / `.tar.gz`（macOS 公证与 Linux 实机验收待接入）。
+- **macOS / Linux**：`.github/workflows/release.yml` 构建通用 `.dmg` 与 Linux 包（**.deb** 为主，另有 `.rpm` / `.tar.gz`）。仓库 Secrets 配齐后可启用 macOS 公证与 Windows 真签——见 [docs/RELEASE.md](docs/RELEASE.md)。
 - **依赖**：有效的 `kubeconfig`（`~/.kube/config`、`KUBECONFIG` 或设置页配置）；可选 `helm` CLI（`3.x`）与 Prometheus 地址。
 - **首次启动**：在欢迎页选择 context（`Start` / `Skip`）。关闭窗口默认收进系统托盘（通过 `Ctrl+Q` 或托盘 **Quit Kubelens** 退出）。
 
