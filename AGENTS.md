@@ -89,6 +89,11 @@ Rules:
 - Cross-layer payloads use `internal/model` structs.
 - **`cmd/kubelens-mcp` reuse red lines**: keep `kube.NewTypedClient` (no CRD discovery / watch pool). Treat `store` as **read-only**. Do not route MCP through the GUI `Connection` dial path when refactoring `kube`.
 - **`internal/app` domain placement**: new UI/features go next to their domain files (`hotbar_*.go`, `helm_*.go`, `dock`/`logs`/`terminal`/`forward`, catalog/gateway/dra, edit/yaml/merge, …). Do not keep piling unrelated fields and flush branches into a monolithic `state.go` / single `flush()`—prefer domain-scoped helpers (`flushHelm`, …) while preserving the `view_state` / `split` pane-swap contract.
+- **New catalog / API domain checklist** (prefer registration + tests over scattered `if kind ==`):
+  1. **kube**: discovery styling, columns, row/detail readers (see `gateway.go` / `dra.go` in `internal/kube`).
+  2. **app `kind_caps.go`**: `kindCapabilityByName` and/or `catalogGroupRules` (GroupOrder, icon id, static flags like `ServiceRoutes` / `DRA`) and `detailAPIKindByName` when the detail Overview needs a fixed section.
+  3. **Domain file** (`gateway.go` / `dra.go` / …): async `tick*` / flush only — do not re-hardcode group names for catalog presence when a registry helper exists (`catalogOffersServiceRoutes`, `catalogHasDRAKind`, …).
+  4. **Tests**: catalog placement + existing domain tests must stay green; add a registry unit test for the new rule.
 
 ---
 
