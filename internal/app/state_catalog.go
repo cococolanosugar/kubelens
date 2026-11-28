@@ -102,15 +102,6 @@ func shippedKinds() []kube.Kind {
 	return out
 }
 
-func isNonWatchKind(name string) bool {
-	switch name {
-	case kindHelm, kindHelmCharts, kindClusterOverview, kindWorkloadsOverview, kindClusterMetrics, kindPortForwards, kindApplications:
-		return true
-	default:
-		return false
-	}
-}
-
 // kindGroups lists the catalog in Lens 2024 sidebar order: contiguous
 // top-level direct cluster items (Overview/Nodes at the top, Namespaces/Events
 // below Storage) appear without collapsible headings, while collapsible headings
@@ -137,22 +128,13 @@ func kindGroups(kinds []kube.Kind) []kindGroup {
 		at[kind.Group] = len(groups)
 		groups = append(groups, kindGroup{name: kind.Group, dynamic: catalogDynamic(kind), idx: -1, last: -1, kinds: []kube.Kind{kind}})
 	}
-	// Gateway API sits beside Network, and Device Resources beside Storage.
-	// The pointer into each group's selection is taken after the move, so it
-	// addresses the group where the sidebar actually draws it.
-	groups = placeGroupAfter(groups, kube.GroupGatewayAPI, kube.GroupNetwork)
-	groups = placeGroupAfter(groups, kube.GroupDeviceResources, kube.GroupStorage)
+	// Registered groups (Gateway API, Device Resources, …) move beside their
+	// anchors. Selection pointers are rebound after the move.
+	groups = applyCatalogGroupOrder(groups)
 	for i := range groups {
 		groups[i].list.Selected = &groups[i].idx
 	}
 	return groups
-}
-
-// catalogDynamic reports whether a kind is filed under Custom Resources.
-// Gateway API and Device Resources are dynamic objects, but Lens gives each
-// its own heading.
-func catalogDynamic(kind kube.Kind) bool {
-	return kind.Dynamic && kind.Group != kube.GroupGatewayAPI && kind.Group != kube.GroupDeviceResources
 }
 
 // placeGroupAfter moves the group named name to sit immediately after the

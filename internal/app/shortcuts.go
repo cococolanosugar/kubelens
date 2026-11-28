@@ -117,7 +117,7 @@ func (s *State) shortcuts(c *ui.Context) {
 		s.focusFilter = true
 	}
 	if c.Shortcut(ui.Ctrl|ui.Shift, ui.KeyL) || c.Shortcut(ui.Ctrl, ui.KeyL) {
-		if s.kind == kindApplications {
+		if capsOf(s.kind).AppAggregate {
 			s.openApplicationLogs()
 		} else {
 			s.openLogsSelected()

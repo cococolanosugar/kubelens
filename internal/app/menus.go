@@ -80,15 +80,15 @@ func (s *State) rowMenu(m *ui.Menu, row int) {
 		s.tableMenu(m)
 		return
 	}
-	if s.kind == kube.KindEvents {
+	if capsOf(s.kind).EventList {
 		s.eventMenu(m, row)
 		return
 	}
-	if s.kind == kindApplications {
+	if capsOf(s.kind).AppAggregate {
 		s.applicationMenu(m, row)
 		return
 	}
-	if s.kind == kindHelm {
+	if capsOf(s.kind).HelmRelease {
 		// A release is changed through helm rather than the API server, so it
 		// has a menu of its own.
 		s.helmMenu(m, row)
@@ -308,7 +308,7 @@ func (s *State) chooseRow(row int) {
 func (s *State) tableMenu(m *ui.Menu) {
 	live := s.phase == phaseLive
 	s.menuItem(m, "Refresh", !live, 0, 0, func(c *ui.Context) {
-		if s.kind == kindHelm {
+		if capsOf(s.kind).HelmRelease {
 			// helm has no watch: refreshing reads the releases again.
 			s.loadHelm(true)
 			s.status = "reading the releases with helm"
@@ -323,7 +323,7 @@ func (s *State) tableMenu(m *ui.Menu) {
 	// A release is installed from a chart the window has no template for; the
 	// Helm page names one instead, and the repositories it comes from have a
 	// page of their own.
-	if s.kind == kindHelm {
+	if capsOf(s.kind).HelmRelease {
 		s.menuItem(m, "Install a release…", !live, 0, 0, func(c *ui.Context) { s.openInstall() })
 		s.menuItem(m, "Repositories…", !live, 0, 0, func(c *ui.Context) { s.openRepos() })
 	} else if s.offersCreate() {

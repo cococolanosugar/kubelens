@@ -264,12 +264,12 @@ func (s *State) paletteCommands() []paletteCommand {
 				run:   func() { s.openRBACCheck() },
 			},
 		)
-		if s.kind == kindHelm {
+		if capsOf(s.kind).HelmRelease {
 			cmds = append(cmds,
 				paletteCommand{id: "action:install", title: "Install a release…", hint: "from a chart repository", run: func() { s.openInstall() }},
 				paletteCommand{id: "action:repos", title: "Chart repositories…", hint: "what helm knows", run: func() { s.openRepos() }},
 			)
-		} else {
+		} else if s.offersCreate() {
 			cmds = append(cmds, paletteCommand{
 				id:    "action:create",
 				title: "Create an object…",
@@ -345,7 +345,7 @@ func (s *State) globalObjectCommands() []paletteCommand {
 		for _, v := range views {
 			// An application row is an instance, not one API object: jumping
 			// to Kind Application would miss. The catalog entry is enough.
-			if v.kind == kindApplications {
+			if capsOf(v.kind).AppAggregate {
 				continue
 			}
 			if info, ok := s.kindInfo(v.kind); ok && info.KindName != "" {

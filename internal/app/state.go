@@ -872,7 +872,7 @@ func (s *State) watchNamespace(force bool) {
 	// The namespace filter is what the next run opens with.
 	s.rememberNamespace()
 	// helm lists per namespace, so a tab whose filter changed asks again.
-	if s.kind == kindHelm {
+	if capsOf(s.kind).HelmRelease {
 		s.loadHelm(false)
 	}
 }
@@ -980,12 +980,12 @@ func (s *State) refresh() {
 	// A Helm tab's rows are the releases read for the namespace its filter
 	// chose: helm has no watch, so the table is derived from what the last read
 	// brought.
-	if s.kind == kindHelm {
+	if capsOf(s.kind).HelmRelease {
 		if next := helmRowsOf(s.helmReleases, s.nsValue); helmRowsChanged(s.rows, next) {
 			s.rows, s.rowsDirty = next, true
 		}
 	}
-	if s.kind == kindApplications {
+	if capsOf(s.kind).AppAggregate {
 		s.syncApplications()
 	}
 	if !s.rowsDirty && s.query == s.queryApplied && s.sortOrder == s.sortApplied &&
@@ -1329,12 +1329,12 @@ func (s *State) namespaceMenu(m *ui.Menu) {
 func (s *State) synced() bool {
 	// The Helm tab has listed its releases when helm answered, not when a watch
 	// synced: it has none.
-	if s.kind == kindHelm {
+	if capsOf(s.kind).HelmRelease {
 		return s.helmReady
 	}
 	// Applications has no watch of its own. Once the grouping has run, or the
 	// list has had long enough to fail, the bar should not stay on "syncing".
-	if s.kind == kindApplications {
+	if capsOf(s.kind).AppAggregate {
 		return s.appsListed || (s.src != nil && time.Since(s.connectedAt) >= 5*time.Second)
 	}
 	return s.src != nil && s.src.Synced()
@@ -1345,11 +1345,11 @@ func (s *State) synced() bool {
 // openDetail reads the chosen object into the panel. A click on another row
 // while the panel is open reads that one instead.
 func (s *State) openDetail() {
-	if s.kind == kindHelm {
+	if capsOf(s.kind).HelmRelease {
 		s.openHelmDetail()
 		return
 	}
-	if s.kind == kindApplications {
+	if capsOf(s.kind).AppAggregate {
 		s.openApplicationDetail()
 		return
 	}
@@ -1384,10 +1384,10 @@ func (s *State) refreshDetail() {
 	}
 	// A release has no watch behind its panel: it changes when helm changes it,
 	// and the next read of the releases brings that.
-	if s.kind == kindHelm {
+	if capsOf(s.kind).HelmRelease {
 		return
 	}
-	if s.kind == kindApplications {
+	if capsOf(s.kind).AppAggregate {
 		s.refreshApplicationDetail()
 		return
 	}

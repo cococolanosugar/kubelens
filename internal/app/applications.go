@@ -118,9 +118,9 @@ func applicationsKind() kube.Kind {
 }
 
 // offersCreate reports whether the page can make an object from a template.
-// An application is a group of objects, not one of them.
+// Aggregate pages (Applications, Helm, …) register CanCreate=false.
 func (s *State) offersCreate() bool {
-	return s.kind != kindHelm && s.kind != kindApplications
+	return capsOf(s.kind).CanCreate
 }
 
 // syncApplications rebuilds the application table from the watches it keeps
@@ -128,7 +128,7 @@ func (s *State) offersCreate() bool {
 // The inactive half of a split does not warm: doing so every frame would pin
 // its watches and push the pane the window is using out of the pool.
 func (s *State) syncApplications() {
-	if s.kind != kindApplications || s.src == nil || s.phase != phaseLive {
+	if !capsOf(s.kind).AppAggregate || s.src == nil || s.phase != phaseLive {
 		return
 	}
 	if s.split && s.drawing != s.paneActive {
