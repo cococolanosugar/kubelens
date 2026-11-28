@@ -203,6 +203,10 @@ func (s *State) rowMenu(m *ui.Menu, row int) {
 			s.openRow(row)
 			s.askDrain()
 		})
+		s.menuItem(m, s.tr("Edit taints…"), !live, 0, 0, func(c *ui.Context) {
+			s.openRow(row)
+			s.askEditTaints()
+		})
 	}
 	m.Submenu(s.tr("Copy"), func(m *ui.Menu) {
 		// The name and the namespace of the row are in hand without reading

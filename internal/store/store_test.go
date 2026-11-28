@@ -347,3 +347,34 @@ func TestConfigPathCanBePointedElsewhere(t *testing.T) {
 		t.Error("Path still answers with the variable's file after it was cleared")
 	}
 }
+
+func TestClusterPrefsRoundTrip(t *testing.T) {
+	path := tempPath(t)
+	_, st, err := Open(path)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	want := Config{
+		ClusterPrefs: map[string]ClusterPrefs{
+			"prod": {
+				Alias:                "Prod East",
+				PrometheusURL:        "https://prom.prod.internal",
+				DefaultNamespace:     "payments",
+				AccessibleNamespaces: []string{"payments", "shared"},
+				InsecureSkipTLS:      true,
+				ProxyURL:             "http://127.0.0.1:8888",
+			},
+		},
+	}
+	st.Save(want)
+	if err := st.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	got := read(t, path)
+	p := got.ClusterPrefs["prod"]
+	if p.Alias != "Prod East" || p.PrometheusURL != "https://prom.prod.internal" ||
+		p.DefaultNamespace != "payments" || len(p.AccessibleNamespaces) != 2 ||
+		!p.InsecureSkipTLS || p.ProxyURL != "http://127.0.0.1:8888" {
+		t.Fatalf("ClusterPrefs round-trip mismatch: %+v", p)
+	}
+}

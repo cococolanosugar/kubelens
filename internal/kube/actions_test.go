@@ -14,6 +14,8 @@ import (
 	storagev1 "k8s.io/api/storage/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes/fake"
+
+	"github.com/xushc/kubelens/internal/model"
 )
 
 // The window changes a cluster in three ways: it deletes, it sets replicas and
@@ -315,5 +317,52 @@ func TestSuspendCronJobAndEvictPod(t *testing.T) {
 
 	if err := conn.EvictPod(ctx, "default", "api-1"); err != nil {
 		t.Fatalf("evict pod: %v", err)
+	}
+}
+
+func TestSaveSecretConfigMapAndNodeTaints(t *testing.T) {
+	ctx := context.Background()
+	client := fake.NewClientset(
+		&corev1.Secret{
+			ObjectMeta: metav1.ObjectMeta{Name: "app-sec", Namespace: "default"},
+			Data:       map[string][]byte{"old": []byte("123")},
+		},
+		&corev1.ConfigMap{
+			ObjectMeta: metav1.ObjectMeta{Name: "app-cfg", Namespace: "default"},
+			Data:       map[string]string{"mode": "dev"},
+		},
+		&corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "node-1"}},
+	)
+	conn := &Connection{client: client}
+
+	if err := conn.SaveSecretKeyValue(ctx, "default", "app-sec", "token", "s3cr3t", false); err != nil {
+		t.Fatalf("save secret key: %v", err)
+	}
+	sec, _ := client.CoreV1().Secrets("default").Get(ctx, "app-sec", metav1.GetOptions{})
+	if string(sec.Data["token"]) != "s3cr3t" || string(sec.Data["old"]) != "123" {
+		t.Fatalf("unexpected secret data: %+v", sec.Data)
+	}
+	if err := conn.SaveSecretKeyValue(ctx, "default", "app-sec", "old", "", true); err != nil {
+		t.Fatalf("delete secret key: %v", err)
+	}
+	sec, _ = client.CoreV1().Secrets("default").Get(ctx, "app-sec", metav1.GetOptions{})
+	if _, exists := sec.Data["old"]; exists {
+		t.Fatalf("expected old key deleted, got %+v", sec.Data)
+	}
+
+	if err := conn.SaveConfigMapKeyValue(ctx, "default", "app-cfg", "mode", "prod", false); err != nil {
+		t.Fatalf("save configmap key: %v", err)
+	}
+	cm, _ := client.CoreV1().ConfigMaps("default").Get(ctx, "app-cfg", metav1.GetOptions{})
+	if cm.Data["mode"] != "prod" {
+		t.Fatalf("unexpected configmap data: %+v", cm.Data)
+	}
+
+	if err := conn.SaveNodeTaints(ctx, "node-1", []model.TaintDetail{{Key: "gpu", Value: "true", Effect: "NoSchedule"}}); err != nil {
+		t.Fatalf("save node taints: %v", err)
+	}
+	n, _ := client.CoreV1().Nodes().Get(ctx, "node-1", metav1.GetOptions{})
+	if len(n.Spec.Taints) != 1 || n.Spec.Taints[0].Key != "gpu" || n.Spec.Taints[0].Value != "true" {
+		t.Fatalf("unexpected taints: %+v", n.Spec.Taints)
 	}
 }

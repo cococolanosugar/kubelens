@@ -519,9 +519,11 @@ func roleDetail(obj any) model.Detail {
 	if !ok {
 		return model.Detail{}
 	}
-	return detailOf(r, "Role", "rbac.authorization.k8s.io/v1", "Active", []model.Label{
+	detail := detailOf(r, "Role", "rbac.authorization.k8s.io/v1", "Active", []model.Label{
 		{Name: "Rules", Value: fmt.Sprint(len(r.Rules))},
 	})
+	detail.PolicyRules = policyRuleDetails(r.Rules)
+	return detail
 }
 
 func roleBindingRow(obj any) model.Row {
@@ -569,9 +571,32 @@ func clusterRoleDetail(obj any) model.Detail {
 	if !ok {
 		return model.Detail{}
 	}
-	return detailOf(cr, "ClusterRole", "rbac.authorization.k8s.io/v1", "Active", []model.Label{
+	detail := detailOf(cr, "ClusterRole", "rbac.authorization.k8s.io/v1", "Active", []model.Label{
 		{Name: "Rules", Value: fmt.Sprint(len(cr.Rules))},
 	})
+	detail.PolicyRules = policyRuleDetails(cr.Rules)
+	return detail
+}
+
+func policyRuleDetails(rules []rbacv1.PolicyRule) []model.PolicyRuleDetail {
+	out := make([]model.PolicyRuleDetail, 0, len(rules))
+	for _, r := range rules {
+		groups := strings.Join(r.APIGroups, ",")
+		if groups == "" {
+			groups = "core"
+		}
+		resources := strings.Join(r.Resources, ", ")
+		if resources == "" && len(r.NonResourceURLs) > 0 {
+			resources = strings.Join(r.NonResourceURLs, ", ")
+		}
+		out = append(out, model.PolicyRuleDetail{
+			APIGroups:     groups,
+			Resources:     orNone(resources),
+			ResourceNames: strings.Join(r.ResourceNames, ", "),
+			Verbs:         orNone(strings.Join(r.Verbs, ", ")),
+		})
+	}
+	return out
 }
 
 func clusterRoleBindingRow(obj any) model.Row {

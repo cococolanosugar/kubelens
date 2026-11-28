@@ -185,13 +185,38 @@ func (s *State) openLocalTerminal() {
 }
 
 func (s *State) startLocalTerminal(tab *localTermTab) {
-	screen, err := newLocalTerminalScreen(s.themeDark)
+	var (
+		screen terminalScreen
+		err    error
+	)
+	if shell := s.effectiveLocalShell(); shell != "" && newLocalTerminalScreenWithCommand != nil {
+		screen, err = newLocalTerminalScreenWithCommand(s.themeDark, strings.Fields(shell))
+	} else {
+		screen, err = newLocalTerminalScreen(s.themeDark)
+	}
 	if err != nil {
 		tab.err = err.Error()
 		crashlog.Errorf("local terminal: %v", err)
 		return
 	}
 	tab.term = screen
+}
+
+var newLocalTerminalScreenWithCommand = func(dark bool, cmd []string) (terminalScreen, error) {
+	theme := terminal.LightTheme()
+	if dark {
+		theme = terminal.DarkTheme()
+	}
+	term, err := terminal.New(terminal.Options{
+		Command:      cmd,
+		Font:         terminal.Font{Size: 12},
+		Theme:        theme,
+		CopyOnSelect: terminal.CopyOnSelectClipboard,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return widgetScreen{term: term}, nil
 }
 
 // termTab is one terminal in the dock: a program in one container of a pod, the

@@ -47,6 +47,17 @@ type EvictSource interface {
 	EvictPod(ctx context.Context, namespace, name string) error
 }
 
+// DataEditSource updates or removes individual keys in Secrets and ConfigMaps.
+type DataEditSource interface {
+	SaveSecretKeyValue(ctx context.Context, namespace, name, key, value string, remove bool) error
+	SaveConfigMapKeyValue(ctx context.Context, namespace, name, key, value string, remove bool) error
+}
+
+// TaintsSource updates Node taints.
+type TaintsSource interface {
+	SaveNodeTaints(ctx context.Context, name string, taints []model.TaintDetail) error
+}
+
 // confirm is what the dialog is asking about, if anything.
 type confirm int
 
@@ -84,6 +95,10 @@ const (
 	confirmEvict
 	// confirmDebug injects an ephemeral debug container into a Pod.
 	confirmDebug
+	// confirmDataEdit adds, updates, or deletes a single key on a Secret or ConfigMap.
+	confirmDataEdit
+	// confirmTaints edits Node taints.
+	confirmTaints
 )
 
 // actionTarget is the object a dialog will change, and what it will set it to.
@@ -113,6 +128,14 @@ type actionTarget struct {
 	// DebugImage & DebugTarget hold choices for confirmDebug.
 	DebugImage  string
 	DebugTarget string
+	// DataKey / DataValue / DataIsSecret / DataAdding / DataRemove hold confirmDataEdit fields.
+	DataKey      string
+	DataValue    string
+	DataIsSecret bool
+	DataAdding   bool
+	DataRemove   bool
+	// TaintsText holds newline-separated key=value:Effect specs for confirmTaints.
+	TaintsText string
 }
 
 // where names the object as the dialog says it: with its namespace.
@@ -287,6 +310,119 @@ func (s *State) askDebug() {
 	s.confirm, s.modalOpen = confirmDebug, true
 }
 
+func (s *State) askAddData(isSecret bool) {
+	detail := s.detail
+	if detail == nil {
+		return
+	}
+	s.target = actionTarget{
+		Kind:         detail.Kind,
+		Plural:       s.kind,
+		Namespace:    detail.Namespace,
+		Name:         detail.Name,
+		DataIsSecret: isSecret,
+		DataAdding:   true,
+	}
+	s.actionErr = ""
+	s.confirm, s.modalOpen = confirmDataEdit, true
+}
+
+func (s *State) askEditData(key, value string, isSecret bool) {
+	detail := s.detail
+	if detail == nil {
+		return
+	}
+	s.target = actionTarget{
+		Kind:         detail.Kind,
+		Plural:       s.kind,
+		Namespace:    detail.Namespace,
+		Name:         detail.Name,
+		DataKey:      key,
+		DataValue:    value,
+		DataIsSecret: isSecret,
+	}
+	s.actionErr = ""
+	s.confirm, s.modalOpen = confirmDataEdit, true
+}
+
+func (s *State) askDeleteData(key string, isSecret bool) {
+	detail := s.detail
+	if detail == nil {
+		return
+	}
+	s.target = actionTarget{
+		Kind:         detail.Kind,
+		Plural:       s.kind,
+		Namespace:    detail.Namespace,
+		Name:         detail.Name,
+		DataKey:      key,
+		DataIsSecret: isSecret,
+		DataRemove:   true,
+	}
+	s.actionErr = ""
+	s.confirm, s.modalOpen = confirmDataEdit, true
+}
+
+func (s *State) askEditTaints() {
+	detail := s.detail
+	if detail == nil {
+		return
+	}
+	lines := make([]string, 0, len(detail.Taints))
+	for _, t := range detail.Taints {
+		lines = append(lines, formatTaintLine(t))
+	}
+	s.target = actionTarget{
+		Kind:       detail.Kind,
+		Plural:     s.kind,
+		Namespace:  detail.Namespace,
+		Name:       detail.Name,
+		TaintsText: strings.Join(lines, "\n"),
+	}
+	s.actionErr = ""
+	s.confirm, s.modalOpen = confirmTaints, true
+}
+
+func formatTaintLine(t model.TaintDetail) string {
+	eff := t.Effect
+	if eff == "" {
+		eff = "NoSchedule"
+	}
+	if t.Value == "" {
+		return t.Key + ":" + eff
+	}
+	return t.Key + "=" + t.Value + ":" + eff
+}
+
+func parseTaintLines(raw string) ([]model.TaintDetail, error) {
+	var out []model.TaintDetail
+	for _, line := range strings.Split(raw, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		kv, effect, hasEffect := strings.Cut(line, ":")
+		kv = strings.TrimSpace(kv)
+		effect = strings.TrimSpace(effect)
+		if !hasEffect || effect == "" {
+			effect = "NoSchedule"
+		}
+		switch effect {
+		case "NoSchedule", "PreferNoSchedule", "NoExecute":
+		default:
+			return nil, fmt.Errorf("invalid taint effect %q (use NoSchedule, PreferNoSchedule, or NoExecute)", effect)
+		}
+		key, val, _ := strings.Cut(kv, "=")
+		key = strings.TrimSpace(key)
+		val = strings.TrimSpace(val)
+		if key == "" {
+			return nil, fmt.Errorf("taint %q is missing a key", line)
+		}
+		out = append(out, model.TaintDetail{Key: key, Value: val, Effect: effect})
+	}
+	return out, nil
+}
+
 // nodeIsCordoned reports whether a node's status says it takes no new pods.
 func nodeIsCordoned(status string) bool {
 	return strings.Contains(status, "SchedulingDisabled")
@@ -378,6 +514,13 @@ func (s *State) dialogs(c *ui.Context) {
 		ui.Modal(c, &s.clustersOpen, func() { s.clustersPage(c) })
 		if !s.clustersOpen {
 			s.closeClusters()
+		}
+		return
+	}
+	if s.clusterPrefsOpen {
+		ui.Modal(c, &s.clusterPrefsOpen, func() { s.clusterPrefsModal(c) })
+		if !s.clusterPrefsOpen {
+			s.closeClusterPrefs()
 		}
 		return
 	}
@@ -685,6 +828,61 @@ func (s *State) dialogBody(c *ui.Context) {
 				s.openDebugContainer(target.Namespace, target.Name, target.DebugTarget, target.DebugImage)
 			}
 		})
+	case confirmDataEdit:
+		switch {
+		case s.target.DataRemove:
+			ui.Text(c, s.tr("Delete key ")+s.target.DataKey+"?").Bold().MaxWidth(460)
+			ui.Text(c, s.target.where()+" · "+s.target.Name).FontSize(11).TextColor(t.TextMuted)
+			ui.Text(c, s.tr("Removes this entry from the object immediately.")).FontSize(12).TextColor(t.TextMuted).MaxWidth(460)
+			ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
+				if ui.Button(c, s.tr("Cancel")).Clicked() {
+					s.closeDialog()
+				}
+				if ui.PrimaryButton(c, s.tr("Delete key")).Clicked() {
+					s.runDataEdit()
+				}
+			})
+		default:
+			title := s.tr("Edit key ") + s.target.DataKey
+			if s.target.DataAdding {
+				title = s.tr("Add key")
+			}
+			ui.Text(c, title+" · "+s.target.Name).Bold().MaxWidth(460)
+			ui.Text(c, s.target.where()).FontSize(11).TextColor(t.TextMuted)
+			if s.target.DataAdding {
+				ui.TextInput(c, &s.target.DataKey).AutoFocus().Label(s.tr("Key")).Placeholder("APP_TOKEN").Width(380)
+			}
+			if s.target.DataIsSecret {
+				ui.Text(c, s.tr("Plaintext value (automatically base64-encoded when saved):")).
+					FontSize(11).TextColor(t.TextMuted)
+			}
+			valInput := ui.TextInput(c, &s.target.DataValue).Multiline(true).Label(s.tr("Value")).Width(420).Height(130)
+			if !s.target.DataAdding {
+				valInput.AutoFocus()
+			}
+			ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
+				if ui.Button(c, s.tr("Cancel")).Clicked() {
+					s.closeDialog()
+				}
+				if ui.PrimaryButton(c, s.tr("Save")).Clicked() {
+					s.runDataEdit()
+				}
+			})
+		}
+	case confirmTaints:
+		ui.Text(c, s.tr("Edit taints")+" · "+s.target.Name).Bold().MaxWidth(460)
+		ui.Text(c, s.tr("One taint per line as key=value:Effect (NoSchedule, PreferNoSchedule, NoExecute). Clear all lines to remove all taints.")).
+			FontSize(11).TextColor(t.TextMuted).MaxWidth(460)
+		ui.TextInput(c, &s.target.TaintsText).Multiline(true).AutoFocus().Label(s.tr("Taints")).
+			Placeholder("dedicated=gpu:NoSchedule").Width(420).Height(130)
+		ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
+			if ui.Button(c, s.tr("Cancel")).Clicked() {
+				s.closeDialog()
+			}
+			if ui.PrimaryButton(c, s.tr("Save taints")).Clicked() {
+				s.runSaveTaints()
+			}
+		})
 	}
 	if s.actionErr != "" {
 		ui.Text(c, s.actionErr).FontSize(11).TextColor(t.Danger).MaxWidth(460)
@@ -818,6 +1016,62 @@ func (s *State) runEvict() {
 	}()
 }
 
+func (s *State) runDataEdit() {
+	ds, ok := s.src.(DataEditSource)
+	if !ok {
+		s.actionErr = "editing key data needs a live connection"
+		return
+	}
+	target := s.target
+	key := strings.TrimSpace(target.DataKey)
+	if key == "" {
+		s.actionErr = "key name is required"
+		return
+	}
+	s.actionErr = ""
+	gen := s.gen
+	what := "updated key " + key + " on " + target.Name
+	if target.DataRemove {
+		what = "deleted key " + key + " from " + target.Name
+	}
+	go func() {
+		var err error
+		if target.DataIsSecret {
+			err = ds.SaveSecretKeyValue(s.ctx, target.Namespace, target.Name, key, target.DataValue, target.DataRemove)
+		} else {
+			err = ds.SaveConfigMapKeyValue(s.ctx, target.Namespace, target.Name, key, target.DataValue, target.DataRemove)
+		}
+		s.actions <- actionResult{gen: gen, what: what, err: err}
+		if wake := s.wake; wake != nil {
+			wake()
+		}
+	}()
+}
+
+func (s *State) runSaveTaints() {
+	ts, ok := s.src.(TaintsSource)
+	if !ok {
+		s.actionErr = "editing node taints needs a live connection"
+		return
+	}
+	taints, err := parseTaintLines(s.target.TaintsText)
+	if err != nil {
+		s.actionErr = err.Error()
+		return
+	}
+	target := s.target
+	s.actionErr = ""
+	gen := s.gen
+	what := "updated taints on node " + target.Name
+	go func() {
+		err := ts.SaveNodeTaints(s.ctx, target.Name, taints)
+		s.actions <- actionResult{gen: gen, what: what, err: err}
+		if wake := s.wake; wake != nil {
+			wake()
+		}
+	}()
+}
+
 // runAction changes the cluster in the background: the dialog stays open with
 // the cluster's answer if it fails, and closes when the change went through and
 // the watch brings it.
@@ -852,6 +1106,11 @@ func (s *State) applyAction(r actionResult) {
 	}
 	s.closeDialog()
 	s.status = r.what
+	if s.detail != nil && s.src != nil && s.phase == phaseLive {
+		if d, ok := s.src.Detail(s.detail.Namespace, s.detail.Name); ok {
+			s.detail = &d
+		}
+	}
 }
 
 // flushActions takes the changes the background made.
@@ -963,6 +1222,9 @@ func (s *State) actionButtons(c *ui.Context) {
 			}
 			if ui.Button(c, "Drain").Tooltip("Cordon this node and evict its workloads").Clicked() {
 				s.askDrain()
+			}
+			if ui.Button(c, s.tr("Taints")).Tooltip(s.tr("Edit node taints")).Clicked() {
+				s.askEditTaints()
 			}
 		}
 		if kube.CanRollback(s.kind) {

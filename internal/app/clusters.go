@@ -79,7 +79,7 @@ func (s *State) clustersSidebar(c *ui.Context) {
 			col.Children(func() {
 				ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
 					ui.Text(c, "●").FontSize(6.5).TextColor(dot)
-					ui.Text(c, shortContextLabel(ctx.Name)).FontSize(12.5).Bold().Grow(1).SingleLine()
+					ui.Text(c, shortContextLabel(s.clusterDisplayName(ctx.Name))).FontSize(12.5).Bold().Grow(1).SingleLine()
 				})
 				if sub, subColor := s.contextSubline(t, ctx, health); sub != "" {
 					ui.Text(c, sub).FontSize(10).TextColor(subColor).SingleLine()
@@ -155,8 +155,9 @@ func (s *State) contextMenu(m *ui.Menu, i int) {
 		s.status = "copied " + ctx.Server
 	})
 	m.Separator()
-	s.menuItem(m, "Manage clusters & kubeconfigs…", false, 0, 0, func(c *ui.Context) { s.openClusters() })
-	s.menuItem(m, "Kubeconfig settings…", false, ui.Ctrl, ui.KeyComma, func(c *ui.Context) { s.openSettings() })
+	s.menuItem(m, s.tr("Cluster settings…"), false, 0, 0, func(c *ui.Context) { s.openClusterPrefs(ctx.Name) })
+	s.menuItem(m, s.tr("Manage clusters & kubeconfigs…"), false, 0, 0, func(c *ui.Context) { s.openClusters() })
+	s.menuItem(m, s.tr("Kubeconfig settings…"), false, ui.Ctrl, ui.KeyComma, func(c *ui.Context) { s.openSettings() })
 }
 
 // openClusters opens the Clusters & Kubeconfigs manager modal.
@@ -282,6 +283,10 @@ func (s *State) clusterManagerCard(c *ui.Context, i int) {
 			}
 		})
 		ui.Row(c).Gap(6).Shrink(0).Children(func() {
+			if ui.Button(c, s.tr("Settings")).Tooltip(s.tr("Per-cluster settings (alias, Prometheus, namespaces, TLS)")).Clicked() {
+				s.closeClusters()
+				s.openClusterPrefs(ctx.Name)
+			}
 			if s.isClusterPinned(ctx.Name) {
 				pinBtn := ui.Button(c, "Pinned").Tooltip("Remove cluster from Hotbar")
 				if len(s.hotbar) <= 1 {

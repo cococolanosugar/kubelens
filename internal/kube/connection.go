@@ -5,7 +5,9 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/url"
 	"sort"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -68,14 +70,28 @@ type Connection struct {
 	nsErr      string
 }
 
+// ConnectOptions customizes how ConnectWithOptions dials a cluster context.
+type ConnectOptions struct {
+	InsecureSkipTLS bool
+	ProxyURL        string
+}
+
 // Connect opens contextName from the user's kubeconfig. ctx lives as long as
 // the window: cancelling it stops every watch.
 func Connect(ctx context.Context, contextName string) (*Connection, error) {
+	return ConnectWithOptions(ctx, contextName, ConnectOptions{})
+}
+
+// ConnectWithOptions opens contextName with optional per-cluster TLS and proxy overrides.
+func ConnectWithOptions(ctx context.Context, contextName string, opts ConnectOptions) (*Connection, error) {
 	cfg, err := clientcmd.NewNonInteractiveDeferredLoadingClientConfig(
 		clientcmd.NewDefaultClientConfigLoadingRules(),
 		&clientcmd.ConfigOverrides{CurrentContext: contextName},
 	).ClientConfig()
 	if err != nil {
+		return nil, fmt.Errorf("context %q: %w", contextName, err)
+	}
+	if err := applyConnectOptions(cfg, opts); err != nil {
 		return nil, fmt.Errorf("context %q: %w", contextName, err)
 	}
 	// One transport for every client of this context, and one this context
@@ -113,6 +129,22 @@ func Connect(ctx context.Context, contextName string) (*Connection, error) {
 		return nil, fmt.Errorf("context %q: %w", contextName, err)
 	}
 	return conn, nil
+}
+
+func applyConnectOptions(cfg *rest.Config, opts ConnectOptions) error {
+	if opts.InsecureSkipTLS {
+		cfg.TLSClientConfig.Insecure = true
+		cfg.TLSClientConfig.CAData = nil
+		cfg.TLSClientConfig.CAFile = ""
+	}
+	if raw := strings.TrimSpace(opts.ProxyURL); raw != "" {
+		parsed, err := url.Parse(raw)
+		if err != nil || parsed.Scheme == "" || parsed.Host == "" {
+			return fmt.Errorf("invalid proxy URL %q", raw)
+		}
+		cfg.Proxy = http.ProxyURL(parsed)
+	}
+	return nil
 }
 
 // ownTransport builds the transport one connection uses, as client-go's

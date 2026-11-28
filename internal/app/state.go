@@ -135,6 +135,7 @@ type State struct {
 	ctx        context.Context
 	cancel     context.CancelFunc
 	dial       Fetcher
+	dialOpts   func(ctx context.Context, contextName string, opts kube.ConnectOptions) (Source, error)
 	wake       func() // asks for a frame; set by the shell
 	quit       func() // ends the app; set by the shell
 	results    chan dialResult
@@ -237,10 +238,16 @@ type State struct {
 	// What the window keeps between runs: where it hands its settings, the
 	// namespace each context was left on, and the Prometheus its metrics read.
 	// A window a test builds has no saver and keeps them in memory alone.
-	saver      func(store.Config)
-	storer     *store.Store
-	savedNS    map[string]string
-	prometheus string
+	saver        func(store.Config)
+	storer       *store.Store
+	savedNS      map[string]string
+	clusterPrefs map[string]store.ClusterPrefs
+	prometheus   string
+
+	clusterPrefsOpen    bool
+	clusterPrefsTarget  string
+	clusterPrefsDraft   clusterPrefsForm
+	annotationsExpanded map[string]bool
 	// configPath is where those settings are kept, which the settings page
 	// names so a person can find the file behind it.
 	configPath string
@@ -578,6 +585,7 @@ type kindGroup struct {
 // state of the main window.
 func New() *State {
 	s := newState(kube.LoadContexts, dialCluster)
+	s.dialOpts = dialClusterWithOptions
 	ctx, cancel := context.WithCancel(context.Background())
 	s.ctx, s.cancel = ctx, cancel
 	s.loadSettings()
@@ -609,7 +617,11 @@ func (s *State) loadSettings() {
 // live frame then already draws the whole catalog, instead of asking for a
 // frame of its own while the window is barely up.
 func dialCluster(ctx context.Context, name string) (Source, error) {
-	conn, err := kube.Connect(ctx, name)
+	return dialClusterWithOptions(ctx, name, kube.ConnectOptions{})
+}
+
+func dialClusterWithOptions(ctx context.Context, name string, opts kube.ConnectOptions) (Source, error) {
+	conn, err := kube.ConnectWithOptions(ctx, name, opts)
 	if err != nil {
 		return nil, err
 	}
@@ -910,13 +922,13 @@ func (s *State) connect(name string) {
 	s.cluster = clusterMetrics{}
 	s.liveMetrics, s.liveAsked, s.liveBusy = model.ClusterMetricsSnapshot{}, time.Time{}, false
 	s.promAutoLabel, s.promAutoGen, s.promDiscovering = "", 0, false
-	if strings.TrimSpace(s.prometheus) == "" {
-		s.prom = nil
-	}
+	s.syncPrometheusClient()
 	// The namespace this context was left on, in the tab the window shows; a
 	// namespace the cluster no longer has is dropped when it lists.
 	if ns := s.savedNS[name]; ns != "" {
 		s.nsValue, s.nsApplied = ns, ns
+	} else if defNS := strings.TrimSpace(s.clusterPref(name).DefaultNamespace); defNS != "" {
+		s.nsValue, s.nsApplied = defNS, defNS
 	}
 	// Every tab's rows are another cluster's objects, not this one's.
 	for _, v := range s.views {
@@ -933,10 +945,19 @@ func (s *State) connect(name string) {
 	} else {
 		s.markKindChosen(s.kind)
 	}
-	s.status = "connecting to " + name + "…"
-	ctx, dial := s.ctx, s.dial
+	s.status = "connecting to " + s.clusterDisplayName(name) + "…"
+	ctx, dial, dialOpts := s.ctx, s.dial, s.dialOpts
+	opts := s.connectOptionsFor(name)
 	go func() {
-		src, err := dial(ctx, name)
+		var (
+			src Source
+			err error
+		)
+		if dialOpts != nil {
+			src, err = dialOpts(ctx, name, opts)
+		} else {
+			src, err = dial(ctx, name)
+		}
 		s.results <- dialResult{gen: gen, src: src, err: err}
 		if wake := s.wake; wake != nil {
 			wake()
@@ -996,7 +1017,10 @@ func (s *State) applyDial(r dialResult) {
 			crashlog.Errorf("listing namespaces: %s", s.nsWarning)
 		}
 	}
-	s.nsOptions = append([]string{allNamespaces}, r.src.Namespaces()...)
+	s.nsOptions = append([]string{allNamespaces}, s.mergeAccessibleNamespaces(s.active, r.src.Namespaces())...)
+	if len(s.clusterPref(s.active).AccessibleNamespaces) > 0 && s.nsWarning != "" {
+		s.nsWarning = ""
+	}
 	// Tabs outlive a change of context: one left watching another cluster's
 	// namespace would ask this cluster for objects it cannot list.
 	dropped := s.dropForeignNamespaces()

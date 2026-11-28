@@ -4,6 +4,7 @@ import (
 	"maps"
 	"os"
 	"sort"
+	"strings"
 
 	"github.com/xushc/kubelens/internal/kube"
 	"github.com/xushc/kubelens/internal/metrics"
@@ -27,6 +28,14 @@ func (s *State) useSettings(cfg store.Config) {
 	s.sidebarCollapsed = cfg.SidebarCollapsed
 	if len(cfg.PortForwards) > 0 {
 		s.savedForwards = append([]store.SavedForward(nil), cfg.PortForwards...)
+	}
+	if len(cfg.ClusterPrefs) > 0 {
+		s.clusterPrefs = make(map[string]store.ClusterPrefs, len(cfg.ClusterPrefs))
+		for k, v := range cfg.ClusterPrefs {
+			cp := v
+			cp.AccessibleNamespaces = append([]string(nil), v.AccessibleNamespaces...)
+			s.clusterPrefs[k] = cp
+		}
 	}
 	// The kubeconfig files come first: every context below is read from them.
 	// A list the window kept makes it read what it read last run, rather than
@@ -108,7 +117,10 @@ func (s *State) useSettings(cfg store.Config) {
 	// namespace the cluster no longer has is dropped when it lists.
 	if ns := s.savedNS[s.active]; ns != "" {
 		s.nsValue, s.nsApplied = ns, ns
+	} else if defNS := strings.TrimSpace(s.clusterPref(s.active).DefaultNamespace); defNS != "" {
+		s.nsValue, s.nsApplied = defNS, defNS
 	}
+	s.syncPrometheusClient()
 	// The split the window was left with: each pane opens on the kind and
 	// namespace it showed, or the second one on the window's kind when the
 	// file does not say.
@@ -164,6 +176,14 @@ func (s *State) settings() store.Config {
 	}
 	if len(s.savedForwards) > 0 {
 		cfg.PortForwards = append([]store.SavedForward(nil), s.savedForwards...)
+	}
+	if len(s.clusterPrefs) > 0 {
+		cfg.ClusterPrefs = make(map[string]store.ClusterPrefs, len(s.clusterPrefs))
+		for k, v := range s.clusterPrefs {
+			cp := v
+			cp.AccessibleNamespaces = append([]string(nil), v.AccessibleNamespaces...)
+			cfg.ClusterPrefs[k] = cp
+		}
 	}
 	if len(s.savedNS) > 0 {
 		cfg.Namespaces = maps.Clone(s.savedNS)

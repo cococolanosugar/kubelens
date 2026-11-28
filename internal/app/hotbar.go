@@ -205,7 +205,7 @@ func (s *State) hotbarClusterTile(c *ui.Context, i int, name string) {
 		}
 		tile := ui.Column(c).Width(40).Height(40).Radius(9).Border(1.5, borderColor).
 			Background(avatarBg).AlignItems(ui.Center).Justify(ui.Center).Gap(1).Children(func() {
-			ui.Text(c, clusterMonogram(name)).FontSize(11).Bold().TextColor(avatarFg).SingleLine()
+			ui.Text(c, clusterMonogram(s.clusterDisplayName(name))).FontSize(11).Bold().TextColor(avatarFg).SingleLine()
 			ui.Text(c, "●").FontSize(6).TextColor(dot)
 		})
 		tile.Tooltip(s.contextTooltip(ctx, health))
@@ -250,6 +250,7 @@ func (s *State) hotbarClusterMenu(m *ui.Menu, idx int, name string) {
 	s.menuItem(m, s.tr("Remove from Hotbar"), len(s.hotbar) <= 1, 0, 0, func(*ui.Context) {
 		s.unpinCluster(name)
 	})
+	s.menuItem(m, s.tr("Cluster settings…"), false, 0, 0, func(*ui.Context) { s.openClusterPrefs(name) })
 	s.menuItem(m, s.tr("Manage clusters…"), false, 0, 0, func(*ui.Context) { s.openClusters() })
 }
 

@@ -203,18 +203,19 @@ func (s *State) savePrometheus() {
 	addr := strings.TrimSpace(s.settingsProm)
 	s.prometheus, s.settingsProm = addr, addr
 	s.promAutoLabel = ""
-	s.prom = metrics.New(addr)
+	s.prom = nil
+	s.syncPrometheusClient()
 	// The charts of the last address are not this address's.
 	s.forgetMetrics()
 	s.cluster.asked = time.Time{}
 	s.persist()
-	if addr == "" {
+	if s.prom == nil {
 		s.promAutoGen = 0
 		s.status = "metrics: no Prometheus configured"
 		s.startPromDiscovery(false)
 		return
 	}
-	s.status = "metrics read from " + addr
+	s.status = "metrics read from " + s.effectivePrometheusURL()
 }
 
 // saveHelmPath keeps where helm is: the window runs that helm from now on, and

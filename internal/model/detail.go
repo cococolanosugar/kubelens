@@ -25,6 +25,8 @@ type Detail struct {
 	Conditions []ConditionDetail
 	// Labels are the object's labels, by name.
 	Labels []Label
+	// Annotations are the object's annotations, sorted by name.
+	Annotations []Label
 	// Links are related cluster objects (owners, scheduled node, backend
 	// services, PVCs) that the detail panel can navigate to directly.
 	Links []Link
@@ -37,6 +39,18 @@ type Detail struct {
 	Ports []PortDetail
 	// Volumes lists a pod's configured volumes (PVC, ConfigMap, Secret, EmptyDir, etc.).
 	Volumes []VolumeDetail
+	// Scheduling holds Pod scheduling attributes (NodeSelector, PriorityClass, RuntimeClass, etc.).
+	Scheduling []Label
+	// Tolerations holds formatted Pod tolerations (key=value:Effect).
+	Tolerations []string
+	// Taints holds Node taints (Key, Value, Effect).
+	Taints []TaintDetail
+	// IngressRules holds structured HTTP routing rules on an Ingress.
+	IngressRules []IngressRuleDetail
+	// NetworkPolicyRules summarizes Ingress and Egress rules on a NetworkPolicy.
+	NetworkPolicyRules []string
+	// PolicyRules holds permission rules on a Role or ClusterRole.
+	PolicyRules []PolicyRuleDetail
 	// Selector carries label selectors for workloads and services so the detail
 	// panel can list matching pods directly.
 	Selector map[string]string
@@ -82,6 +96,7 @@ type ContainerDetail struct {
 	Init     bool
 	Mounts   []VolumeMountDetail
 	EnvRefs  []EnvRefDetail
+	Probes   []string
 }
 
 // VolumeMountDetail describes one volume mount inside a container.
@@ -148,4 +163,28 @@ type ClusterMetricsSnapshot struct {
 	Available bool
 	Nodes     map[string]ResourceUsage
 	Pods      map[string]ResourceUsage
+}
+
+// TaintDetail describes one Kubernetes Node taint.
+type TaintDetail struct {
+	Key    string
+	Value  string
+	Effect string
+}
+
+// IngressRuleDetail describes one HTTP path rule on an Ingress.
+type IngressRuleDetail struct {
+	Host        string
+	Path        string
+	PathType    string
+	Backend     string
+	ServiceName string
+}
+
+// PolicyRuleDetail describes one RBAC PolicyRule on a Role or ClusterRole.
+type PolicyRuleDetail struct {
+	APIGroups     string
+	Resources     string
+	ResourceNames string
+	Verbs         string
 }

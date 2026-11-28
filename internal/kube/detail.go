@@ -40,16 +40,17 @@ func detailAt(object metav1.Object, kind, apiVersion, status string, at time.Tim
 		})
 	}
 	return model.Detail{
-		Kind:      kind,
-		Namespace: object.GetNamespace(),
-		Name:      object.GetName(),
-		Status:    status,
-		Age:       ageOf(at),
-		Created:   at,
-		Fields:    fields,
-		Labels:    sortedLabels(object.GetLabels()),
-		Links:     links,
-		YAML:      yamlOf(object, apiVersion, kind),
+		Kind:        kind,
+		Namespace:   object.GetNamespace(),
+		Name:        object.GetName(),
+		Status:      status,
+		Age:         ageOf(at),
+		Created:     at,
+		Fields:      fields,
+		Labels:      sortedLabels(object.GetLabels()),
+		Annotations: sortedLabels(object.GetAnnotations()),
+		Links:       links,
+		YAML:        yamlOf(object, apiVersion, kind),
 	}
 }
 
@@ -133,6 +134,8 @@ func podDetail(obj any) model.Detail {
 	})
 	detail.Containers = containerDetails(pod)
 	detail.Conditions = conditionDetails(pod)
+	detail.Scheduling = podSchedulingDetails(pod)
+	detail.Tolerations = podTolerationDetails(pod.Spec.Tolerations)
 	for _, container := range pod.Spec.Containers {
 		for _, port := range container.Ports {
 			if port.ContainerPort <= 0 {
@@ -273,7 +276,105 @@ func buildContainerDetail(container corev1.Container, status corev1.ContainerSta
 		Init:     init,
 		Mounts:   mounts,
 		EnvRefs:  envs,
+		Probes:   containerProbes(container),
 	}
+}
+
+func containerProbes(c corev1.Container) []string {
+	var out []string
+	if p := formatProbe("Liveness", c.LivenessProbe); p != "" {
+		out = append(out, p)
+	}
+	if p := formatProbe("Readiness", c.ReadinessProbe); p != "" {
+		out = append(out, p)
+	}
+	if p := formatProbe("Startup", c.StartupProbe); p != "" {
+		out = append(out, p)
+	}
+	return out
+}
+
+func formatProbe(kind string, p *corev1.Probe) string {
+	if p == nil {
+		return ""
+	}
+	action := ""
+	switch {
+	case p.HTTPGet != nil:
+		action = fmt.Sprintf("http-get :%s%s", p.HTTPGet.Port.String(), p.HTTPGet.Path)
+	case p.TCPSocket != nil:
+		action = fmt.Sprintf("tcp :%s", p.TCPSocket.Port.String())
+	case p.Exec != nil && len(p.Exec.Command) > 0:
+		action = "exec " + strings.Join(p.Exec.Command, " ")
+	case p.GRPC != nil:
+		action = fmt.Sprintf("grpc :%d", p.GRPC.Port)
+	}
+	if action == "" {
+		action = "configured"
+	}
+	return fmt.Sprintf("%s: %s (delay %ds, period %ds)", kind, action, p.InitialDelaySeconds, p.PeriodSeconds)
+}
+
+func podSchedulingDetails(pod *corev1.Pod) []model.Label {
+	var out []model.Label
+	if len(pod.Spec.NodeSelector) > 0 {
+		out = append(out, model.Label{Name: "Node selector", Value: selectorText(pod.Spec.NodeSelector)})
+	}
+	if pod.Spec.PriorityClassName != "" {
+		out = append(out, model.Label{Name: "Priority class", Value: pod.Spec.PriorityClassName})
+	}
+	if pod.Spec.RuntimeClassName != nil && *pod.Spec.RuntimeClassName != "" {
+		out = append(out, model.Label{Name: "Runtime class", Value: *pod.Spec.RuntimeClassName})
+	}
+	if pod.Spec.RestartPolicy != "" {
+		out = append(out, model.Label{Name: "Restart policy", Value: string(pod.Spec.RestartPolicy)})
+	}
+	if pod.Spec.HostNetwork {
+		out = append(out, model.Label{Name: "Host network", Value: "true"})
+	}
+	if pod.Spec.Affinity != nil {
+		var kinds []string
+		if pod.Spec.Affinity.NodeAffinity != nil {
+			kinds = append(kinds, "NodeAffinity")
+		}
+		if pod.Spec.Affinity.PodAffinity != nil {
+			kinds = append(kinds, "PodAffinity")
+		}
+		if pod.Spec.Affinity.PodAntiAffinity != nil {
+			kinds = append(kinds, "PodAntiAffinity")
+		}
+		if len(kinds) > 0 {
+			out = append(out, model.Label{Name: "Affinity", Value: strings.Join(kinds, ", ")})
+		}
+	}
+	return out
+}
+
+func podTolerationDetails(tols []corev1.Toleration) []string {
+	out := make([]string, 0, len(tols))
+	for _, tol := range tols {
+		left := tol.Key
+		if left == "" {
+			left = "*"
+		}
+		switch tol.Operator {
+		case corev1.TolerationOpExists:
+			if tol.Effect != "" {
+				out = append(out, left+" (Exists):"+string(tol.Effect))
+			} else {
+				out = append(out, left+" (Exists)")
+			}
+		default:
+			if tol.Value != "" {
+				left += "=" + tol.Value
+			}
+			if tol.Effect != "" {
+				left += ":" + string(tol.Effect)
+			}
+			out = append(out, left)
+		}
+	}
+	return out
 }
 
 func podVolumes(pod *corev1.Pod) []model.VolumeDetail {
@@ -533,15 +634,35 @@ func ingressDetail(obj any) model.Detail {
 		if rule.HTTP == nil {
 			continue
 		}
+		host := rule.Host
+		if host == "" {
+			host = "*"
+		}
 		for _, path := range rule.HTTP.Paths {
-			if path.Backend.Service != nil && path.Backend.Service.Name != "" {
-				name := path.Backend.Service.Name
-				if !seenSvc[name] {
-					seenSvc[name] = true
-					detail.Links = append(detail.Links, model.Link{
-						Label: "Backend service", Kind: "Service", Namespace: ingress.Namespace, Name: name,
-					})
-				}
+			pt := "Prefix"
+			if path.PathType != nil {
+				pt = string(*path.PathType)
+			}
+			svcName := ""
+			if path.Backend.Service != nil {
+				svcName = path.Backend.Service.Name
+			}
+			p := path.Path
+			if p == "" {
+				p = "/"
+			}
+			detail.IngressRules = append(detail.IngressRules, model.IngressRuleDetail{
+				Host:        host,
+				Path:        p,
+				PathType:    pt,
+				Backend:     ingressBackend(path.Backend),
+				ServiceName: svcName,
+			})
+			if svcName != "" && !seenSvc[svcName] {
+				seenSvc[svcName] = true
+				detail.Links = append(detail.Links, model.Link{
+					Label: "Backend service", Kind: "Service", Namespace: ingress.Namespace, Name: svcName,
+				})
 			}
 		}
 	}
@@ -593,14 +714,25 @@ func nodeDetail(obj any) model.Detail {
 	if !ok {
 		return model.Detail{}
 	}
-	return detailOf(node, "Node", "v1", nodeStatus(node), []model.Label{
+	detail := detailOf(node, "Node", "v1", nodeStatus(node), []model.Label{
 		{Name: "Roles", Value: nodeRoles(node)},
 		{Name: "Version", Value: orNone(node.Status.NodeInfo.KubeletVersion)},
 		{Name: "Internal IP", Value: nodeAddress(node, corev1.NodeInternalIP)},
+		{Name: "External IP", Value: nodeAddress(node, corev1.NodeExternalIP)},
+		{Name: "Architecture", Value: orNone(node.Status.NodeInfo.Architecture)},
+		{Name: "Pod CIDR", Value: orNone(node.Spec.PodCIDR)},
 		{Name: "OS image", Value: orNone(node.Status.NodeInfo.OSImage)},
 		{Name: "Kernel", Value: orNone(node.Status.NodeInfo.KernelVersion)},
 		{Name: "Runtime", Value: orNone(node.Status.NodeInfo.ContainerRuntimeVersion)},
 	})
+	for _, taint := range node.Spec.Taints {
+		detail.Taints = append(detail.Taints, model.TaintDetail{
+			Key:    taint.Key,
+			Value:  taint.Value,
+			Effect: string(taint.Effect),
+		})
+	}
+	return detail
 }
 
 func eventDetail(obj any) model.Detail {

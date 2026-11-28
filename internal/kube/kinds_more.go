@@ -270,7 +270,67 @@ func networkPolicyDetail(obj any) model.Detail {
 	if len(np.Spec.PodSelector.MatchLabels) > 0 {
 		detail.Selector = np.Spec.PodSelector.MatchLabels
 	}
+	for _, ing := range np.Spec.Ingress {
+		detail.NetworkPolicyRules = append(detail.NetworkPolicyRules, formatNetPolRule("Ingress", formatNetPolPeers("from", ing.From), ing.Ports))
+	}
+	for _, eg := range np.Spec.Egress {
+		detail.NetworkPolicyRules = append(detail.NetworkPolicyRules, formatNetPolRule("Egress", formatNetPolPeers("to", eg.To), eg.Ports))
+	}
 	return detail
+}
+
+func formatNetPolRule(dir, peers string, ports []networkingv1.NetworkPolicyPort) string {
+	var portParts []string
+	for _, p := range ports {
+		proto := "TCP"
+		if p.Protocol != nil {
+			proto = string(*p.Protocol)
+		}
+		if p.Port != nil {
+			portParts = append(portParts, p.Port.String()+"/"+proto)
+		} else {
+			portParts = append(portParts, "any/"+proto)
+		}
+	}
+	portText := "all ports"
+	if len(portParts) > 0 {
+		portText = strings.Join(portParts, ", ")
+	}
+	return fmt.Sprintf("%s: %s · %s", dir, peers, portText)
+}
+
+func formatNetPolPeers(verb string, peers []networkingv1.NetworkPolicyPeer) string {
+	if len(peers) == 0 {
+		return verb + " all"
+	}
+	var parts []string
+	for _, peer := range peers {
+		switch {
+		case peer.IPBlock != nil:
+			parts = append(parts, peer.IPBlock.CIDR)
+		case peer.NamespaceSelector != nil || peer.PodSelector != nil:
+			var segs []string
+			if peer.NamespaceSelector != nil {
+				sel := selectorText(peer.NamespaceSelector.MatchLabels)
+				if sel == "" {
+					sel = "*"
+				}
+				segs = append(segs, "ns:"+sel)
+			}
+			if peer.PodSelector != nil {
+				sel := selectorText(peer.PodSelector.MatchLabels)
+				if sel == "" {
+					sel = "*"
+				}
+				segs = append(segs, "pod:"+sel)
+			}
+			parts = append(parts, strings.Join(segs, " "))
+		}
+	}
+	if len(parts) == 0 {
+		return verb + " all"
+	}
+	return verb + " " + strings.Join(parts, ", ")
 }
 
 func pdbRow(obj any) model.Row {

@@ -7,7 +7,10 @@ import (
 
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	networkingv1 "k8s.io/api/networking/v1"
+	rbacv1 "k8s.io/api/rbac/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/util/intstr"
 
 	"github.com/xushc/kubelens/internal/model"
 )
@@ -162,5 +165,81 @@ func TestWorkloadAndServiceDetailCarrySelector(t *testing.T) {
 	}
 	if got := serviceDetail(svc).Selector["app"]; got != "web" {
 		t.Fatalf("service selector=%v, want app=web", serviceDetail(svc).Selector)
+	}
+}
+
+func TestDetailCapturesAnnotationsSchedulingTaintsIngressAndRBACRules(t *testing.T) {
+	pt := networkingv1.PathTypePrefix
+	ing := &networkingv1.Ingress{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:        "edge",
+			Namespace:   "default",
+			Annotations: map[string]string{"nginx.ingress.kubernetes.io/ssl-redirect": "true"},
+		},
+		Spec: networkingv1.IngressSpec{
+			Rules: []networkingv1.IngressRule{{
+				Host: "app.example.com",
+				IngressRuleValue: networkingv1.IngressRuleValue{
+					HTTP: &networkingv1.HTTPIngressRuleValue{
+						Paths: []networkingv1.HTTPIngressPath{{
+							Path:     "/api",
+							PathType: &pt,
+							Backend: networkingv1.IngressBackend{
+								Service: &networkingv1.IngressServiceBackend{
+									Name: "api-svc",
+									Port: networkingv1.ServiceBackendPort{Number: 80},
+								},
+							},
+						}},
+					},
+				},
+			}},
+		},
+	}
+	ingD := ingressDetail(ing)
+	if len(ingD.Annotations) != 1 || ingD.Annotations[0].Name != "nginx.ingress.kubernetes.io/ssl-redirect" {
+		t.Fatalf("expected annotations, got %+v", ingD.Annotations)
+	}
+	if len(ingD.IngressRules) != 1 || ingD.IngressRules[0].Host != "app.example.com" || ingD.IngressRules[0].ServiceName != "api-svc" {
+		t.Fatalf("expected ingress rules, got %+v", ingD.IngressRules)
+	}
+
+	node := &corev1.Node{
+		ObjectMeta: metav1.ObjectMeta{Name: "w1"},
+		Spec: corev1.NodeSpec{
+			PodCIDR: "10.244.1.0/24",
+			Taints:  []corev1.Taint{{Key: "dedicated", Value: "gpu", Effect: corev1.TaintEffectNoSchedule}},
+		},
+	}
+	nodeD := nodeDetail(node)
+	if len(nodeD.Taints) != 1 || nodeD.Taints[0].Key != "dedicated" || nodeD.Taints[0].Effect != "NoSchedule" {
+		t.Fatalf("expected node taints, got %+v", nodeD.Taints)
+	}
+
+	pod := testPod("default", "sched", "Running", true, 0)
+	pod.Spec.NodeSelector = map[string]string{"disk": "ssd"}
+	pod.Spec.PriorityClassName = "high"
+	pod.Spec.Tolerations = []corev1.Toleration{{Key: "dedicated", Value: "gpu", Effect: corev1.TaintEffectNoSchedule}}
+	pod.Spec.Containers[0].LivenessProbe = &corev1.Probe{
+		ProbeHandler:  corev1.ProbeHandler{HTTPGet: &corev1.HTTPGetAction{Path: "/healthz", Port: intstr.FromInt32(8080)}},
+		PeriodSeconds: 10,
+	}
+	podD := podDetail(pod)
+	if len(podD.Scheduling) < 2 || len(podD.Tolerations) != 1 || len(podD.Containers[0].Probes) != 1 {
+		t.Fatalf("expected scheduling/tolerations/probes, got sched=%+v tols=%+v probes=%+v",
+			podD.Scheduling, podD.Tolerations, podD.Containers[0].Probes)
+	}
+
+	role := &rbacv1.Role{
+		ObjectMeta: metav1.ObjectMeta{Name: "reader", Namespace: "default"},
+		Rules: []rbacv1.PolicyRule{{
+			APIGroups: []string{""},
+			Resources: []string{"pods", "services"},
+			Verbs:     []string{"get", "list"},
+		}},
+	}
+	roleD := roleDetail(role)
+	if len(roleD.PolicyRules) != 1 || roleD.PolicyRules[0].Resources != "pods, services" || roleD.PolicyRules[0].Verbs != "get, list" {
+		t.Fatalf("expected policy rules, got %+v", roleD.PolicyRules)
 	}
 }

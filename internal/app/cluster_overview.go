@@ -940,32 +940,42 @@ func buildClusterSnapshot(nodes, pods, deploys, events []model.Row) clusterSnaps
 }
 
 // secretDataCards draws Secret keys with masked values by default and explicit
-// per-key Reveal/Hide and Copy buttons (AGENTS.md §9).
+// per-key Reveal/Hide, Copy, Edit, and Delete buttons (AGENTS.md §9).
 func (s *State) secretDataCards(c *ui.Context, detail *model.Detail) {
 	t := c.Theme()
 	ui.Column(c).Gap(6).Children(func() {
+		if len(detail.SecretData) == 0 {
+			ui.Text(c, s.tr("No keys in this Secret yet.")).FontSize(11).TextColor(t.TextMuted)
+			return
+		}
 		for _, entry := range detail.SecretData {
 			e := entry
 			keyID := detail.Namespace + "/" + detail.Name + "/" + e.Key
 			revealed := s.secretRevealed[keyID]
 			ui.Column(c).Gap(4).Padding(8, 10).Radius(6).Border(1, t.Border).Background(t.Background).
 				FillWidth().Children(func() {
-				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+				ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
 					ui.Text(c, e.Key).Font("monospace").FontSize(11).Bold().Grow(1).SingleLine()
 					ui.Text(c, fmt.Sprintf("%d B", e.Size)).FontSize(10).TextColor(t.TextMuted)
 					label := "Reveal"
 					if revealed {
 						label = "Hide"
 					}
-					if ui.Button(c, label).Clicked() {
+					if ui.Button(c, s.tr(label)).Clicked() {
 						if s.secretRevealed == nil {
 							s.secretRevealed = map[string]bool{}
 						}
 						s.secretRevealed[keyID] = !revealed
 					}
-					if ui.Button(c, "Copy").Clicked() {
+					if ui.Button(c, s.tr("Edit")).Tooltip(s.tr("Edit plaintext key value")).Clicked() {
+						s.askEditData(e.Key, e.Value, true)
+					}
+					if ui.Button(c, s.tr("Copy")).Clicked() {
 						c.WriteClipboard(e.Value)
 						s.status = "copied secret key " + e.Key
+					}
+					if ui.Button(c, "×").Tooltip(s.tr("Delete key")).Clicked() {
+						s.askDeleteData(e.Key, true)
 					}
 				})
 				shown := "••••••••"
@@ -978,19 +988,29 @@ func (s *State) secretDataCards(c *ui.Context, detail *model.Detail) {
 	})
 }
 
-// configDataCards draws ConfigMap key/value entries cleanly in Overview.
+// configDataCards draws ConfigMap key/value entries cleanly in Overview with Edit/Delete actions.
 func (s *State) configDataCards(c *ui.Context, entries []model.Label) {
 	t := c.Theme()
 	ui.Column(c).Gap(6).Children(func() {
+		if len(entries) == 0 {
+			ui.Text(c, s.tr("No keys in this ConfigMap yet.")).FontSize(11).TextColor(t.TextMuted)
+			return
+		}
 		for _, entry := range entries {
 			e := entry
 			ui.Column(c).Gap(3).Padding(8, 10).Radius(6).Border(1, t.Border).Background(t.Background).
 				FillWidth().Children(func() {
-				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+				ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
 					ui.Text(c, e.Name).Font("monospace").FontSize(11).Bold().Grow(1).SingleLine()
-					if ui.Button(c, "Copy").Clicked() {
+					if ui.Button(c, s.tr("Edit")).Tooltip(s.tr("Edit key value")).Clicked() {
+						s.askEditData(e.Name, e.Value, false)
+					}
+					if ui.Button(c, s.tr("Copy")).Clicked() {
 						c.WriteClipboard(e.Value)
 						s.status = "copied key " + e.Name
+					}
+					if ui.Button(c, "×").Tooltip(s.tr("Delete key")).Clicked() {
+						s.askDeleteData(e.Name, false)
 					}
 				})
 				preview := e.Value

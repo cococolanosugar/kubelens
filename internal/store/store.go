@@ -91,6 +91,20 @@ type Config struct {
 	// PortForwards stores saved port-forward rules per cluster context so
 	// users can restart common forwards in one click from Network -> Port Forwarding.
 	PortForwards []SavedForward `json:"portForwards,omitempty"`
+	// ClusterPrefs stores per-context overrides such as alias, Prometheus URL,
+	// default namespace, accessible namespace allowlist, and transport options.
+	ClusterPrefs map[string]ClusterPrefs `json:"clusterPrefs,omitempty"`
+}
+
+// ClusterPrefs holds non-sensitive per-cluster preferences keyed by context name.
+type ClusterPrefs struct {
+	Alias                string   `json:"alias,omitempty"`
+	PrometheusURL        string   `json:"prometheusUrl,omitempty"`
+	DefaultNamespace     string   `json:"defaultNamespace,omitempty"`
+	AccessibleNamespaces []string `json:"accessibleNamespaces,omitempty"`
+	InsecureSkipTLS      bool     `json:"insecureSkipTls,omitempty"`
+	ProxyURL             string   `json:"proxyUrl,omitempty"`
+	LocalShell           string   `json:"localShell,omitempty"`
 }
 
 // SavedForward describes a persisted port-forwarding rule.

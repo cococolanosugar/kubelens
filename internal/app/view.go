@@ -1200,13 +1200,45 @@ func (s *State) overview(c *ui.Context) {
 
 			s.detailRelatedPodsSection(c, detail)
 
-			if len(detail.SecretData) > 0 {
-				s.section(c, s.tr("DATA"))
+			if detail.Kind == "Node" {
+				s.detailTaintsSection(c, detail)
+			}
+
+			if len(detail.Scheduling) > 0 {
+				s.section(c, s.tr("SCHEDULING"))
+				s.fields(c, detail.Scheduling)
+			}
+
+			if len(detail.Tolerations) > 0 {
+				s.section(c, s.tr("TOLERATIONS"))
+				for _, tol := range detail.Tolerations {
+					ui.Text(c, tol).Font("monospace").FontSize(10.5).TextColor(t.TextMuted)
+				}
+			}
+
+			if len(detail.IngressRules) > 0 {
+				s.detailIngressRulesSection(c, detail)
+			}
+
+			if len(detail.NetworkPolicyRules) > 0 {
+				s.section(c, s.tr("RULES"))
+				for _, r := range detail.NetworkPolicyRules {
+					ui.Text(c, r).Font("monospace").FontSize(10.5).TextColor(t.TextMuted).
+						Padding(4, 8).Radius(5).Background(subtleSurface(t))
+				}
+			}
+
+			if len(detail.PolicyRules) > 0 {
+				s.detailPolicyRulesSection(c, detail)
+			}
+
+			if detail.Kind == "Secret" || len(detail.SecretData) > 0 {
+				s.dataSectionHeader(c, true)
 				s.secretDataCards(c, detail)
 			}
 
-			if len(detail.ConfigData) > 0 {
-				s.section(c, s.tr("DATA"))
+			if detail.Kind == "ConfigMap" || len(detail.ConfigData) > 0 {
+				s.dataSectionHeader(c, false)
 				s.configDataCards(c, detail.ConfigData)
 			}
 
@@ -1254,6 +1286,10 @@ func (s *State) overview(c *ui.Context) {
 						ui.Text(c, label.Value).Font("monospace").FontSize(10.5).SingleLine()
 					})
 				}
+			}
+
+			if len(detail.Annotations) > 0 {
+				s.detailAnnotationsSection(c, detail)
 			}
 		})
 	})
@@ -1380,7 +1416,118 @@ func (s *State) containerCard(c *ui.Context, namespace string, container model.C
 					FontSize(10).TextColor(t.TextMuted)
 			}
 		}
+		if len(container.Probes) > 0 {
+			ui.Text(c, s.tr("PROBES")).FontSize(9.5).Bold().TextColor(t.TextMuted).Padding(4, 0, 0, 0)
+			for _, probe := range container.Probes {
+				ui.Text(c, probe).Font("monospace").FontSize(10).TextColor(t.TextMuted)
+			}
+		}
 	})
+}
+
+func (s *State) dataSectionHeader(c *ui.Context, isSecret bool) {
+	ui.Row(c).Padding(12, 0, 2, 0).AlignItems(ui.Center).FillWidth().Children(func() {
+		t := c.Theme()
+		ui.Text(c, s.tr("DATA")).FontSize(10).Bold().LetterSpacing(0.8).TextColor(t.TextMuted).Grow(1)
+		if ui.Button(c, s.tr("+ Add key")).Clicked() {
+			s.askAddData(isSecret)
+		}
+	})
+}
+
+func (s *State) detailTaintsSection(c *ui.Context, detail *model.Detail) {
+	t := c.Theme()
+	ui.Row(c).Padding(12, 0, 2, 0).AlignItems(ui.Center).FillWidth().Children(func() {
+		ui.Text(c, fmt.Sprintf("%s (%d)", s.tr("TAINTS"), len(detail.Taints))).FontSize(10).Bold().
+			LetterSpacing(0.8).TextColor(t.TextMuted).Grow(1)
+		if ui.Button(c, s.tr("Edit taints…")).Clicked() {
+			s.askEditTaints()
+		}
+	})
+	if len(detail.Taints) == 0 {
+		ui.Text(c, s.tr("No taints configured.")).FontSize(11).TextColor(t.TextMuted)
+		return
+	}
+	for _, taint := range detail.Taints {
+		ui.Row(c).Gap(6).Padding(4, 8).Radius(5).Background(subtleSurface(t)).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, formatTaintLine(taint)).Font("monospace").FontSize(10.5).Grow(1).SingleLine()
+		})
+	}
+}
+
+func (s *State) detailIngressRulesSection(c *ui.Context, detail *model.Detail) {
+	t := c.Theme()
+	s.section(c, s.tr("RULES"))
+	ui.Column(c).Gap(4).FillWidth().Children(func() {
+		for _, r := range detail.IngressRules {
+			rule := r
+			row := ui.Row(c).Gap(6).Padding(5, 8).Radius(5).Background(subtleSurface(t)).AlignItems(ui.Center).FillWidth()
+			if rule.ServiceName != "" {
+				row.Tooltip("Open Service " + rule.ServiceName)
+			}
+			row.Children(func() {
+				ui.Column(c).Gap(1).Grow(1).Children(func() {
+					ui.Text(c, rule.Host+rule.Path).Font("monospace").FontSize(11).Bold().SingleLine()
+					ui.Text(c, rule.PathType+" → "+rule.Backend).Font("monospace").FontSize(10).TextColor(t.TextMuted).SingleLine()
+				})
+				if rule.ServiceName != "" {
+					ui.Text(c, "→").FontSize(11).TextColor(t.TextMuted)
+				}
+			})
+			if rule.ServiceName != "" && row.Clicked() {
+				s.openLinkedObject(model.Link{Kind: "Service", Namespace: detail.Namespace, Name: rule.ServiceName})
+			}
+		}
+	})
+}
+
+func (s *State) detailPolicyRulesSection(c *ui.Context, detail *model.Detail) {
+	t := c.Theme()
+	s.section(c, s.tr("RULES"))
+	ui.Column(c).Gap(4).FillWidth().Children(func() {
+		for _, rule := range detail.PolicyRules {
+			ui.Column(c).Gap(2).Padding(6, 8).Radius(5).Border(1, t.Border).Background(t.Background).FillWidth().Children(func() {
+				ui.Text(c, rule.Verbs).Font("monospace").FontSize(11).Bold()
+				ui.Text(c, rule.APIGroups+" / "+rule.Resources).Font("monospace").FontSize(10.5).TextColor(t.TextMuted)
+				if rule.ResourceNames != "" {
+					ui.Text(c, "names: "+rule.ResourceNames).Font("monospace").FontSize(10).TextColor(t.TextMuted)
+				}
+			})
+		}
+	})
+}
+
+func (s *State) detailAnnotationsSection(c *ui.Context, detail *model.Detail) {
+	t := c.Theme()
+	key := detail.Kind + "/" + detail.Namespace + "/" + detail.Name
+	expanded := len(detail.Annotations) <= 3 || s.annotationsExpanded[key]
+	ui.Row(c).Padding(12, 0, 2, 0).AlignItems(ui.Center).FillWidth().Children(func() {
+		ui.Text(c, fmt.Sprintf("%s (%d)", s.tr("ANNOTATIONS"), len(detail.Annotations))).
+			FontSize(10).Bold().LetterSpacing(0.8).TextColor(t.TextMuted).Grow(1)
+		if len(detail.Annotations) > 3 {
+			label := "Show"
+			if expanded {
+				label = "Hide"
+			}
+			if ui.Button(c, s.tr(label)).Clicked() {
+				if s.annotationsExpanded == nil {
+					s.annotationsExpanded = map[string]bool{}
+				}
+				s.annotationsExpanded[key] = !expanded
+			}
+		}
+	})
+	if !expanded {
+		return
+	}
+	for _, ann := range detail.Annotations {
+		a := ann
+		ui.Row(c).Gap(6).AlignItems(ui.Center).FillWidth().Children(func() {
+			ui.Text(c, a.Name).Font("monospace").FontSize(10.5).TextColor(t.TextMuted).SingleLine()
+			ui.Text(c, "=").FontSize(10.5).TextColor(t.TextMuted)
+			ui.Text(c, a.Value).Font("monospace").FontSize(10.5).Grow(1).SingleLine()
+		})
+	}
 }
 
 func (s *State) detailVolumeRow(c *ui.Context, namespace string, vol model.VolumeDetail) {

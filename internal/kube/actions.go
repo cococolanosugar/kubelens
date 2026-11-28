@@ -2,6 +2,8 @@ package kube
 
 import (
 	"context"
+	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"time"
 
@@ -12,6 +14,8 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/dynamic"
+
+	"github.com/xushc/kubelens/internal/model"
 )
 
 // The window changes the cluster in three ways besides applying YAML: it
@@ -342,6 +346,80 @@ func (c *Connection) EvictPod(ctx context.Context, namespace, name string) error
 	})
 	if err != nil {
 		return fmt.Errorf("evict pod %s: %w", qualified(namespace, name), err)
+	}
+	return nil
+}
+
+// SaveSecretKeyValue updates or removes a single plaintext key on a Secret,
+// encoding the value as base64 automatically.
+func (c *Connection) SaveSecretKeyValue(ctx context.Context, namespace, name, key, value string, remove bool) error {
+	if key == "" {
+		return fmt.Errorf("secret key name is required")
+	}
+	var val any
+	if remove {
+		val = nil
+	} else {
+		val = base64.StdEncoding.EncodeToString([]byte(value))
+	}
+	patch, err := json.Marshal(map[string]any{"data": map[string]any{key: val}})
+	if err != nil {
+		return err
+	}
+	if _, err := c.client.CoreV1().Secrets(namespace).Patch(ctx, name, types.MergePatchType, patch, metav1.PatchOptions{}); err != nil {
+		return fmt.Errorf("update secret %s key %q: %w", qualified(namespace, name), key, err)
+	}
+	return nil
+}
+
+// SaveConfigMapKeyValue updates or removes a single key on a ConfigMap.
+func (c *Connection) SaveConfigMapKeyValue(ctx context.Context, namespace, name, key, value string, remove bool) error {
+	if key == "" {
+		return fmt.Errorf("configmap key name is required")
+	}
+	var val any
+	if remove {
+		val = nil
+	} else {
+		val = value
+	}
+	patch, err := json.Marshal(map[string]any{"data": map[string]any{key: val}})
+	if err != nil {
+		return err
+	}
+	if _, err := c.client.CoreV1().ConfigMaps(namespace).Patch(ctx, name, types.MergePatchType, patch, metav1.PatchOptions{}); err != nil {
+		return fmt.Errorf("update configmap %s key %q: %w", qualified(namespace, name), key, err)
+	}
+	return nil
+}
+
+// CanEditTaints reports whether a kind supports Node taint management.
+func CanEditTaints(kind string) bool { return kind == KindNodes }
+
+// SaveNodeTaints replaces spec.taints on a Node cleanly.
+func (c *Connection) SaveNodeTaints(ctx context.Context, name string, taints []model.TaintDetail) error {
+	node, err := c.client.CoreV1().Nodes().Get(ctx, name, metav1.GetOptions{})
+	if err != nil {
+		return fmt.Errorf("read node %s: %w", name, err)
+	}
+	converted := make([]corev1.Taint, 0, len(taints))
+	for _, t := range taints {
+		if t.Key == "" {
+			continue
+		}
+		eff := corev1.TaintEffect(t.Effect)
+		if eff == "" {
+			eff = corev1.TaintEffectNoSchedule
+		}
+		converted = append(converted, corev1.Taint{
+			Key:    t.Key,
+			Value:  t.Value,
+			Effect: eff,
+		})
+	}
+	node.Spec.Taints = converted
+	if _, err := c.client.CoreV1().Nodes().Update(ctx, node, metav1.UpdateOptions{}); err != nil {
+		return fmt.Errorf("update taints on node %s: %w", name, err)
 	}
 	return nil
 }
