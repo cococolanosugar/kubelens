@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"slices"
 	"testing"
 
@@ -267,5 +268,26 @@ func TestCatalogSearchFiltersKindsAndClears(t *testing.T) {
 	}
 	if s.catalogSearchOpen || s.catalogQuery != "" {
 		t.Errorf("second click did not clear search: open=%v query=%q", s.catalogSearchOpen, s.catalogQuery)
+	}
+}
+
+// Discovery that does not ride with the dial is applied by flush, and only for
+// the connection the window is still on.
+func TestFlushCatalogInstallsCurrentDiscoveryOnly(t *testing.T) {
+	s := newState(func() ([]kube.Context, string, error) {
+		return nil, "", nil
+	}, func(context.Context, string) (Source, error) {
+		return nil, nil
+	})
+	kind := kube.Kind{Name: "Widgets", Group: "example.com", Dynamic: true}
+	s.discovered <- discoveredKinds{gen: s.gen, kinds: []kube.Kind{kind}}
+	s.flush()
+	if _, ok := s.kindInfo("Widgets"); !ok {
+		t.Fatal("flush did not install the discovered kind")
+	}
+	s.discovered <- discoveredKinds{gen: s.gen + 1, kinds: []kube.Kind{{Name: "StaleWidgets", Group: "example.com", Dynamic: true}}}
+	s.flush()
+	if _, ok := s.kindInfo("StaleWidgets"); ok {
+		t.Fatal("a stale discovery joined the catalog")
 	}
 }
