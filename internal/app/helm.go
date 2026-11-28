@@ -18,7 +18,7 @@ import (
 // kind of the catalog like the others, so a release gets a tab, a table and a
 // detail panel; it reaches its rows through helm rather than through a watch,
 // which is the one way it differs.
-const kindHelm = "Helm"
+const kindHelm = "Releases"
 
 // helmFreshness is how long the releases a tab read are current: helm has no
 // watch, so a tab that comes forward asks again unless it asked a moment ago.
@@ -461,7 +461,7 @@ func (s *State) openUpgrade(release helm.Release) {
 		s.status = "helm is not available"
 		return
 	}
-	if s.modalOpen || s.creating || s.editing || s.diffOpen || s.applyBusy {
+	if s.modalOpen || s.editing || s.diffOpen || s.applyBusy {
 		s.status = "finish the change this window shows first"
 		return
 	}

@@ -134,3 +134,33 @@ func TestCancelDropsTheCreate(t *testing.T) {
 		t.Errorf("Cancel wrote %+v", src.askedFor())
 	}
 }
+
+func TestCreateTabLivesInDockAndAllowsMainTabSwitch(t *testing.T) {
+	s, _ := testApplyState(t)
+	s.openCreate()
+	if !s.dockOpen || !s.creating {
+		t.Fatalf("expected create tab open in dock: dockOpen=%v creating=%v", s.dockOpen, s.creating)
+	}
+	tt := ui.NewTester(s.View, 1440, 900)
+	for _, want := range []string{"Create resource", "Select Template", "New Pod", "Preview", "Close"} {
+		if !tt.HasText(want) {
+			t.Errorf("dock create view missing %q; texts %q", want, tt.Texts())
+		}
+	}
+
+	// Users can switch main-pane resource tabs while keeping Create open in Dock.
+	s.openView(kube.KindDeployments, allNamespaces)
+	if s.kind != kube.KindDeployments {
+		t.Errorf("switching tab while create dock open left kind=%q, want Deployments", s.kind)
+	}
+	if !s.dockOpen || !s.creating {
+		t.Errorf("switching main tab closed dock create tab")
+	}
+
+	if err := tt.Click("Close"); err != nil {
+		t.Fatal(err)
+	}
+	if s.creating || s.dockOpen {
+		t.Errorf("Close left create tab open: creating=%v dockOpen=%v", s.creating, s.dockOpen)
+	}
+}

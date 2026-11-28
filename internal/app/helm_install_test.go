@@ -335,3 +335,23 @@ func TestTheInstallPageDrawsTheReleaseItWouldMake(t *testing.T) {
 		}
 	}
 }
+
+func TestHelmChartsPageListsReposAndLaunchesInstall(t *testing.T) {
+	s, _ := repoHelm(t)
+	s.openView(kindHelmCharts, allNamespaces)
+	waitFlushed(t, s, "charts list", func() bool { return s.helmReposReady && len(s.installCharts) == 1 })
+
+	tt := ui.NewTester(s.View, 1440, 900)
+	for _, want := range []string{"Helm Charts", "kubelens-repo", "kubelens-probe", "v0.2.0", "Install"} {
+		if !tt.HasText(want) {
+			t.Errorf("helm charts page missing %q; texts %q", want, tt.Texts())
+		}
+	}
+
+	if err := tt.Click("Install"); err != nil {
+		t.Fatal(err)
+	}
+	if !s.installOpen || s.installChart != "kubelens-probe" {
+		t.Errorf("Install button did not prefill chart: open=%v chart=%q", s.installOpen, s.installChart)
+	}
+}

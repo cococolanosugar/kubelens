@@ -311,6 +311,41 @@ func CanRestart(kind string) bool {
 	return kind == KindDeployments || kind == KindStatefulSets || kind == KindDaemonSets
 }
 
+// CanSuspend reports whether a kind can be suspended/resumed.
+func CanSuspend(kind string) bool {
+	return kind == KindCronJobs
+}
+
+// SetCronJobSuspended toggles spec.suspend on a CronJob.
+func (c *Connection) SetCronJobSuspended(ctx context.Context, namespace, name string, suspend bool) error {
+	patch := []byte(fmt.Sprintf(`{"spec":{"suspend":%t}}`, suspend))
+	_, err := c.client.BatchV1().CronJobs(namespace).Patch(ctx, name, types.MergePatchType, patch, metav1.PatchOptions{})
+	if err != nil {
+		verb := "suspend"
+		if !suspend {
+			verb = "resume"
+		}
+		return fmt.Errorf("%s cronjob %s: %w", verb, qualified(namespace, name), err)
+	}
+	return nil
+}
+
+// CanEvict reports whether a kind supports graceful Pod eviction.
+func CanEvict(kind string) bool {
+	return kind == KindPods
+}
+
+// EvictPod evicts a single pod via the Kubernetes Eviction API, respecting PDBs.
+func (c *Connection) EvictPod(ctx context.Context, namespace, name string) error {
+	err := c.client.CoreV1().Pods(namespace).EvictV1(ctx, &policyv1.Eviction{
+		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: namespace},
+	})
+	if err != nil {
+		return fmt.Errorf("evict pod %s: %w", qualified(namespace, name), err)
+	}
+	return nil
+}
+
 // qualified names an object with its namespace, when it has one.
 func qualified(namespace, name string) string {
 	if namespace == "" {

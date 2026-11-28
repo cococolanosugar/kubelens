@@ -37,6 +37,16 @@ type TriggerSource interface {
 	TriggerCronJob(ctx context.Context, namespace, name string) (string, error)
 }
 
+// SuspendSource toggles spec.suspend on a CronJob.
+type SuspendSource interface {
+	SetCronJobSuspended(ctx context.Context, namespace, name string, suspend bool) error
+}
+
+// EvictSource gracefully evicts a Pod via the Eviction API.
+type EvictSource interface {
+	EvictPod(ctx context.Context, namespace, name string) error
+}
+
 // confirm is what the dialog is asking about, if anything.
 type confirm int
 
@@ -68,6 +78,12 @@ const (
 	confirmSwitchCluster
 	// confirmTrigger asks before creating a manual Job from a CronJob.
 	confirmTrigger
+	// confirmSuspend pauses or resumes CronJob scheduling.
+	confirmSuspend
+	// confirmEvict evicts a single Pod via the Eviction API.
+	confirmEvict
+	// confirmDebug injects an ephemeral debug container into a Pod.
+	confirmDebug
 )
 
 // actionTarget is the object a dialog will change, and what it will set it to.
@@ -92,6 +108,11 @@ type actionTarget struct {
 	Images          string
 	// Paused is what a pause sets: true to stop the rolling update.
 	Paused bool
+	// Suspended is the next suspend state for confirmSuspend.
+	Suspended bool
+	// DebugImage & DebugTarget hold choices for confirmDebug.
+	DebugImage  string
+	DebugTarget string
 }
 
 // where names the object as the dialog says it: with its namespace.
@@ -206,6 +227,66 @@ func (s *State) askTrigger() {
 	s.confirm, s.modalOpen = confirmTrigger, true
 }
 
+func (s *State) askSuspend() {
+	detail := s.detail
+	if detail == nil {
+		return
+	}
+	currentlySuspended := detail.Status == "Suspended" || cronJobDetailSuspended(detail)
+	s.target = actionTarget{
+		Kind:      detail.Kind,
+		Plural:    s.kind,
+		Namespace: detail.Namespace,
+		Name:      detail.Name,
+		Suspended: !currentlySuspended,
+	}
+	s.actionErr = ""
+	s.confirm, s.modalOpen = confirmSuspend, true
+}
+
+func cronJobDetailSuspended(detail *model.Detail) bool {
+	if detail == nil {
+		return false
+	}
+	for _, f := range detail.Fields {
+		if f.Name == "Suspend" && strings.EqualFold(strings.TrimSpace(f.Value), "true") {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *State) askEvict() {
+	detail := s.detail
+	if detail == nil {
+		return
+	}
+	s.target = actionTarget{Kind: detail.Kind, Plural: s.kind, Namespace: detail.Namespace, Name: detail.Name}
+	s.actionErr = ""
+	s.confirm, s.modalOpen = confirmEvict, true
+}
+
+func (s *State) askDebug() {
+	detail := s.detail
+	if detail == nil {
+		return
+	}
+	targetContainer := ""
+	if len(detail.Containers) > 0 {
+		targetContainer = detail.Containers[0].Name
+	}
+	s.target = actionTarget{
+		Kind:        detail.Kind,
+		Plural:      s.kind,
+		Namespace:   detail.Namespace,
+		Name:        detail.Name,
+		DebugImage:  kube.DefaultDebugImage,
+		DebugTarget: targetContainer,
+	}
+	s.actionErr = ""
+	s.confirm, s.modalOpen = confirmDebug, true
+}
+
 // nodeIsCordoned reports whether a node's status says it takes no new pods.
 func nodeIsCordoned(status string) bool {
 	return strings.Contains(status, "SchedulingDisabled")
@@ -223,6 +304,53 @@ func (s *State) closeDialog() {
 	if wasSwitch {
 		s.syncContextIndex()
 	}
+}
+
+// noticesModal renders the Notification Center modal listing recent status
+// transitions, actions, and connection errors.
+func (s *State) noticesModal(c *ui.Context) {
+	t := c.Theme()
+	ui.Column(c).Width(540).Gap(10).Children(func() {
+		ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
+			ui.Text(c, s.tr("Notifications")).FontSize(16).Bold().Grow(1)
+			if len(s.notices) > 0 {
+				if ui.Button(c, s.tr("Clear all")).Clicked() {
+					s.notices = nil
+					s.unreadNotices = 0
+				}
+			}
+			if ui.Button(c, s.tr("Close")).Clicked() {
+				s.noticesOpen = false
+			}
+		})
+		ui.Divider(c)
+		if len(s.notices) == 0 {
+			ui.Column(c).Padding(24, 12).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+				ui.Text(c, s.tr("No notifications yet.")).FontSize(12).TextColor(t.TextMuted)
+			})
+			return
+		}
+		ui.Scroll(c).MaxHeight(420).Children(func() {
+			ui.Column(c).Gap(6).FillWidth().Children(func() {
+				for _, item := range s.notices {
+					dot := t.Accent
+					switch item.level {
+					case "error":
+						dot = t.Danger
+					case "warn":
+						dot = t.Warning
+					}
+					ui.Row(c).Gap(8).Padding(7, 10).Radius(6).Background(subtleSurface(t)).
+						AlignItems(ui.Center).FillWidth().Children(func() {
+						ui.Text(c, "●").FontSize(7).TextColor(dot)
+						ui.Text(c, item.at.Local().Format("15:04:05")).Font("monospace").FontSize(10.5).
+							TextColor(t.TextMuted).Shrink(0)
+						ui.Text(c, item.text).FontSize(11.5).Grow(1)
+					})
+				}
+			})
+		})
+	})
 }
 
 // dialogs draws the dialog of the change being asked about, over the window.
@@ -251,6 +379,10 @@ func (s *State) dialogs(c *ui.Context) {
 		if !s.clustersOpen {
 			s.closeClusters()
 		}
+		return
+	}
+	if s.noticesOpen {
+		ui.Modal(c, &s.noticesOpen, func() { s.noticesModal(c) })
 		return
 	}
 	// A new release is chosen from a chart repository, and the repositories are
@@ -322,13 +454,6 @@ func (s *State) dialogs(c *ui.Context) {
 		}
 		return
 	}
-	if s.creating {
-		ui.Modal(c, &s.creating, func() { s.createDialog(c) })
-		if !s.creating {
-			s.closeCreate()
-		}
-		return
-	}
 	if s.confirm == confirmNone {
 		return
 	}
@@ -344,16 +469,16 @@ func (s *State) dialogBody(c *ui.Context) {
 	t := c.Theme()
 	switch s.confirm {
 	case confirmDelete:
-		ui.Text(c, "Delete "+s.target.Kind+" "+s.target.Name+"?").Bold().MaxWidth(460)
+		ui.Text(c, s.tr("Delete")+" "+s.target.Kind+" "+s.target.Name+"?").Bold().MaxWidth(460)
 		ui.Text(c, s.target.where()).FontSize(11).TextColor(t.TextMuted)
-		ui.Text(c, "This cannot be undone. Whatever the object owns goes with it.").
+		ui.Text(c, s.tr("This cannot be undone. Whatever the object owns goes with it.")).
 			FontSize(12).TextColor(t.TextMuted).MaxWidth(460)
-		ui.TextInput(c, &s.typed).AutoFocus().Label("Type the name to confirm").Placeholder(s.target.Name).Width(320)
+		ui.TextInput(c, &s.typed).AutoFocus().Label(s.tr("Type the name to confirm")).Placeholder(s.target.Name).Width(320)
 		ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
-			if ui.Button(c, "Cancel").Clicked() {
+			if ui.Button(c, s.tr("Cancel")).Clicked() {
 				s.closeDialog()
 			}
-			confirm := ui.PrimaryButton(c, "Delete")
+			confirm := ui.PrimaryButton(c, s.tr("Delete"))
 			if s.typed != s.target.Name {
 				confirm.Disabled(true)
 			}
@@ -362,28 +487,28 @@ func (s *State) dialogBody(c *ui.Context) {
 			}
 		})
 	case confirmScale:
-		ui.Text(c, "Scale "+s.target.Kind+" "+s.target.Name).Bold().MaxWidth(460)
+		ui.Text(c, s.tr("Scale")+" "+s.target.Kind+" "+s.target.Name).Bold().MaxWidth(460)
 		ui.Text(c, s.target.where()).FontSize(11).TextColor(t.TextMuted)
-		ui.Text(c, "How many pods should it run?").FontSize(12).TextColor(t.TextMuted)
-		ui.TextInput(c, &s.target.Replicas).AutoFocus().Label("Replicas").Width(100)
+		ui.Text(c, s.tr("How many pods should it run?")).FontSize(12).TextColor(t.TextMuted)
+		ui.TextInput(c, &s.target.Replicas).AutoFocus().Label(s.tr("Replicas")).Width(100)
 		ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
-			if ui.Button(c, "Cancel").Clicked() {
+			if ui.Button(c, s.tr("Cancel")).Clicked() {
 				s.closeDialog()
 			}
-			if ui.PrimaryButton(c, "Scale").Clicked() {
+			if ui.PrimaryButton(c, s.tr("Scale")).Clicked() {
 				s.runScale()
 			}
 		})
 	case confirmRestart:
-		ui.Text(c, "Restart "+s.target.Kind+" "+s.target.Name+"?").Bold().MaxWidth(460)
+		ui.Text(c, s.tr("Restart")+" "+s.target.Kind+" "+s.target.Name+"?").Bold().MaxWidth(460)
 		ui.Text(c, s.target.where()).FontSize(11).TextColor(t.TextMuted)
-		ui.Text(c, "Its pods are replaced one by one: the service stays up, but every pod restarts.").
+		ui.Text(c, s.tr("Its pods are replaced one by one: the service stays up, but every pod restarts.")).
 			FontSize(12).TextColor(t.TextMuted).MaxWidth(460)
 		ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
-			if ui.Button(c, "Cancel").Clicked() {
+			if ui.Button(c, s.tr("Cancel")).Clicked() {
 				s.closeDialog()
 			}
-			if ui.PrimaryButton(c, "Restart").Clicked() {
+			if ui.PrimaryButton(c, s.tr("Restart")).Clicked() {
 				s.runRestart()
 			}
 		})
@@ -394,29 +519,29 @@ func (s *State) dialogBody(c *ui.Context) {
 			verb = "Uncordon"
 			effect = "Pods may be scheduled onto it again."
 		}
-		ui.Text(c, verb+" node "+s.target.Name+"?").Bold().MaxWidth(460)
+		ui.Text(c, s.tr(verb)+" node "+s.target.Name+"?").Bold().MaxWidth(460)
 		ui.Text(c, s.target.where()).FontSize(11).TextColor(t.TextMuted)
-		ui.Text(c, effect+" The pods already on the node stay where they are, and this is reversible.").
+		ui.Text(c, s.tr(effect)+" "+s.tr("The pods already on the node stay where they are, and this is reversible.")).
 			FontSize(12).TextColor(t.TextMuted).MaxWidth(460)
 		ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
-			if ui.Button(c, "Cancel").Clicked() {
+			if ui.Button(c, s.tr("Cancel")).Clicked() {
 				s.closeDialog()
 			}
-			if ui.PrimaryButton(c, verb).Clicked() {
+			if ui.PrimaryButton(c, s.tr(verb)).Clicked() {
 				s.runCordon()
 			}
 		})
 	case confirmDrain:
-		ui.Text(c, "Drain node "+s.target.Name+"?").Bold().MaxWidth(460)
+		ui.Text(c, s.tr("Drain")+" node "+s.target.Name+"?").Bold().MaxWidth(460)
 		ui.Text(c, s.target.where()).FontSize(11).TextColor(t.TextMuted)
-		ui.Text(c, "The node is marked unschedulable first, then pods running on it are evicted via the Kubernetes Eviction API.").
+		ui.Text(c, s.tr("The node is marked unschedulable first, then pods running on it are evicted via the Kubernetes Eviction API.")).
 			FontSize(12).TextColor(t.TextMuted).MaxWidth(460)
-		ui.Checkbox(c, &s.target.DrainIgnoreDaemonSets, "Ignore DaemonSet pods")
+		ui.Checkbox(c, &s.target.DrainIgnoreDaemonSets, s.tr("Ignore DaemonSet pods"))
 		ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
-			if ui.Button(c, "Cancel").Clicked() {
+			if ui.Button(c, s.tr("Cancel")).Clicked() {
 				s.closeDialog()
 			}
-			if ui.PrimaryButton(c, "Drain").Clicked() {
+			if ui.PrimaryButton(c, s.tr("Drain")).Clicked() {
 				s.runDrain()
 			}
 		})
@@ -503,11 +628,61 @@ func (s *State) dialogBody(c *ui.Context) {
 		ui.Text(c, "Creates a new Job immediately from this CronJob's jobTemplate.").
 			FontSize(12).TextColor(t.TextMuted).MaxWidth(460)
 		ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
-			if ui.Button(c, "Cancel").Clicked() {
+			if ui.Button(c, s.tr("Cancel")).Clicked() {
 				s.closeDialog()
 			}
 			if ui.PrimaryButton(c, "Trigger").Clicked() {
 				s.runTrigger()
+			}
+		})
+	case confirmSuspend:
+		verb := "Suspend"
+		btn := "Suspend CronJob"
+		desc := "Stops creating new scheduled Jobs until resumed."
+		if !s.target.Suspended {
+			verb = "Resume"
+			btn = "Resume CronJob"
+			desc = "Resumes creating scheduled Jobs on the CronJob's schedule."
+		}
+		ui.Text(c, s.tr(verb)+" CronJob "+s.target.Name+"?").Bold().MaxWidth(460)
+		ui.Text(c, s.target.where()).FontSize(11).TextColor(t.TextMuted)
+		ui.Text(c, s.tr(desc)).FontSize(12).TextColor(t.TextMuted).MaxWidth(460)
+		ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
+			if ui.Button(c, s.tr("Cancel")).Clicked() {
+				s.closeDialog()
+			}
+			if ui.PrimaryButton(c, s.tr(btn)).Clicked() {
+				s.runSuspend()
+			}
+		})
+	case confirmEvict:
+		ui.Text(c, s.tr("Evict")+" Pod "+s.target.Name+"?").Bold().MaxWidth(460)
+		ui.Text(c, s.target.where()).FontSize(11).TextColor(t.TextMuted)
+		ui.Text(c, s.tr("Evicts the pod via the Kubernetes Eviction API, respecting PodDisruptionBudgets.")).
+			FontSize(12).TextColor(t.TextMuted).MaxWidth(460)
+		ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
+			if ui.Button(c, s.tr("Cancel")).Clicked() {
+				s.closeDialog()
+			}
+			if ui.PrimaryButton(c, s.tr("Evict pod")).Clicked() {
+				s.runEvict()
+			}
+		})
+	case confirmDebug:
+		ui.Text(c, s.tr("Attach debug container to ")+s.target.Name).Bold().MaxWidth(460)
+		ui.Text(c, s.target.where()).FontSize(11).TextColor(t.TextMuted)
+		ui.Text(c, s.tr("Adds an ephemeral container sharing the target container's process namespace and opens a shell.")).
+			FontSize(12).TextColor(t.TextMuted).MaxWidth(460)
+		ui.TextInput(c, &s.target.DebugImage).AutoFocus().Label(s.tr("Debug image")).Placeholder(kube.DefaultDebugImage).Width(320)
+		ui.TextInput(c, &s.target.DebugTarget).Label(s.tr("Target container (optional)")).Width(320)
+		ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
+			if ui.Button(c, s.tr("Cancel")).Clicked() {
+				s.closeDialog()
+			}
+			if ui.PrimaryButton(c, s.tr("Start debug shell")).Clicked() {
+				target := s.target
+				s.closeDialog()
+				s.openDebugContainer(target.Namespace, target.Name, target.DebugTarget, target.DebugImage)
 			}
 		})
 	}
@@ -601,6 +776,48 @@ func (s *State) runTrigger() {
 	}()
 }
 
+func (s *State) runSuspend() {
+	ss, ok := s.src.(SuspendSource)
+	if !ok {
+		s.actionErr = "suspending a cronjob needs a live connection"
+		return
+	}
+	target := s.target
+	s.actionErr = ""
+	gen := s.gen
+	verb := "suspended"
+	if !target.Suspended {
+		verb = "resumed"
+	}
+	what := verb + " cronjob " + target.Name
+	go func() {
+		err := ss.SetCronJobSuspended(s.ctx, target.Namespace, target.Name, target.Suspended)
+		s.actions <- actionResult{gen: gen, what: what, err: err}
+		if wake := s.wake; wake != nil {
+			wake()
+		}
+	}()
+}
+
+func (s *State) runEvict() {
+	es, ok := s.src.(EvictSource)
+	if !ok {
+		s.actionErr = "evicting a pod needs a live connection"
+		return
+	}
+	target := s.target
+	s.actionErr = ""
+	gen := s.gen
+	what := "evicted pod " + target.Name
+	go func() {
+		err := es.EvictPod(s.ctx, target.Namespace, target.Name)
+		s.actions <- actionResult{gen: gen, what: what, err: err}
+		if wake := s.wake; wake != nil {
+			wake()
+		}
+	}()
+}
+
 // runAction changes the cluster in the background: the dialog stays open with
 // the cluster's answer if it fails, and closes when the change went through and
 // the watch brings it.
@@ -678,7 +895,7 @@ func (s *State) actionButtons(c *ui.Context) {
 		})
 		return
 	}
-	ui.Row(c).Padding(0, 12, 8, 12).Gap(5).AlignItems(ui.Center).Children(func() {
+	ui.Row(c).FillWidth().Wrap().Padding(0, 12, 8, 12).Gap(5).AlignItems(ui.Center).Children(func() {
 		if s.kind == kube.KindPods {
 			if ui.Button(c, "Logs").Tooltip("Read the pod's logs (Ctrl+Shift+L)").Clicked() {
 				s.openLogsSelected()
@@ -692,10 +909,21 @@ func (s *State) actionButtons(c *ui.Context) {
 			if ui.Button(c, "Forward").Tooltip("Forward a pod port locally").Clicked() {
 				s.openForwardSelected()
 			}
+			if ui.Button(c, s.tr("Debug")).Tooltip("Attach an ephemeral debug container and open a shell").Clicked() {
+				s.askDebug()
+			}
+			if ui.Button(c, s.tr("Evict")).Tooltip("Evict this pod via the Eviction API").Clicked() {
+				s.askEvict()
+			}
 		}
 		if s.kind == kube.KindServices {
 			if ui.Button(c, "Forward").Tooltip("Forward a service port through a pod").Clicked() {
 				s.openForwardSelected()
+			}
+		}
+		if kube.CanWorkloadLogs(s.kind) {
+			if ui.Button(c, s.tr("Logs")).Tooltip("Stream aggregated logs across pods owned by this workload").Clicked() {
+				s.openWorkloadLogsSelected()
 			}
 		}
 		if kube.CanRestart(s.kind) {
@@ -713,7 +941,19 @@ func (s *State) actionButtons(c *ui.Context) {
 				s.askTrigger()
 			}
 		}
+		if kube.CanSuspend(s.kind) {
+			label, tip := "Suspend", "Pause scheduled Jobs for this CronJob"
+			if detail.Status == "Suspended" || cronJobDetailSuspended(detail) {
+				label, tip = "Resume", "Resume scheduled Jobs for this CronJob"
+			}
+			if ui.Button(c, s.tr(label)).Tooltip(tip).Clicked() {
+				s.askSuspend()
+			}
+		}
 		if kube.CanCordon(s.kind) {
+			if ui.Button(c, s.tr("Node shell")).Tooltip("Open a privileged shell on this node host").Clicked() {
+				s.openNodeShell(detail.Name)
+			}
 			label, tip := "Cordon", "Keep new pods off this node"
 			if nodeIsCordoned(detail.Status) {
 				label, tip = "Uncordon", "Let pods be scheduled onto this node again"

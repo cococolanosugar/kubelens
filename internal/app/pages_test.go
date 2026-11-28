@@ -194,7 +194,7 @@ func TestResetSettingsPutsTheKeptStateBack(t *testing.T) {
 	s, _ := testState(t)
 	s.prometheus = "http://prom.example:9090"
 	s.prom = metrics.New(s.prometheus)
-	s.pinKind(kube.KindDeployments)
+	s.unpinCluster("dev")
 	s.toggleColumn(model.KeyNode)
 	tt := ui.NewTester(s.View, 1440, 900)
 
@@ -207,8 +207,8 @@ func TestResetSettingsPutsTheKeptStateBack(t *testing.T) {
 	if s.prometheus != "" {
 		t.Errorf("prometheus %q after a reset, want none", s.prometheus)
 	}
-	if len(s.currentPins()) != 1 || s.currentPins()[0].Kind != kube.KindPods {
-		t.Errorf("hotbar %v after a reset, want the one default pin", s.currentPins())
+	if len(s.hotbar) != 2 || s.hotbar[0] != "prod" || s.hotbar[1] != "dev" {
+		t.Errorf("hotbar %v after a reset, want [prod dev]", s.hotbar)
 	}
 	if s.hiddenFor(kube.KindPods)[model.KeyNode] {
 		t.Error("the reset kept the hidden column")
@@ -256,5 +256,70 @@ func TestAutoDetectPrometheusWiresClusterProxy(t *testing.T) {
 	}
 	if !s.promTestOK || !strings.Contains(s.promTestMsg, "kube-prometheus-stack-prometheus") {
 		t.Fatalf("unexpected discovery status ok=%v msg=%q", s.promTestOK, s.promTestMsg)
+	}
+}
+
+func TestLanguageSwitcherSupportsOnlyThreeLanguagesAndDefaultsToEnglish(t *testing.T) {
+	if len(languageChoices) != 3 || len(languageNames) != 3 {
+		t.Fatalf("expected exactly 3 language choices/names, got %v / %v", languageChoices, languageNames)
+	}
+	if languageNamed("") != langEN || languageNamed("unknown") != langEN || languageNamed("ja-JP") != langEN {
+		t.Fatalf("unexpected fallback from languageNamed")
+	}
+	if languageNamed("zh-CN") != langZH || languageNamed("zh-TW") != langTW {
+		t.Fatalf("failed to normalize zh-CN / zh-TW")
+	}
+
+	s, _ := testState(t)
+	tt := ui.NewTester(s.View, 1440, 900)
+	tt.Frame()
+
+	if s.currentLang() != langEN {
+		t.Fatalf("default lang = %q, want %q", s.currentLang(), langEN)
+	}
+	if !tt.HasText("Switch cluster") || !tt.HasText("Settings") {
+		t.Fatalf("default UI should render in English")
+	}
+
+	// Open Settings and verify the three language options and live switching.
+	tt.Key(ui.Ctrl, ui.KeyComma)
+	tt.Frame()
+	for _, label := range []string{"English", "简体中文", "繁體中文"} {
+		if !tt.HasText(label) {
+			t.Fatalf("Settings missing language option %q", label)
+		}
+	}
+
+	if err := tt.Click("简体中文"); err != nil {
+		t.Fatalf("click 简体中文: %v", err)
+	}
+	tt.Frame()
+	if s.currentLang() != langZH {
+		t.Fatalf("lang = %q after selecting 简体中文, want %q", s.currentLang(), langZH)
+	}
+	if !tt.HasText("切换集群") || !tt.HasText("工作负载") || !tt.HasText("设置") {
+		t.Fatalf("expected Simplified Chinese UI labels after switching")
+	}
+
+	if err := tt.Click("繁體中文"); err != nil {
+		t.Fatalf("click 繁體中文: %v", err)
+	}
+	tt.Frame()
+	if s.currentLang() != langTW {
+		t.Fatalf("lang = %q after selecting 繁體中文, want %q", s.currentLang(), langTW)
+	}
+	if !tt.HasText("切換叢集") || !tt.HasText("工作負載") || !tt.HasText("設定") {
+		t.Fatalf("expected Traditional Chinese UI labels after switching")
+	}
+
+	if err := tt.Click("English"); err != nil {
+		t.Fatalf("click English: %v", err)
+	}
+	tt.Frame()
+	if s.currentLang() != langEN {
+		t.Fatalf("lang = %q after switching back to English, want %q", s.currentLang(), langEN)
+	}
+	if !tt.HasText("Switch cluster") || !tt.HasText("Settings") {
+		t.Fatalf("expected English UI labels after switching back")
 	}
 }

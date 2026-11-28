@@ -195,6 +195,22 @@ func (t *forwardTab) row(c *ui.Context, s *State, i int) {
 					c.WriteClipboard(session.localAddress())
 					s.status = "copied " + session.localAddress()
 				}
+				if ui.Button(c, "Save rule").Tooltip("Save to Network -> Port Forwarding").Clicked() {
+					tgt := session.pod
+					if session.service != "" {
+						tgt = "svc/" + session.service
+						if session.namespace != "" {
+							tgt = "svc/" + session.namespace + "/" + session.service
+						}
+					} else if session.namespace != "" {
+						tgt = session.namespace + "/" + session.pod
+					}
+					rem := strconv.Itoa(session.remote)
+					if session.remoteName != "" {
+						rem = session.remoteName
+					}
+					s.saveForwardRule("", tgt, rem, session.local)
+				}
 			}
 			if session.forward != nil && !session.stopped {
 				if ui.Button(c, "Stop").Tooltip("Close this forward").Clicked() {

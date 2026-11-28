@@ -282,8 +282,9 @@ func (s *State) applyOutcomeOf(o applyOutcome) {
 		// so the next change starts from the user's decision again. The base
 		// the edit was measured against is done with it.
 		s.pending.Force = false
-		s.editing, s.creating = false, false
-		s.yamlErr, s.createErr = "", ""
+		s.editing = false
+		s.closeCreate()
+		s.yamlErr = ""
 		s.editBase, s.checkLive = nil, nil
 		s.status = o.what
 	}

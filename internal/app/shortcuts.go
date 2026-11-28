@@ -35,6 +35,18 @@ func (s *State) shortcuts(c *ui.Context) {
 	if s.paletteOpen {
 		return
 	}
+	if c.Shortcut(ui.Ctrl, ui.KeyB) {
+		s.toggleSidebar()
+		return
+	}
+	if c.Shortcut(ui.Alt, ui.KeyLeft) {
+		s.goBack()
+		return
+	}
+	if c.Shortcut(ui.Alt, ui.KeyRight) {
+		s.goForward()
+		return
+	}
 	// F5 starts the connection over: the watch that stopped and the list that
 	// failed both look like an empty table until it does.
 	if c.Shortcut(0, ui.KeyF5) {
@@ -61,14 +73,13 @@ func (s *State) shortcuts(c *ui.Context) {
 		s.moveShownTab()
 		return
 	}
-	// The hotbar's pins: Alt and an arrow moves the pin of the tab shown, the
-	// way dragging it over its neighbour does.
+	// The cluster Hotbar: Alt+Up/Down moves the active cluster's slot.
 	if c.Shortcut(ui.Alt, ui.KeyUp) {
-		s.moveShownPin(-1)
+		s.moveActiveCluster(-1)
 		return
 	}
 	if c.Shortcut(ui.Alt, ui.KeyDown) {
-		s.moveShownPin(1)
+		s.moveActiveCluster(1)
 		return
 	}
 	// Tabs. The Shift variants come first: Ctrl+Shift+Tab is not Ctrl+Tab.

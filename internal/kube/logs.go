@@ -8,6 +8,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/labels"
 )
 
 // LogOptions choose the stream of one container's logs.
@@ -123,4 +124,73 @@ func (c *Connection) OpenLogs(ctx context.Context, o LogOptions) (io.ReadCloser,
 		return nil, fmt.Errorf("logs of %s/%s [%s]: %w", o.Namespace, o.Pod, o.Container, err)
 	}
 	return stream, nil
+}
+
+// CanWorkloadLogs reports whether kind owns pods whose logs can be aggregated.
+func CanWorkloadLogs(kind string) bool {
+	switch kind {
+	case KindDeployments, KindStatefulSets, KindDaemonSets, KindReplicaSets, KindJobs:
+		return true
+	default:
+		return false
+	}
+}
+
+// WorkloadPods lists pod names currently matching a workload controller's selector.
+func (c *Connection) WorkloadPods(ctx context.Context, kind, namespace, name string) ([]string, error) {
+	var sel *metav1.LabelSelector
+	switch kind {
+	case KindDeployments:
+		d, err := c.client.AppsV1().Deployments(namespace).Get(ctx, name, metav1.GetOptions{})
+		if err != nil {
+			return nil, fmt.Errorf("read deployment %s/%s: %w", namespace, name, err)
+		}
+		sel = d.Spec.Selector
+	case KindStatefulSets:
+		s, err := c.client.AppsV1().StatefulSets(namespace).Get(ctx, name, metav1.GetOptions{})
+		if err != nil {
+			return nil, fmt.Errorf("read statefulset %s/%s: %w", namespace, name, err)
+		}
+		sel = s.Spec.Selector
+	case KindDaemonSets:
+		ds, err := c.client.AppsV1().DaemonSets(namespace).Get(ctx, name, metav1.GetOptions{})
+		if err != nil {
+			return nil, fmt.Errorf("read daemonset %s/%s: %w", namespace, name, err)
+		}
+		sel = ds.Spec.Selector
+	case KindReplicaSets:
+		rs, err := c.client.AppsV1().ReplicaSets(namespace).Get(ctx, name, metav1.GetOptions{})
+		if err != nil {
+			return nil, fmt.Errorf("read replicaset %s/%s: %w", namespace, name, err)
+		}
+		sel = rs.Spec.Selector
+	case KindJobs:
+		j, err := c.client.BatchV1().Jobs(namespace).Get(ctx, name, metav1.GetOptions{})
+		if err != nil {
+			return nil, fmt.Errorf("read job %s/%s: %w", namespace, name, err)
+		}
+		sel = j.Spec.Selector
+	default:
+		return nil, fmt.Errorf("workload logs: unsupported kind %s", kind)
+	}
+	if sel == nil {
+		return nil, nil
+	}
+	selector, err := metav1.LabelSelectorAsSelector(sel)
+	if err != nil {
+		return nil, fmt.Errorf("selector for %s %s/%s: %w", kind, namespace, name, err)
+	}
+	pods, err := c.client.CoreV1().Pods(namespace).List(ctx, metav1.ListOptions{
+		LabelSelector: selector.String(),
+	})
+	if err != nil {
+		return nil, fmt.Errorf("list pods for %s %s/%s: %w", kind, namespace, name, err)
+	}
+	out := make([]string, 0, len(pods.Items))
+	for i := range pods.Items {
+		if selector.Matches(labels.Set(pods.Items[i].Labels)) {
+			out = append(out, pods.Items[i].Name)
+		}
+	}
+	return out, nil
 }

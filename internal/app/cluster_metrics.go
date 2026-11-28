@@ -79,7 +79,7 @@ func clusterQueries(namespace string, w metricsWindow) []string {
 // shows: one request at a time, on the window's rhythm, and only for a live
 // cluster.
 func (s *State) tickClusterMetrics() {
-	if s.prom == nil || s.kind != kindClusterMetrics || s.phase != phaseLive {
+	if s.prom == nil || (s.kind != kindClusterMetrics && s.kind != kindClusterOverview) || s.phase != phaseLive {
 		return
 	}
 	if s.cluster.busy {
@@ -158,7 +158,7 @@ func ranking(series []metrics.Series, label string) []topEntry {
 
 // applyClusterMetrics takes what the background brought for the cluster page.
 func (s *State) applyClusterMetrics(answer clusterAnswer) {
-	if s.kind != kindClusterMetrics {
+	if s.kind != kindClusterMetrics && s.kind != kindClusterOverview {
 		return
 	}
 	if answer.window.label != windowAt(s.metricsWindowIdx).label {
@@ -295,6 +295,10 @@ func (s *State) ranking(c *ui.Context, title string, entries []topEntry, format 
 func (s *State) clusterWindowRow(c *ui.Context) {
 	t := c.Theme()
 	ui.Row(c).Padding(10, 12).Gap(8).AlignItems(ui.Center).Children(func() {
+		ui.Text(c, s.tr("Cluster metrics")).FontSize(13).Bold()
+		ui.Text(c, s.tr("cluster-wide")).FontSize(11).TextColor(t.TextMuted).
+			Padding(2, 7).Radius(4).Background(subtleSurface(t))
+		ui.Spacer(c)
 		ui.Text(c, "Window").FontSize(11).TextColor(t.TextMuted)
 		chosen := s.metricsWindowIdx
 		if ui.Segmented(c, &chosen, "15m", "1h", "6h", "24h").Changed() && chosen != s.metricsWindowIdx {

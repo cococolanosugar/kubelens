@@ -22,47 +22,44 @@
 
 ## 2. 全局布局
 
-五区：**左侧栏（集群 + Catalog + Hotbar）+ 主区（标签页）+ 右侧详情 + 底部 Dock + 状态栏**。
+六区：**最左集群 Hotbar 竖栏 + 集群资源侧栏 + 主区（标签页）+ 右侧详情 + 底部 Dock + 状态栏**。
 
 ```
 ┌──────────────────────────────────────────────────────────────────────────────┐
 │ ◾ Kubelens      ⌃K 搜索      ⟳ live      ⚙       🔔                          │ 标题栏/工具条
-├───────────────┬──────────────────────────────────────────────────────────────┤
-│ 集群 ▾        │  Pods · 12   Deployments · 4                    ＋   ⋯         │ 标签页条
-│  prod-us-east │ ═════════════════════════════════════════════════════════════  │
-│  staging      ├──────────────────────────────────────────────────────────────┤
-│               │  Namespace ▾all   🔍 Filter…   Labels…   Columns ▾   ⌘F      │ 过滤条
-│ ▾ WORKLOADS   ├──────────────────────────────────────────────────────────────┤
-│  ▸ Pods    12 │  Name            Ready  Status           Restarts  Age   Node │
-│  ▸ Deploys  4 │  ● api-7d9f-2k   2/2   ⬤ Running       0         2d    w-1  │
-│  ▸ STS      1 │  ● api-7d9f-9x   1/2   ⬤ CrashLoop     7         3m    w-3  │
-│ ▸ CONFIG      │  ● worker-5c8f   1/1   ⬤ Running       0         5d    w-2  │
-│ ▸ NETWORK     │  …                                                           │
-│ ▸ STORAGE     │                                                              │
-│ ▸ ACCESS      ├──────────────────────────────────────────────────────────────┤
-│ ▸ CLUSTER     │  api-7d9f-9x        [Overview][YAML][Events][Logs]        ✕  │ 右侧详情
-│ ▸ CUSTOM RES. │  default · worker-3 · 3 分钟前                                │ 380px
-│               │  ┌────────────────────────┐ ┌─────────────────────────────┐  │
-│ ───────────   │  │ 容器 api   7 次重启     │ │ 状态  ⬤ CrashLoopBackOff    │  │
-│ ★ HOTBAR      │  │ [日志] [终端] [重启]    │ │ 镜像  api:1.4.2             │  │
-│  [Pods]       │  └────────────────────────┘ └─────────────────────────────┘  │
-│  [Deploys]    │                                                              │
-│  [Logs]       │                                                              │
-├───────────────┴──────────────────────────────────────────────────────────────┤
+├───┬───────────┬──────────────────────────────────────────────────────────────┤
+│DD │ prod-east │  Pods · 12   Deployments · 4                    ＋   ⋯         │ 标签页条
+│●  │ 10.0.0.1  ├──────────────────────────────────────────────────────────────┤
+│   ├───────────┤  Namespace ▾all   🔍 Filter…   Status ▾   Columns ▾   ⌘F      │ 过滤条
+│PR │ ▾ WORKLOAD│├──────────────────────────────────────────────────────────────┤
+│●  │  ▸ Pods   │  Name            Ready  Status           Restarts  Age   Node │
+│   │  ▸ Deploys│  ● api-7d9f-2k   2/2   ⬤ Running       0         2d    w-1  │
+│ST │  ▸ STS    │  ● api-7d9f-9x   1/2   ⬤ CrashLoop     7         3m    w-3  │
+│●  │ ▸ CONFIG  │  ● worker-5c8f   1/1   ⬤ Running       0         5d    w-2  │
+│   │ ▸ NETWORK │  …                                                           │
+│   │ ▸ STORAGE │                                                              │
+│   │ ▸ ACCESS  ├──────────────────────────────────────────────────────────────┤
+│   │ ▸ CLUSTER │  api-7d9f-9x        [Overview][YAML][Events][Logs]        ✕  │ 右侧详情
+│   │           │  default · worker-3 · 3 分钟前                                │ 400px
+│   │           │  ┌────────────────────────┐ ┌─────────────────────────────┐  │
+│ ＋│           │  │ 容器 api   7 次重启     │ │ 状态  ⬤ CrashLoopBackOff    │  │
+│ ⊞ │           │  │ [日志] [终端] [重启]    │ │ 镜像  api:1.4.2             │  │
+├───┴───────────┴──┴────────────────────────────────────────────────────────────┤
 │ ▸ 日志 · api-7d9f-9x   ▸ 终端 · bash   ▸ 端口转发 2                        ⤢ │ 底部 Dock
 ├──────────────────────────────────────────────────────────────────────────────┤
-│ ● 已连接 prod-us-east   ·   ns: all   ·   live   ·   12 Pods   ·   刷新 0s   │ 状态栏
+│ ● 已连接 prod-us-east   ·   ns: all   ·   live   ·   12 Pods   ·   Terminal │ 状态栏
 └──────────────────────────────────────────────────────────────────────────────┘
 ```
 
 | 区域 | 尺寸 | 行为 |
 |---|---|---|
-| 左侧栏 | 240px（可拖 200–320） | `Ctrl+B` 折叠；分「集群列表 / Catalog / Hotbar」三段 |
-| 标签页条 | 32px | 一个标签 = 一种资源 + 一个命名空间过滤；点击切换，`×` 关闭，`+` 再开一个；同 kind+同 namespace 已开则切过去。**拖拽可重排**（拖到某个标签上落在它前面，拖过最后一个落在最后），**中键关闭**；在新窗口打开留到后续 |
+| 最左 Hotbar | 56px | 竖向集群快捷栏（**只放集群**）：方块头像 + 状态圆点，点击切换，拖拽/Alt+↑↓ 排序，`＋` 固定集群 / 导入 kubeconfig，`⊞` 打开集群管理 |
+| 资源侧栏 | 220px | 顶部紧凑显示当前集群名与快速切换菜单，下方为可折叠的资源 Catalog 树 |
+| 标签页条 | 32px | 一个标签 = 一种资源 + 命名空间过滤；点击切换，`×` 关闭，`+` 再开一个；同 kind+同 namespace 已开则切过去。**拖拽可重排**，**中键关闭** |
 | 主区 | 自适应 | 表格/详情页/编辑器 |
-| 右侧详情 | 380px（可拖 320–520） | 选中行出现；`Esc` 关闭；可固定 |
-| 底部 Dock | 可拖分隔条 / 折叠 / 全屏（`Ctrl+J`） | 标签式：日志、终端、端口转发、事件流 |
-| 状态栏 | 24px | 连接状态、命名空间、live、对象计数、最后刷新 |
+| 右侧详情 | 400px | 选中行出现；`Esc` 关闭 |
+| 底部 Dock | 可拖分隔条 / 折叠 / 全屏（`Ctrl+J`） | 标签式：日志、容器终端、本地 Shell 终端、端口转发 |
+| 状态栏 | 24px | 连接状态、命名空间、live、对象计数、本地终端入口 |
 
 **为什么保留 Lens 这套四区**：这已经是 k8s 工具的事实标准（Lens / k9s 用户都熟）。差异化放在视觉与细节，不在推翻布局。
 
@@ -71,16 +68,19 @@
 ## 3. 信息架构
 
 ```
-Clusters                          ← 集群列表（侧栏顶部）
-└─ <cluster>
-   ├─ Overview
-   ├─ WORKLOADS    Pods · Deployments · StatefulSets · DaemonSets · ReplicaSets · Jobs · CronJobs
-   ├─ CONFIG       ConfigMaps · Secrets · HPAs · ResourceQuotas · LimitRanges · PDBs
-   ├─ NETWORK      Services · Endpoints · Ingresses · NetworkPolicies
-   ├─ STORAGE      PVs · PVCs · StorageClasses
-   ├─ ACCESS       ServiceAccounts · Roles · RoleBindings · ClusterRoles · ClusterRoleBindings
-   ├─ CLUSTER      Nodes · Namespaces · Events · CRDs · API Resources
-   └─ <api group>  该 group 下由 CRD 定义的资源（discovery 动态生成，一个 API group 一个分区）
+<cluster>
+├─ Overview
+├─ Cluster metrics
+├─ Nodes
+├─ ▸ WORKLOADS       Overview · Pods · Deployments · Daemon Sets · Stateful Sets · Replica Sets · Jobs · Cron Jobs
+├─ ▸ CONFIG          ConfigMaps · Secrets · Resource Quotas · Limit Ranges · Horizontal Pod Autoscalers · Pod Disruption Budgets
+├─ ▸ NETWORK         Services · Endpoints · Endpoint Slices · Ingresses · Network Policies
+├─ ▸ STORAGE         Persistent Volume Claims · Persistent Volumes · Storage Classes
+├─ Namespaces
+├─ Events
+├─ ▸ HELM            Charts · Releases
+├─ ▸ ACCESS CONTROL  Service Accounts · Cluster Roles · Roles · Cluster Role Bindings · Role Bindings
+└─ ▸ CUSTOM RESOURCES  └─ <api group>（discovery 动态发现的 CRD 分组）
 ```
 
 - 分区标题用 API group 原名（`gateway.solo.io`），不另起 "CUSTOM RES." 汇总层：一个 group 一个分区，扫起来比 `<group>/<kind>` 的长条短标签快。
@@ -92,11 +92,10 @@ Clusters                          ← 集群列表（侧栏顶部）
 - 下方分区随集群变化（装/删 CRD 后重连即变），侧栏整体可滚动，Hotbar 始终在底部可见。
 - 只有 CRD 定义的资源会进侧栏；API server 自带的其余资源（ConfigMaps、Secrets 等）仍走各自规划中的分区，不靠 discovery 顺手加。
 
-**Hotbar（Lens 的标志性功能）**：
-- 每条是"快捷入口"：资源类型 + 命名空间
-- **排序**：按住一条拖到另一条上，就落在它前面；拖到列表下方空白处落在最后。键盘用 `Alt+↑` / `Alt+↓` 移动当前标签对应的那条。顺序存本地 JSON 配置（`internal/store`），按集群区分，重启后保留
-- 点击切换过去；`×` 取消固定；`+` 把当前过滤的命名空间固定下来
-- 尚未做：自定义图标/颜色/名称、实时数量徽标、空位虚线占位框（见 §5 对齐矩阵）
+**Hotbar（Lens 经典集群快捷栏）**：
+- 位于窗口最左侧竖条，**只允许固定集群**（不混入资源类型/命名空间书签），每个集群显示双字母 Monogram 方块与连接状态圆点
+- **添加/管理**：点击底部 `＋` 选择 kubeconfig 中的集群固定到 Hotbar（或导入新 kubeconfig）；右键可重连/断开/移出 Hotbar
+- **排序**：按住集群方块拖到另一方块上落到其前方，或拖到底部空白落到末尾；键盘 `Alt+↑` / `Alt+↓` 移动当前集群在 Hotbar 中的顺序。顺序存本地 JSON 配置（`internal/store` `hotbarClusters`），重启后保留
 
 ---
 

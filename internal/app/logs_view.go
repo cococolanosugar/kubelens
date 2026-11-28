@@ -21,7 +21,11 @@ func (s *State) logControls(c *ui.Context, tab *logTab) {
 	ui.Row(c).Padding(5, 10).Gap(6).AlignItems(ui.Center).Children(func() {
 		names := make([]string, 0, len(tab.containers)+1)
 		if len(tab.containers) > 1 {
-			names = append(names, allContainersChoice)
+			allLabel := allContainersChoice
+			if tab.workloadKind != "" {
+				allLabel = allPodsChoice
+			}
+			names = append(names, allLabel)
 		}
 		for _, container := range tab.containers {
 			names = append(names, container.Name)

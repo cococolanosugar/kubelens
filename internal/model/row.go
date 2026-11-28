@@ -20,6 +20,8 @@ const (
 	KeyReady    = "ready"
 	KeyRestarts = "restarts"
 	KeyNode     = "node"
+	KeyCPU      = "cpu"
+	KeyMemory   = "memory"
 
 	// Workloads: replicas, revisions, completions.
 	KeyReadyReplicas = "readyreplicas"

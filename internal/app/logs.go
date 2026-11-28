@@ -44,7 +44,11 @@ const logFlushEvery = 50 * time.Millisecond
 // logQueuedBatches bounds what a stream may queue for a window that is behind.
 const logQueuedBatches = 512
 
-const allContainersChoice = "All containers"
+const (
+	allContainersChoice = "All containers"
+	allPodsChoice       = "All pods"
+	maxWorkloadLogPods  = 12
+)
 
 var logSinceOptions = []string{"All", "5m", "15m", "1h", "6h", "24h"}
 
@@ -75,11 +79,19 @@ type LogSource interface {
 	OpenLogs(ctx context.Context, o kube.LogOptions) (io.ReadCloser, error)
 }
 
+// WorkloadLogSource resolves pods owned by a workload controller for aggregated log streaming.
+type WorkloadLogSource interface {
+	WorkloadPods(ctx context.Context, kind, namespace, name string) ([]string, error)
+}
+
 // logTab is one log stream in the dock: a pod's container, followed or paused,
 // with the newest lines it wrote and the filter over them.
 type logTab struct {
 	namespace string
 	pod       string
+	// workloadKind/workloadName are non-empty for aggregated workload logs.
+	workloadKind string
+	workloadName string
 	// side is the pane of a split window that opened the tab.
 	side string
 
@@ -210,6 +222,10 @@ func (s *State) openLogs(namespace, pod string) {
 
 // openLogsSelected reads the logs of the chosen row, when it is a pod.
 func (s *State) openLogsSelected() {
+	if kube.CanWorkloadLogs(s.kind) {
+		s.openWorkloadLogsSelected()
+		return
+	}
 	if s.kind != kube.KindPods {
 		s.status = "logs read pods: choose one in the catalog"
 		return
@@ -220,6 +236,56 @@ func (s *State) openLogsSelected() {
 	}
 	row := s.shown[s.rowIdx]
 	s.openLogs(row.Namespace, row.Name)
+}
+
+func (s *State) openWorkloadLogsSelected() {
+	if !kube.CanWorkloadLogs(s.kind) {
+		return
+	}
+	if s.rowIdx < 0 || s.rowIdx >= len(s.shown) {
+		s.status = "choose a workload first"
+		return
+	}
+	row := s.shown[s.rowIdx]
+	s.openWorkloadLogs(s.kind, row.Namespace, row.Name)
+}
+
+// openWorkloadLogs opens or focuses an aggregated log stream across all pods
+// belonging to a workload controller (Deployment, StatefulSet, DaemonSet, etc.).
+func (s *State) openWorkloadLogs(kind, namespace, name string) {
+	if kind == "" || namespace == "" || name == "" {
+		return
+	}
+	for i, tab := range s.tabs {
+		if other, ok := tab.(*logTab); ok && other.workloadKind == kind && other.namespace == namespace && other.workloadName == name {
+			s.tab, s.dockOpen = i, true
+			return
+		}
+	}
+	if _, ok := s.logSource(); !ok {
+		s.status = "logs need a live cluster"
+		return
+	}
+	if _, ok := s.src.(WorkloadLogSource); !ok {
+		s.status = "workload logs need a live cluster"
+		return
+	}
+	tab := &logTab{
+		namespace:    namespace,
+		pod:          name,
+		workloadKind: kind,
+		workloadName: name,
+		side:         s.paneSide(),
+		since:        "All",
+		sinceApplied: "All",
+		follow:       true,
+		wrap:         true,
+		timestamps:   true,
+		selIdx:       -1,
+	}
+	s.tabs = append(s.tabs, tab)
+	s.tab, s.dockOpen = len(s.tabs)-1, true
+	s.startLogs(tab, "", false)
 }
 
 // startLogs opens a tab's stream in the background: the pod's containers first,
@@ -241,8 +307,47 @@ func (s *State) startLogs(tab *logTab, container string, previous bool) {
 	tab.cancel = cancel
 	gen := s.gen
 	namespace, pod := tab.namespace, tab.pod
+	wKind, wName := tab.workloadKind, tab.workloadName
+	wSrc, _ := s.src.(WorkloadLogSource)
 	go func() {
 		opened := logOpened{gen: gen, tab: tab, chunks: chunks}
+		if wKind != "" && wSrc != nil {
+			pods, err := wSrc.WorkloadPods(ctx, wKind, namespace, wName)
+			if err == nil {
+				if len(pods) == 0 {
+					err = fmt.Errorf("no pods running for %s %s/%s", wKind, namespace, wName)
+				} else {
+					limit := min(len(pods), maxWorkloadLogPods)
+					for _, pn := range pods[:limit] {
+						opened.containers = append(opened.containers, kube.Container{Name: pn})
+					}
+					chosen := container
+					if chosen == "" && len(opened.containers) > 1 {
+						chosen = allPodsChoice
+					} else if chosen == "" && len(opened.containers) == 1 {
+						chosen = opened.containers[0].Name
+					}
+					opened.container = chosen
+					if chosen == allPodsChoice && len(opened.containers) > 1 {
+						opened.stream, err = openWorkloadPodLogs(ctx, src, namespace, pods[:limit], sinceSec, previous)
+					} else {
+						opened.stream, err = src.OpenLogs(ctx, kube.LogOptions{
+							Namespace:    namespace,
+							Pod:          chosen,
+							TailLines:    logTailLines,
+							Previous:     previous,
+							SinceSeconds: sinceSec,
+						})
+					}
+				}
+			}
+			opened.err = err
+			s.openings <- opened
+			if wake := s.wake; wake != nil {
+				wake()
+			}
+			return
+		}
 		containers, err := src.PodContainers(ctx, namespace, pod)
 		if err == nil {
 			opened.containers = containers
@@ -272,14 +377,16 @@ func (s *State) startLogs(tab *logTab, container string, previous bool) {
 	}()
 }
 
+type namedLogStream struct {
+	name string
+	rc   io.ReadCloser
+}
+
 // openAllContainerLogs merges log streams from all containers in a pod into one
 // reader, prefixing each line with [containerName].
 func openAllContainerLogs(ctx context.Context, src LogSource, namespace, pod string,
 	containers []kube.Container, sinceSec int64, previous bool) (io.ReadCloser, error) {
-	var streams []struct {
-		name string
-		rc   io.ReadCloser
-	}
+	var streams []namedLogStream
 	var firstErr error
 	for _, c := range containers {
 		if c.Init && len(containers) > 1 {
@@ -299,10 +406,7 @@ func openAllContainerLogs(ctx context.Context, src LogSource, namespace, pod str
 			}
 			continue
 		}
-		streams = append(streams, struct {
-			name string
-			rc   io.ReadCloser
-		}{name: c.Name, rc: rc})
+		streams = append(streams, namedLogStream{name: c.Name, rc: rc})
 	}
 	if len(streams) == 0 {
 		if firstErr != nil {
@@ -310,6 +414,39 @@ func openAllContainerLogs(ctx context.Context, src LogSource, namespace, pod str
 		}
 		return nil, fmt.Errorf("no containers to stream for %s/%s", namespace, pod)
 	}
+	return mergeLabeledStreams(streams), nil
+}
+
+func openWorkloadPodLogs(ctx context.Context, src LogSource, namespace string, pods []string,
+	sinceSec int64, previous bool) (io.ReadCloser, error) {
+	var streams []namedLogStream
+	var firstErr error
+	for _, p := range pods {
+		rc, err := src.OpenLogs(ctx, kube.LogOptions{
+			Namespace:    namespace,
+			Pod:          p,
+			TailLines:    logTailLines,
+			Previous:     previous,
+			SinceSeconds: sinceSec,
+		})
+		if err != nil {
+			if firstErr == nil {
+				firstErr = err
+			}
+			continue
+		}
+		streams = append(streams, namedLogStream{name: p, rc: rc})
+	}
+	if len(streams) == 0 {
+		if firstErr != nil {
+			return nil, firstErr
+		}
+		return nil, fmt.Errorf("no pod logs available in %s", namespace)
+	}
+	return mergeLabeledStreams(streams), nil
+}
+
+func mergeLabeledStreams(streams []namedLogStream) io.ReadCloser {
 	pr, pw := io.Pipe()
 	var mu sync.Mutex
 	var wg sync.WaitGroup
@@ -335,7 +472,7 @@ func openAllContainerLogs(ctx context.Context, src LogSource, namespace, pod str
 		wg.Wait()
 		pw.Close()
 	}()
-	return pr, nil
+	return pr
 }
 
 func prefixContainerLine(name, line string) string {
@@ -407,7 +544,7 @@ func (t *logTab) noteSeam(container string, wasEnded bool) {
 
 // hasContainer reports whether a tab may choose name.
 func (s *State) hasContainer(tab *logTab, name string) bool {
-	if name == allContainersChoice && len(tab.containers) > 1 {
+	if (name == allContainersChoice || name == allPodsChoice) && len(tab.containers) > 1 {
 		return true
 	}
 	for _, container := range tab.containers {
@@ -837,7 +974,7 @@ func (t *logTab) paneSide() string { return t.side }
 // going now.
 func (t *logTab) tabLabel() string {
 	label := "Logs · " + t.pod
-	if t.applied != "" && len(t.containers) > 1 {
+	if t.applied != "" && t.applied != allContainersChoice && t.applied != allPodsChoice && len(t.containers) > 1 {
 		label += "/" + t.applied
 		if t.initial() {
 			label += " (init)"

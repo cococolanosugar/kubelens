@@ -65,6 +65,10 @@ func (s *State) keepRepoChoices() {
 // takeOnlyRepo takes the one repository helm knows when a page needs one: one
 // repository is no choice to make, and its charts and versions follow.
 func (s *State) takeOnlyRepo() {
+	if s.kind == kindHelmCharts && s.installRepo == "" && len(s.helmRepos) > 0 {
+		s.chooseInstallRepo(s.helmRepos[0].Name)
+		return
+	}
 	if len(s.helmRepos) != 1 {
 		return
 	}
@@ -86,7 +90,7 @@ func (s *State) openRepos() {
 		s.status = "helm is not available"
 		return
 	}
-	if s.modalOpen || s.creating || s.editing || s.diffOpen || s.applyBusy ||
+	if s.modalOpen || s.editing || s.diffOpen || s.applyBusy ||
 		s.upgradeOpen || s.historyOpen || s.installOpen {
 		s.status = "finish the change this window shows first"
 		return

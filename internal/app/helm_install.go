@@ -8,11 +8,133 @@ import (
 	"github.com/egoist/mygo/ui/editor"
 
 	"github.com/xushc/kubelens/internal/helm"
+	"github.com/xushc/kubelens/internal/kube"
 )
 
 // Installing a release from a chart repository (docs/UI.md §4.15): choose the
 // repository, the chart and one version of it, name the release, edit the
 // values, and check them against the cluster before anything is written.
+
+// kindHelmCharts is the Helm -> Charts sidebar entry for searching repositories and
+// launching chart installations.
+const kindHelmCharts = "Charts"
+
+func helmChartsKind() kube.Kind {
+	return kube.Kind{Name: kindHelmCharts, KindName: "Helm chart", Group: "Helm"}
+}
+
+// openInstallFromChart opens the Install page prefilled with a repository/chart/version.
+func (s *State) openInstallFromChart(repo, chart, version string) {
+	s.openInstall()
+	if !s.installOpen {
+		return
+	}
+	if repo != "" {
+		s.installRepo = repo
+		s.searchInstallCharts()
+	}
+	if chart != "" {
+		s.installChart = chart
+		s.searchInstallVersions()
+	}
+	if version != "" {
+		s.installVersion = version
+	}
+}
+
+// helmChartsBody renders the Helm -> Charts browser page where users pick a
+// repository, filter available charts, and install into the cluster.
+func (s *State) helmChartsBody(c *ui.Context) {
+	t := c.Theme()
+	if s.helm == nil {
+		s.note(c, "Helm not available", "Set helmPath in Settings or install helm to browse charts.")
+		return
+	}
+	if s.helmReposReady && s.installRepo == "" && len(s.helmRepos) > 0 && !s.installSearching {
+		s.chooseInstallRepo(s.helmRepos[0].Name)
+	}
+	ui.Scroll(c).Grow(1).Children(func() {
+		ui.Column(c).Padding(16, 18).Gap(12).FillWidth().Children(func() {
+			ui.Row(c).AlignItems(ui.Center).Gap(10).Children(func() {
+				ui.Column(c).Gap(2).Grow(1).Children(func() {
+					ui.Text(c, s.tr("Helm Charts")).FontSize(18).Bold()
+					ui.Text(c, s.tr("Browse configured repositories and install charts into the cluster")).FontSize(11).TextColor(t.TextMuted)
+				})
+				if ui.Button(c, s.tr("Repositories…")).Clicked() {
+					s.openRepos()
+				}
+				if ui.PrimaryButton(c, s.tr("Custom install…")).Clicked() {
+					s.openInstall()
+				}
+			})
+			names := s.repoNames()
+			if len(names) == 0 {
+				if !s.helmReposReady {
+					s.note(c, "Reading chart repositories…", "Asking helm which repositories are configured.")
+					return
+				}
+				s.noteWith(c, "No chart repositories configured", "Add a Helm chart repository to search and install charts.", "Manage repositories", s.openRepos)
+				return
+			}
+			ui.Row(c).Gap(10).AlignItems(ui.End).Children(func() {
+				chosen := s.installRepo
+				ui.Select(c, &chosen, names).Width(200).Label("Repository")
+				if chosen != "" && chosen != s.installRepo {
+					s.chooseInstallRepo(chosen)
+				}
+				ui.SearchField(c, &s.chartsQuery).Width(260).Label("Filter charts").Placeholder("name or description")
+				if ui.Button(c, "Refresh charts").Clicked() && s.installRepo != "" {
+					s.searchInstallCharts()
+				}
+			})
+			if s.installErr != "" {
+				ui.Text(c, s.installErr).FontSize(11).TextColor(t.Danger)
+			}
+			if s.installSearching && len(s.installCharts) == 0 {
+				ui.Text(c, "Searching repository…").FontSize(12).TextColor(t.TextMuted)
+				return
+			}
+			q := strings.ToLower(strings.TrimSpace(s.chartsQuery))
+			shown := 0
+			for _, ch := range s.installCharts {
+				entry := ch
+				if q != "" && !strings.Contains(strings.ToLower(entry.Chart), q) &&
+					!strings.Contains(strings.ToLower(entry.Description), q) {
+					continue
+				}
+				shown++
+				ui.Row(c).Gap(12).Padding(10, 12).Radius(6).Border(1, t.Border).Background(t.Surface).
+					AlignItems(ui.Center).FillWidth().Children(func() {
+					ui.Column(c).Gap(2).Grow(1).Children(func() {
+						ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+							ui.Text(c, entry.Chart).FontSize(13).Bold()
+							if entry.Version != "" {
+								ui.Text(c, "v"+entry.Version).FontSize(10.5).TextColor(t.Accent).
+									Padding(1, 6).Radius(999).Background(subtleSurface(t))
+							}
+							if entry.AppVersion != "" {
+								ui.Text(c, "app "+entry.AppVersion).FontSize(10.5).TextColor(t.TextMuted)
+							}
+						})
+						if entry.Description != "" {
+							ui.Text(c, entry.Description).FontSize(11).TextColor(t.TextMuted).SingleLine()
+						}
+					})
+					if ui.PrimaryButton(c, "Install").Clicked() {
+						repo := s.installRepo
+						if r, _, ok := strings.Cut(entry.Chart, "/"); ok {
+							repo = r
+						}
+						s.openInstallFromChart(repo, entry.Chart, entry.Version)
+					}
+				})
+			}
+			if shown == 0 {
+				ui.Text(c, "No matching charts in "+s.installRepo).FontSize(12).TextColor(t.TextMuted)
+			}
+		})
+	})
+}
 
 // installNamePlaceholder is the name the page suggests before one is typed.
 const installNamePlaceholder = "the release's name, as helm list would show it"
@@ -24,7 +146,7 @@ func (s *State) openInstall() {
 		s.status = "helm is not available"
 		return
 	}
-	if s.modalOpen || s.creating || s.editing || s.diffOpen || s.applyBusy ||
+	if s.modalOpen || s.editing || s.diffOpen || s.applyBusy ||
 		s.upgradeOpen || s.historyOpen || s.reposOpen {
 		s.status = "finish the change this window shows first"
 		return
@@ -261,7 +383,7 @@ func (s *State) useUpgradeVersion() {
 func (s *State) applyCharts(a helmAnswer) {
 	switch a.kind {
 	case helmInstallChartsRead:
-		if !s.installOpen || a.id != s.installRepo {
+		if (!s.installOpen && s.kind != kindHelmCharts) || a.id != s.installRepo {
 			return
 		}
 		s.installSearching = false

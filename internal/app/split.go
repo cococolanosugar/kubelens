@@ -318,7 +318,7 @@ func (s *State) activatePane(i int) {
 // modalBlocking reports whether a dialog, a page or a write has the window: a
 // pane cannot take it while one does.
 func (s *State) modalBlocking() bool {
-	return s.modalOpen || s.creating || s.editing || s.diffOpen || s.applyBusy || s.upgradeOpen || s.historyOpen || s.clustersOpen
+	return s.modalOpen || s.editing || s.diffOpen || s.applyBusy || s.upgradeOpen || s.historyOpen || s.clustersOpen
 }
 
 // paneName names a pane the way the window says it: the pane the keyboard and
@@ -471,10 +471,11 @@ func (s *State) paneSide() string {
 // is as narrow as a split pane and used to run its last column past the edge.
 func (s *State) noteTableWidth(c *ui.Context) {
 	w, _ := c.Size()
+	sb := s.activeSidebarWidth()
 	if !s.split {
 		// The window, less the sidebar and the line beside it, less the detail
 		// panel when one is open.
-		w -= sidebarWidth + 1
+		w -= sb + 1
 		if s.detailOpen {
 			w -= s.drawer + 1
 		}
@@ -483,7 +484,7 @@ func (s *State) noteTableWidth(c *ui.Context) {
 	}
 	// The split is the rest of the body: the sidebar takes its width and the
 	// divider one DIP, and the split's own divider one more.
-	w -= sidebarWidth + 2
+	w -= sb + 2
 	share := s.splitPct / 100
 	if share <= 0 || share >= 1 {
 		share = 0.5

@@ -165,7 +165,11 @@ func ownTransport(cfg *rest.Config) (http.RoundTripper, *http.Transport, error) 
 // fake one.
 func newConnection(ctx context.Context, client kubernetes.Interface) (*Connection, error) {
 	c := &Connection{client: client, ctx: ctx, kinds: Kinds(), watches: map[watchKey]*watchEntry{}, limit: watchLimit}
-	c.kind = c.kinds[0]
+	if pods, ok := kindNamed(KindPods); ok {
+		c.kind = pods
+	} else {
+		c.kind = c.kinds[0]
+	}
 	names, err := listNamespaces(ctx, client)
 	switch {
 	case err == nil:

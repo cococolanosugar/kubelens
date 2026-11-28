@@ -283,3 +283,37 @@ func TestScaleReplicaSetAndTriggerCronJob(t *testing.T) {
 		t.Errorf("unexpected ownerReferences: %+v", job.OwnerReferences)
 	}
 }
+
+func TestSuspendCronJobAndEvictPod(t *testing.T) {
+	ctx := context.Background()
+	client := fake.NewClientset(
+		&batchv1.CronJob{
+			ObjectMeta: metav1.ObjectMeta{Name: "nightly", Namespace: "default"},
+			Spec:       batchv1.CronJobSpec{Schedule: "0 0 * * *"},
+		},
+		&corev1.Pod{
+			ObjectMeta: metav1.ObjectMeta{Name: "api-1", Namespace: "default"},
+			Status:     corev1.PodStatus{Phase: corev1.PodRunning},
+		},
+	)
+	conn := &Connection{client: client}
+
+	if err := conn.SetCronJobSuspended(ctx, "default", "nightly", true); err != nil {
+		t.Fatalf("suspend cronjob: %v", err)
+	}
+	cj, err := client.BatchV1().CronJobs("default").Get(ctx, "nightly", metav1.GetOptions{})
+	if err != nil || cj.Spec.Suspend == nil || !*cj.Spec.Suspend {
+		t.Fatalf("expected suspend=true, got %+v err=%v", cj.Spec.Suspend, err)
+	}
+	if err := conn.SetCronJobSuspended(ctx, "default", "nightly", false); err != nil {
+		t.Fatalf("resume cronjob: %v", err)
+	}
+	cj, err = client.BatchV1().CronJobs("default").Get(ctx, "nightly", metav1.GetOptions{})
+	if err != nil || cj.Spec.Suspend == nil || *cj.Spec.Suspend {
+		t.Fatalf("expected suspend=false, got %+v err=%v", cj.Spec.Suspend, err)
+	}
+
+	if err := conn.EvictPod(ctx, "default", "api-1"); err != nil {
+		t.Fatalf("evict pod: %v", err)
+	}
+}

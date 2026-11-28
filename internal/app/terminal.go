@@ -32,6 +32,17 @@ type AttachSource interface {
 	Attach(ctx context.Context, o kube.AttachOptions) (kube.Session, error)
 }
 
+// NodeShellSource launches and cleans up privileged node shell pods.
+type NodeShellSource interface {
+	StartNodeShell(ctx context.Context, node, image string) (kube.NodeShellTarget, error)
+	CleanupNodeShell(ctx context.Context, namespace, pod string) error
+}
+
+// DebugContainerSource injects an ephemeral debug container into a Pod.
+type DebugContainerSource interface {
+	StartDebugContainer(ctx context.Context, namespace, pod, targetContainer, image string) (string, error)
+}
+
 // termMode is what a terminal tab does in its container: run a program of its
 // own, or follow the one that runs.
 type termMode int
@@ -210,6 +221,9 @@ type termTab struct {
 	detached bool // an attach the user left, which ends nothing
 	err      string
 	ended    bool
+
+	nodeName     string
+	shellCleanup func()
 }
 
 // tabLabel names the tab: the pod, the container when there is a choice of
@@ -218,6 +232,9 @@ type termTab struct {
 func (t *termTab) paneSide() string { return t.side }
 
 func (t *termTab) tabLabel() string {
+	if t.nodeName != "" {
+		return "Node shell · " + t.nodeName
+	}
 	label := "Terminal · " + t.pod
 	if t.mode == modeAttach {
 		label = "Attach · " + t.pod
@@ -348,6 +365,11 @@ func (t *termTab) stop() {
 		t.term.close()
 		t.term = nil
 	}
+	if t.shellCleanup != nil {
+		fn := t.shellCleanup
+		t.shellCleanup = nil
+		fn()
+	}
 }
 
 // stopSession ends the program and drops the connection the cluster opened.
@@ -378,10 +400,112 @@ func (t *termTab) clear() {
 type termOpened struct {
 	gen        int
 	tab        *termTab
+	namespace  string
+	pod        string
 	containers []kube.Container
 	container  string
 	session    kube.Session
+	cleanup    func()
 	err        error
+}
+
+// openNodeShell opens a privileged host shell on node in the bottom dock and
+// deletes the helper Pod automatically when the tab closes.
+func (s *State) openNodeShell(node string) {
+	if node == "" {
+		return
+	}
+	for i, tab := range s.tabs {
+		if other, ok := tab.(*termTab); ok && other.nodeName == node {
+			s.tab, s.dockOpen = i, true
+			return
+		}
+	}
+	nsSrc, ok := s.src.(NodeShellSource)
+	if !ok {
+		s.status = "node shell needs a live cluster"
+		return
+	}
+	exec, ok := s.src.(ExecSource)
+	if !ok {
+		s.status = "terminals need a live cluster"
+		return
+	}
+	tab := &termTab{nodeName: node, pod: node, command: "nsenter", commandApplied: "nsenter", side: s.paneSide(), opening: true}
+	ctx, cancel := context.WithCancel(s.ctx)
+	tab.cancel = cancel
+	s.tabs = append(s.tabs, tab)
+	s.tab, s.dockOpen = len(s.tabs)-1, true
+	gen := s.gen
+	go func() {
+		opened := termOpened{gen: gen, tab: tab}
+		target, err := nsSrc.StartNodeShell(ctx, node, "")
+		if err == nil {
+			opened.namespace, opened.pod, opened.container = target.Namespace, target.Pod, target.Container
+			opened.cleanup = func() {
+				go func() {
+					_ = nsSrc.CleanupNodeShell(context.Background(), target.Namespace, target.Pod)
+				}()
+			}
+			opened.session, err = exec.Exec(ctx, kube.ExecOptions{
+				Namespace: target.Namespace,
+				Pod:       target.Pod,
+				Container: target.Container,
+				Command:   target.Command,
+			})
+			if err != nil {
+				opened.cleanup()
+				opened.cleanup = nil
+			}
+		}
+		opened.err = err
+		s.execs <- opened
+		if wake := s.wake; wake != nil {
+			wake()
+		}
+	}()
+}
+
+// openDebugContainer attaches an ephemeral debug container to pod and opens an
+// interactive shell inside it in the bottom dock.
+func (s *State) openDebugContainer(namespace, pod, targetContainer, image string) {
+	if namespace == "" || pod == "" {
+		return
+	}
+	dbg, ok := s.src.(DebugContainerSource)
+	if !ok {
+		s.status = "ephemeral debug containers need a live cluster"
+		return
+	}
+	exec, ok := s.src.(ExecSource)
+	if !ok {
+		s.status = "terminals need a live cluster"
+		return
+	}
+	tab := &termTab{namespace: namespace, pod: pod, command: defaultShell, commandApplied: defaultShell, side: s.paneSide(), opening: true}
+	ctx, cancel := context.WithCancel(s.ctx)
+	tab.cancel = cancel
+	s.tabs = append(s.tabs, tab)
+	s.tab, s.dockOpen = len(s.tabs)-1, true
+	gen := s.gen
+	go func() {
+		opened := termOpened{gen: gen, tab: tab, namespace: namespace, pod: pod}
+		ecName, err := dbg.StartDebugContainer(ctx, namespace, pod, targetContainer, image)
+		if err == nil {
+			opened.container = ecName
+			opened.session, err = exec.Exec(ctx, kube.ExecOptions{
+				Namespace: namespace,
+				Pod:       pod,
+				Container: ecName,
+				Command:   []string{defaultShell},
+			})
+		}
+		opened.err = err
+		s.execs <- opened
+		if wake := s.wake; wake != nil {
+			wake()
+		}
+	}()
 }
 
 // openTerminal shows a terminal in the pod, in the tab it already has or a new
@@ -583,6 +707,15 @@ func (s *State) applyTermOpened(o termOpened) {
 	tab.applied = o.container
 	tab.err, tab.ended = "", false
 	tab.session = o.session
+	if o.pod != "" {
+		tab.pod = o.pod
+	}
+	if o.namespace != "" {
+		tab.namespace = o.namespace
+	}
+	if o.cleanup != nil {
+		tab.shellCleanup = o.cleanup
+	}
 	screen, err := newTerminalScreen(o.session, s.themeDark)
 	if err != nil {
 		tab.err = err.Error()

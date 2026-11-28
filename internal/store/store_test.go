@@ -64,13 +64,19 @@ func TestSaveAndLoadRoundTrip(t *testing.T) {
 		t.Fatalf("Open: %v", err)
 	}
 	want := Config{
-		LastContext: "docker-desktop",
-		Namespaces:  map[string]string{"docker-desktop": "zadig"},
+		LastContext:    "docker-desktop",
+		Namespaces:     map[string]string{"docker-desktop": "zadig"},
+		HotbarClusters: []string{"docker-desktop", "prod-us-east"},
 		Pins: map[string][]Pin{
 			"docker-desktop": {{Kind: "Pods"}, {Kind: "Deployments", Namespace: "zadig"}},
 		},
-		HiddenColumns: map[string][]string{"Pods": {"node", "restarts"}},
-		PrometheusURL: "http://127.0.0.1:9090",
+		HiddenColumns:    map[string][]string{"Pods": {"node", "restarts"}},
+		PrometheusURL:    "http://127.0.0.1:9090",
+		Language:         "zh-CN",
+		SidebarCollapsed: true,
+		PortForwards: []SavedForward{
+			{Context: "docker-desktop", Namespace: "default", Target: "svc/api", Remote: "8080", Local: 18080},
+		},
 	}
 	st.Save(want)
 	if err := st.Close(); err != nil {
@@ -90,8 +96,20 @@ func TestSaveAndLoadRoundTrip(t *testing.T) {
 	if len(pins) != 2 || pins[0] != (Pin{Kind: "Pods"}) || pins[1] != (Pin{Kind: "Deployments", Namespace: "zadig"}) {
 		t.Errorf("pins = %+v, want the two the window saved", pins)
 	}
+	if len(got.HotbarClusters) != 2 || got.HotbarClusters[0] != "docker-desktop" || got.HotbarClusters[1] != "prod-us-east" {
+		t.Errorf("hotbarClusters = %v, want [docker-desktop prod-us-east]", got.HotbarClusters)
+	}
 	if keys := got.HiddenColumns["Pods"]; len(keys) != 2 || keys[0] != "node" || keys[1] != "restarts" {
 		t.Errorf("hidden columns = %v, want [node restarts]", keys)
+	}
+	if got.Language != "zh-CN" {
+		t.Errorf("language = %q, want zh-CN", got.Language)
+	}
+	if !got.SidebarCollapsed {
+		t.Error("sidebarCollapsed = false, want true")
+	}
+	if len(got.PortForwards) != 1 || got.PortForwards[0].Target != "svc/api" || got.PortForwards[0].Local != 18080 {
+		t.Errorf("portForwards = %+v, want saved svc/api forward", got.PortForwards)
 	}
 }
 

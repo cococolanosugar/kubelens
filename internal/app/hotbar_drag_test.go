@@ -1,18 +1,18 @@
 package app
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
 
-	"github.com/xushc/kubelens/internal/kube"
 	"github.com/xushc/kubelens/internal/store"
 )
 
 // dragPointer presses at (x0, y0), moves as a pointer does and lets go at
 // (x1, y1): a drag of the hotbar and of the tab strip. The pointer walks there
-// in steps, as a hand does, so the list sees each row it passes.
+// in steps, as a hand does, so the rail sees each tile it passes.
 func dragPointer(tt *ui.Tester, x0, y0, x1, y1 float32) {
 	tt.Press(x0, y0)
 	for k := 1; k <= 4; k++ {
@@ -22,35 +22,31 @@ func dragPointer(tt *ui.Tester, x0, y0, x1, y1 float32) {
 	tt.Release(x1, y1)
 }
 
-// TestDraggingAPinMovesItAndKeepsTheOrder drags the second pin over the first,
-// as a person arranging the hotbar does: the order it lands in is the order the
-// next window opens with.
-func TestDraggingAPinMovesItAndKeepsTheOrder(t *testing.T) {
+// TestDraggingAClusterMovesItAndKeepsTheOrder drags the second pinned cluster
+// tile over the first in the left Cluster Hotbar rail: the order it lands in is
+// the order the next window opens with.
+func TestDraggingAClusterMovesItAndKeepsTheOrder(t *testing.T) {
 	s, _ := testState(t)
 	var saved []store.Config
 	s.saver = func(cfg store.Config) { saved = append(saved, cfg) }
 
-	s.nsValue = "kube-system"
-	s.flush()
-	s.pinCurrent()
-	if len(s.currentPins()) != 2 {
-		t.Fatalf("%d pins, want two", len(s.currentPins()))
+	if !slices.Equal(s.hotbar, []string{"prod", "dev"}) {
+		t.Fatalf("hotbar = %v, want [prod dev]", s.hotbar)
 	}
 	tt := ui.NewTester(s.View, 1440, 900)
-	lower, ok := tt.Find("kube-system")
+	second, ok := tt.Find("DE")
 	if !ok {
-		t.Fatalf("no pinned namespace in the hotbar; texts %q", tt.Texts())
+		t.Fatalf("no second cluster tile in hotbar; texts %q", tt.Texts())
 	}
-	first, ok := tt.Find("all namespaces")
+	first, ok := tt.Find("PR")
 	if !ok {
-		t.Fatalf("no first pin in the hotbar; texts %q", tt.Texts())
+		t.Fatalf("no first cluster tile in hotbar; texts %q", tt.Texts())
 	}
-	// From the second pin to the top of the first: before it.
-	dragPointer(tt, lower.X+lower.W/2, lower.Y+lower.H/2, first.X+first.W/2, first.Y+2)
+	// Drag from the second cluster tile to the top of the first: before it.
+	dragPointer(tt, second.X+second.W/2, second.Y+second.H/2, first.X+first.W/2, first.Y)
 
-	pins := s.currentPins()
-	if len(pins) != 2 || pins[0].Namespace != "kube-system" {
-		t.Fatalf("hotbar after the drag = %+v, want the kube-system pin first", pins)
+	if !slices.Equal(s.hotbar, []string{"dev", "prod"}) {
+		t.Fatalf("hotbar after the drag = %v, want [dev prod]", s.hotbar)
 	}
 	if !strings.Contains(s.status, "moved") {
 		t.Errorf("status %q, want the move named", s.status)
@@ -58,46 +54,42 @@ func TestDraggingAPinMovesItAndKeepsTheOrder(t *testing.T) {
 	if len(saved) == 0 {
 		t.Fatal("the drag was not saved")
 	}
-	kept := saved[len(saved)-1].Pins[s.active]
-	if len(kept) != 2 || kept[0].Namespace != "kube-system" {
-		t.Errorf("saved pins = %+v, want the kube-system pin first", kept)
+	if kept := saved[len(saved)-1].HotbarClusters; !slices.Equal(kept, []string{"dev", "prod"}) {
+		t.Errorf("saved hotbarClusters = %v, want [dev prod]", kept)
 	}
 }
 
-// TestAltMovesThePinOfTheTabShown arranges the hotbar without a pointer: the pin
-// of the tab shown moves one place, and the ends say so rather than wrapping.
-func TestAltMovesThePinOfTheTabShown(t *testing.T) {
+// TestAltMovesTheActiveClusterInHotbar arranges the hotbar without a pointer:
+// the active cluster moves one slot, and the ends say so rather than wrapping.
+func TestAltMovesTheActiveClusterInHotbar(t *testing.T) {
 	s, _ := testState(t)
-	s.nsValue = "kube-system"
-	s.flush()
-	s.pinCurrent()
+	if !slices.Equal(s.hotbar, []string{"prod", "dev"}) {
+		t.Fatalf("hotbar = %v, want [prod dev]", s.hotbar)
+	}
 
-	// The tab shown is pods in every namespace: its pin is the first.
-	s.kind, s.ns = kube.KindPods, ""
-	s.moveShownPin(1)
-	pins := s.currentPins()
-	if len(pins) != 2 || pins[0].Namespace != "kube-system" || pins[1].Namespace != "" {
-		t.Fatalf("hotbar after the move = %+v, want the pinned namespace first", pins)
+	s.moveActiveCluster(1)
+	if !slices.Equal(s.hotbar, []string{"dev", "prod"}) {
+		t.Fatalf("hotbar after the move = %v, want [dev prod]", s.hotbar)
 	}
 	if !strings.Contains(s.status, "moved") {
 		t.Errorf("status %q, want the move named", s.status)
 	}
-	s.moveShownPin(1)
-	if !strings.Contains(s.status, "already the last pin") {
+	s.moveActiveCluster(1)
+	if !strings.Contains(s.status, "already the last cluster in hotbar") {
 		t.Errorf("status %q, want the end named", s.status)
 	}
 }
 
-// TestMovingAPinThatIsNotThereSaysSo covers the key on a tab nothing pinned: it
-// says how to pin rather than moving another pin.
-func TestMovingAPinThatIsNotThereSaysSo(t *testing.T) {
+// TestMovingAnUnpinnedClusterSaysSo covers Alt+Up/Down when the active cluster
+// is not pinned in the hotbar.
+func TestMovingAnUnpinnedClusterSaysSo(t *testing.T) {
 	s, _ := testState(t)
-	s.kind, s.ns = kube.KindDeployments, "default"
-	s.moveShownPin(-1)
+	s.unpinCluster("prod")
+	s.moveActiveCluster(-1)
 	if !strings.Contains(s.status, "not pinned") {
-		t.Errorf("status %q, want it to say the tab has no pin", s.status)
+		t.Errorf("status %q, want it to say the cluster is not pinned", s.status)
 	}
-	if got := s.currentPins(); len(got) != 1 || got[0].Kind != kube.KindPods {
-		t.Errorf("hotbar = %+v, want the one default pin untouched", got)
+	if !slices.Equal(s.hotbar, []string{"dev"}) {
+		t.Errorf("hotbar = %v, want [dev] untouched", s.hotbar)
 	}
 }

@@ -136,3 +136,16 @@ type ClusterCapacity struct {
 	PodCapacity          int64
 	PodCount             int
 }
+
+// ResourceUsage records live CPU (milli-cores) and memory (bytes) usage from Metrics Server.
+type ResourceUsage struct {
+	CPUMillis int64
+	MemBytes  int64
+}
+
+// ClusterMetricsSnapshot holds live resource usage keyed by node name and "namespace/pod".
+type ClusterMetricsSnapshot struct {
+	Available bool
+	Nodes     map[string]ResourceUsage
+	Pods      map[string]ResourceUsage
+}

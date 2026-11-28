@@ -54,7 +54,7 @@ const version = BuildVersion
 func (s *State) openSettings() {
 	// A change being confirmed, checked or written owns the window: the page is
 	// a place to set things, not to leave a write half-read.
-	if s.modalOpen || s.creating || s.editing || s.diffOpen || s.applyBusy || s.upgradeOpen || s.historyOpen || s.clustersOpen {
+	if s.modalOpen || s.editing || s.diffOpen || s.applyBusy || s.upgradeOpen || s.historyOpen || s.clustersOpen {
 		s.status = "finish the change this window shows first"
 		return
 	}
@@ -240,17 +240,17 @@ func (s *State) saveHelmPath() {
 // window keeps its state, and the keys it knows.
 func (s *State) settingsPage(c *ui.Context) {
 	t := c.Theme()
-	ui.Text(c, "Settings").FontSize(16).Bold()
-	ui.Text(c, "Kubelens keeps these between runs.").FontSize(11).TextColor(t.TextMuted)
+	ui.Text(c, s.tr("Settings")).FontSize(16).Bold()
+	ui.Text(c, s.tr("Kubelens keeps these between runs.")).FontSize(11).TextColor(t.TextMuted)
 	ui.Divider(c)
 	// The page is longer than a small window: it scrolls, and the way out stays
 	// under it.
-	ui.Scroll(c).MaxHeight(560).Children(func() {
+	ui.Scroll(c).MaxHeight(640).Children(func() {
 		s.settingsBody(c)
 	})
 	ui.Divider(c)
 	ui.Row(c).Justify(ui.End).Children(func() {
-		if ui.PrimaryButton(c, "Close").Clicked() {
+		if ui.PrimaryButton(c, s.tr("Close")).Clicked() {
 			s.closeSettingsPage()
 		}
 	})
@@ -260,7 +260,7 @@ func (s *State) settingsPage(c *ui.Context) {
 func (s *State) settingsBody(c *ui.Context) {
 	t := c.Theme()
 	// The appearance comes first: it is what the rest of the page is drawn in.
-	s.pageSection(c, "APPEARANCE")
+	s.pageSection(c, s.tr("APPEARANCE"))
 	ui.Text(c, "The theme the window draws in. While Follow system is on, a light desktop uses Paper and a dark desktop uses "+
 		themeLabel(s.darkChoice)+".").
 		FontSize(11).TextColor(t.TextMuted).MaxWidth(480)
@@ -277,33 +277,41 @@ func (s *State) settingsBody(c *ui.Context) {
 		s.persist()
 	}
 	follow := s.followSystem
-	if ui.Toggle(c, &follow, "Follow the system's light or dark appearance").Changed() {
+	if ui.Toggle(c, &follow, s.tr("Follow the system's light or dark appearance")).Changed() {
 		s.followSystem = follow
 		s.persist()
 	}
 
+	ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
+		ui.Text(c, s.tr("Language")).FontSize(11).TextColor(t.TextMuted)
+		langPick := languageIndex(s.currentLang())
+		if ui.Segmented(c, &langPick, languageNames...).Changed() {
+			s.setLanguage(languageChoices[langPick])
+		}
+	})
+
 	ui.Divider(c)
-	s.pageSection(c, "METRICS")
+	s.pageSection(c, s.tr("METRICS"))
 	ui.Text(c, "The Metrics tab reads a pod's or a node's CPU and memory from a Prometheus over its HTTP API. "+
 		"Nothing else in the window needs one.").FontSize(11).TextColor(t.TextMuted).MaxWidth(480)
-	ui.TextInput(c, &s.settingsProm).Label("Prometheus address").
+	ui.TextInput(c, &s.settingsProm).Label(s.tr("Prometheus address")).
 		Placeholder("http://127.0.0.1:9090").Width(460).AutoFocus()
 	ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-		test := ui.Button(c, "Test connection")
+		test := ui.Button(c, s.tr("Test connection"))
 		if s.promTesting {
 			test.Disabled(true)
 		}
 		if test.Clicked() {
 			s.testPrometheus()
 		}
-		autoBtn := ui.Button(c, "Auto-detect").Tooltip("Discover an in-cluster Prometheus Service via the API server proxy")
+		autoBtn := ui.Button(c, s.tr("Auto-detect")).Tooltip("Discover an in-cluster Prometheus Service via the API server proxy")
 		if s.promDiscovering || s.phase != phaseLive {
 			autoBtn.Disabled(true)
 		}
 		if autoBtn.Clicked() {
 			s.startPromDiscovery(true)
 		}
-		if ui.PrimaryButton(c, "Save").Clicked() {
+		if ui.PrimaryButton(c, s.tr("Save")).Clicked() {
 			s.savePrometheus()
 		}
 		if s.promTesting {
@@ -351,10 +359,10 @@ func (s *State) settingsBody(c *ui.Context) {
 	ui.Text(c, "KUBELENS_HELM names another helm for one run.").FontSize(11).TextColor(t.TextMuted).MaxWidth(480)
 
 	ui.Divider(c)
-	s.pageSection(c, "CLUSTER")
-	s.pageField(c, "Context", s.contextName())
-	s.pageField(c, "Namespace", s.namespaceLabel())
-	s.pageField(c, "State", s.phaseName())
+	s.pageSection(c, s.tr("CLUSTER"))
+	s.pageField(c, s.tr("Context"), s.contextName())
+	s.pageField(c, s.tr("Namespace"), s.namespaceLabel())
+	s.pageField(c, s.tr("State"), s.tr(s.phaseName()))
 	ui.Text(c, "The context and the namespace of each tab come back on the next run.").
 		FontSize(11).TextColor(t.TextMuted).MaxWidth(480)
 
@@ -362,18 +370,18 @@ func (s *State) settingsBody(c *ui.Context) {
 	s.kubeconfigSection(c)
 
 	ui.Divider(c)
-	s.pageSection(c, "FILES")
+	s.pageSection(c, s.tr("FILES"))
 	path := s.configPath
 	if path == "" {
 		path = settingsPathHint()
 	}
 	ui.Text(c, path).FontSize(11).TextColor(t.TextMuted).SingleLine().MaxWidth(480)
 	ui.Row(c).Gap(8).Children(func() {
-		if ui.Button(c, "Copy the path").Clicked() {
+		if ui.Button(c, s.tr("Copy the path")).Clicked() {
 			c.WriteClipboard(path)
 			s.status = "copied the settings path"
 		}
-		if ui.Button(c, "Reset what it keeps").Tooltip("Forget the hotbar, the hidden columns and the address; the file stays").
+		if ui.Button(c, s.tr("Reset what it keeps")).Tooltip("Forget the hotbar, the hidden columns and the address; the file stays").
 			Clicked() {
 			s.resetSettings()
 		}
@@ -382,7 +390,7 @@ func (s *State) settingsBody(c *ui.Context) {
 		FontSize(11).TextColor(t.TextMuted).MaxWidth(480)
 
 	ui.Divider(c)
-	s.pageSection(c, "LOGS")
+	s.pageSection(c, s.tr("LOGS"))
 	logDir, logErr := crashlog.Dir()
 	if logErr != nil {
 		ui.Text(c, "There is no log directory: "+logErr.Error()).FontSize(11).TextColor(t.Danger).MaxWidth(480)
@@ -393,7 +401,7 @@ func (s *State) settingsBody(c *ui.Context) {
 			FontSize(11).TextColor(t.TextMuted).MaxWidth(480)
 	}
 	ui.Row(c).Gap(8).Children(func() {
-		open := ui.Button(c, "Open the log folder")
+		open := ui.Button(c, s.tr("Open the log folder"))
 		if logErr != nil {
 			open.Disabled(true)
 		}
@@ -401,7 +409,7 @@ func (s *State) settingsBody(c *ui.Context) {
 			s.openLogFolder()
 		}
 		if logDir != "" {
-			if ui.Button(c, "Copy the path").Clicked() {
+			if ui.Button(c, s.tr("Copy the path")).Clicked() {
 				c.WriteClipboard(logDir)
 				s.status = "copied the log path"
 			}
@@ -409,7 +417,7 @@ func (s *State) settingsBody(c *ui.Context) {
 	})
 
 	ui.Divider(c)
-	s.pageSection(c, "KEYS")
+	s.pageSection(c, s.tr("KEYS"))
 	for _, key := range keyHelp {
 		ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, key.keys).FontSize(11).TextColor(t.TextMuted).Width(150).Shrink(0)
@@ -421,8 +429,8 @@ func (s *State) settingsBody(c *ui.Context) {
 	s.updatesSection(c)
 
 	ui.Divider(c)
-	s.pageSection(c, "ABOUT")
-	s.pageField(c, "Version", s.buildVersion())
+	s.pageSection(c, s.tr("ABOUT"))
+	s.pageField(c, s.tr("Version"), s.buildVersion())
 }
 
 // keyHelp is the keys the page lists, as docs/UI.md §6.1 names them.
@@ -455,14 +463,17 @@ func (s *State) pageField(c *ui.Context, label, value string) {
 // resetSettings puts what the window keeps back to its defaults, for a window
 // that wants to be new again without finding a file.
 func (s *State) resetSettings() {
-	s.pins = map[string][]Pin{}
+	s.hotbar = nil
 	s.hidden = map[string]map[string]bool{}
 	s.hiddenGen++
 	s.savedNS = map[string]string{}
 	s.prometheus, s.settingsProm = "", ""
+	s.promAutoLabel, s.promAutoGen = "", 0
 	s.prom = metrics.New("")
+	s.lang = langEN
+	s.sidebarCollapsed = false
 	s.forgetMetrics()
-	s.ensurePins()
+	s.ensureHotbar()
 	s.persist()
 	s.status = "settings reset: the hotbar, the columns and the address are back to their defaults"
 }

@@ -236,7 +236,7 @@ func TestViewShowsPodsOfTheActiveContext(t *testing.T) {
 	s, _ := testState(t)
 	tt := ui.NewTester(s.View, 1280, 800)
 
-	for _, want := range []string{"Kubelens", "dev", "prod", "api-7d9f2c-2kx", "CrashLoopBackOff", "live"} {
+	for _, want := range []string{"Kubelens", "DE", "prod", "api-7d9f2c-2kx", "CrashLoopBackOff", "live"} {
 		if !tt.HasText(want) {
 			t.Errorf("view has no %q; texts %q", want, tt.Texts())
 		}
@@ -253,12 +253,12 @@ func TestClickingAnotherContextConnectsToIt(t *testing.T) {
 	s, d := testState(t)
 	tt := ui.NewTester(s.View, 1280, 800)
 
-	if err := tt.Click("dev"); err != nil {
+	if err := tt.Click("DE"); err != nil {
 		t.Fatal(err)
 	}
 	waitLive(t, s)
 	if s.active != "dev" {
-		t.Errorf("active context %q after clicking dev, want dev", s.active)
+		t.Errorf("active context %q after clicking DE, want dev", s.active)
 	}
 	if got := d.called(); len(got) != 2 || got[0] != "prod" || got[1] != "dev" {
 		t.Errorf("connected to %v, want prod then dev", got)
@@ -401,32 +401,35 @@ func TestEscapeClosesTheDetailPanel(t *testing.T) {
 	}
 }
 
-func TestHotbarPinsAndAppliesNamespaces(t *testing.T) {
+func TestHotbarPinsUnpinsAndSwitchesClusters(t *testing.T) {
 	s, d := testState(t)
-	if len(s.currentPins()) != 1 {
-		t.Fatalf("%d pins at start, want the default one", len(s.currentPins()))
+	if len(s.hotbar) != 2 || s.hotbar[0] != "prod" || s.hotbar[1] != "dev" {
+		t.Fatalf("hotbar %v at start, want [prod dev]", s.hotbar)
 	}
 
-	s.nsValue = "kube-system"
-	s.flush()
-	s.pinCurrent()
-	if len(s.currentPins()) != 2 {
-		t.Fatalf("%d pins after pinning, want 2", len(s.currentPins()))
+	s.unpinCluster("dev")
+	if len(s.hotbar) != 1 || s.hotbar[0] != "prod" {
+		t.Fatalf("hotbar %v after unpinning, want [prod]", s.hotbar)
 	}
-	s.pinCurrent() // the same pin twice stays one
-	if len(s.currentPins()) != 2 {
-		t.Errorf("%d pins after pinning twice, want 2", len(s.currentPins()))
+	s.pinCluster("dev")
+	if len(s.hotbar) != 2 || s.hotbar[1] != "dev" {
+		t.Fatalf("hotbar %v after pinning, want [prod dev]", s.hotbar)
+	}
+	s.pinCluster("dev") // the same cluster pinned twice stays one
+	if len(s.hotbar) != 2 {
+		t.Errorf("hotbar %v after pinning twice, want length 2", s.hotbar)
 	}
 
-	s.nsValue = allNamespaces
-	s.flush()
-	s.applyPin(1)
-	s.flush()
-	if s.nsValue != "kube-system" {
-		t.Errorf("filter %q after applying the pin, want kube-system", s.nsValue)
+	tt := ui.NewTester(s.View, 1440, 900)
+	if err := tt.Click("DE"); err != nil {
+		t.Fatal(err)
 	}
-	if src := d.last(); src == nil || src.ns != "kube-system" {
-		t.Errorf("source watches %v, want kube-system", src)
+	waitLive(t, s)
+	if s.active != "dev" {
+		t.Errorf("active %q after clicking DE tile, want dev", s.active)
+	}
+	if len(d.called()) < 2 {
+		t.Errorf("dialer calls = %v, expected switch to dev", d.called())
 	}
 }
 
@@ -672,5 +675,237 @@ func TestLabelAndStatusFilters(t *testing.T) {
 	s.refresh()
 	if len(s.shown) != 1 || s.shown[0].Name != "web-1" {
 		t.Fatalf("statusFilter CrashLoopBackOff got %v, want web-1", s.shown)
+	}
+}
+
+func TestTitleBarCommandPaletteHistoryAndSidebarCollapse(t *testing.T) {
+	s, _ := testState(t)
+	tt := ui.NewTester(s.View, 1440, 900)
+	tt.Frame()
+
+	// 1. Clicking quick jump trigger opens the command palette.
+	if err := tt.Click("Quick jump"); err != nil {
+		t.Fatalf("click Quick jump: %v", err)
+	}
+	tt.Frame()
+	if !s.paletteOpen {
+		t.Fatal("clicking Quick jump in title bar did not open palette")
+	}
+	s.closePalette()
+	tt.Frame()
+
+	// 2. Navigating views pushes history; Go back and Go forward move cleanly.
+	s.openView(kube.KindDeployments, allNamespaces)
+	tt.Frame()
+	s.openView(kube.KindServices, allNamespaces)
+	tt.Frame()
+	if !s.canGoBack() || s.canGoForward() {
+		t.Fatalf("history flags unexpected: back=%v forward=%v", s.canGoBack(), s.canGoForward())
+	}
+	if err := tt.Click("Go back"); err != nil {
+		t.Fatalf("click Go back: %v", err)
+	}
+	tt.Frame()
+	if s.kind != kube.KindDeployments {
+		t.Fatalf("after Go back kind = %q, want Deployments", s.kind)
+	}
+	if !s.canGoForward() {
+		t.Fatal("expected Go forward to become enabled after Go back")
+	}
+	if err := tt.Click("Go forward"); err != nil {
+		t.Fatalf("click Go forward: %v", err)
+	}
+	tt.Frame()
+	if s.kind != kube.KindServices {
+		t.Fatalf("after Go forward kind = %q, want Services", s.kind)
+	}
+
+	// 3. Toggle sidebar collapses catalog while keeping Hotbar rail visible.
+	if err := tt.Click("Toggle sidebar"); err != nil {
+		t.Fatalf("click Toggle sidebar: %v", err)
+	}
+	tt.Frame()
+	if !s.sidebarCollapsed || s.activeSidebarWidth() != hotbarRailWidth {
+		t.Fatalf("sidebar not collapsed: collapsed=%v width=%v", s.sidebarCollapsed, s.activeSidebarWidth())
+	}
+	if tt.HasText("Switch cluster") {
+		t.Error("catalog header still visible when sidebar collapsed")
+	}
+	if !tt.HasText("PR") {
+		t.Error("Hotbar rail tile should stay visible when sidebar collapsed")
+	}
+	// Ctrl+B restores the sidebar.
+	tt.Key(ui.Ctrl, ui.KeyB)
+	tt.Frame()
+	if s.sidebarCollapsed || s.activeSidebarWidth() != sidebarWidth {
+		t.Fatalf("Ctrl+B did not restore sidebar: collapsed=%v width=%v", s.sidebarCollapsed, s.activeSidebarWidth())
+	}
+	if !tt.HasText("Switch cluster") {
+		t.Error("catalog header missing after Ctrl+B restore")
+	}
+}
+
+func TestOverviewPagesHideRedundantFilterBar(t *testing.T) {
+	s, _ := testState(t)
+	tt := ui.NewTester(s.View, 1440, 900)
+
+	s.openView(kindClusterOverview, allNamespaces)
+	tt.Frame()
+	if tt.HasText("live summary from cluster watches") {
+		t.Error("Cluster Overview should not render redundant filterBar summary strip")
+	}
+
+	s.openView(kindWorkloadsOverview, allNamespaces)
+	tt.Frame()
+	if tt.HasText("workloads status summary") {
+		t.Error("Workloads Overview should not render redundant filterBar summary strip")
+	}
+	if !tt.HasText("All namespaces") {
+		t.Error("Workloads Overview header should keep namespace switcher")
+	}
+}
+
+func TestPersistentCollapsedDockTrayAllowsCreateAndRestore(t *testing.T) {
+	s, _ := testState(t)
+	tt := ui.NewTester(s.View, 1440, 900)
+	tt.Frame()
+
+	// Even before any dock tab is opened, the persistent collapsed tray offers + Shell and + Create.
+	if s.dockOpen || len(s.tabs) != 0 {
+		t.Fatalf("initial dock state dockOpen=%v tabs=%d, want closed/empty", s.dockOpen, len(s.tabs))
+	}
+	if !tt.HasText("+ Shell") || !tt.HasText("+ Create") {
+		t.Fatalf("collapsed dock tray missing + Shell / + Create; texts %q", tt.Texts())
+	}
+
+	if err := tt.Click("+ Create"); err != nil {
+		t.Fatalf("click + Create in dock tray: %v", err)
+	}
+	tt.Frame()
+	if !s.dockOpen || len(s.tabs) != 1 || !s.creating {
+		t.Fatalf("expected create tab open: dockOpen=%v tabs=%d creating=%v", s.dockOpen, len(s.tabs), s.creating)
+	}
+
+	if err := tt.Click("Hide"); err != nil {
+		t.Fatalf("click Hide: %v", err)
+	}
+	tt.Frame()
+	if s.dockOpen || len(s.tabs) != 1 {
+		t.Fatalf("expected minimized dock with tab kept: dockOpen=%v tabs=%d", s.dockOpen, len(s.tabs))
+	}
+	if !tt.HasText("Expand") || !tt.HasText("Create resource") {
+		t.Fatalf("collapsed tray with tab should show tab chip and Expand; texts %q", tt.Texts())
+	}
+
+	if err := tt.Click("Expand"); err != nil {
+		t.Fatalf("click Expand: %v", err)
+	}
+	tt.Frame()
+	if !s.dockOpen {
+		t.Error("clicking Expand did not reopen dock")
+	}
+}
+
+func TestTitleBarCatalogButtonAndListHeaderLayout(t *testing.T) {
+	s, _ := testState(t)
+	tt := ui.NewTester(s.View, 1440, 900)
+	tt.Frame()
+
+	// Filter bar displays bold kind title and iconized Columns menu works.
+	if !tt.HasText("Pods") || !tt.HasText("Columns") {
+		t.Fatalf("list filterBar missing title or Columns button; texts %q", tt.Texts())
+	}
+	if err := tt.Click("Columns"); err != nil {
+		t.Fatalf("click Columns: %v", err)
+	}
+	if err := tt.ChooseMenuItem("Node"); err != nil {
+		t.Fatalf("toggle Node column from iconized menu: %v", err)
+	}
+	if !s.hiddenFor(kube.KindPods)[model.KeyNode] {
+		t.Error("clicking Node in Columns menu did not hide Node column")
+	}
+
+	// Title bar Clusters catalog button opens the Clusters modal.
+	if err := tt.Click("Clusters catalog"); err != nil {
+		t.Fatalf("click Clusters catalog: %v", err)
+	}
+	tt.Frame()
+	if !s.clustersOpen {
+		t.Error("Clusters catalog button in title bar did not open Clusters modal")
+	}
+}
+
+func TestNotificationsBellRecordsStatusAndOpensModal(t *testing.T) {
+	s, _ := testState(t)
+	tt := ui.NewTester(s.View, 1440, 900)
+	tt.Frame()
+
+	s.status = "scaled deploy/web to 3"
+	s.connErr = "dial tcp: i/o timeout"
+	tt.Frame()
+
+	if len(s.notices) < 2 || s.unreadNotices == 0 {
+		t.Fatalf("expected recorded notices and unread count, got notices=%v unread=%d", s.notices, s.unreadNotices)
+	}
+	if err := tt.Click("Notifications"); err != nil {
+		t.Fatalf("click Notifications: %v", err)
+	}
+	tt.Frame()
+	if !s.noticesOpen || s.unreadNotices != 0 {
+		t.Fatalf("notifications modal open=%v unread=%d", s.noticesOpen, s.unreadNotices)
+	}
+	if !tt.HasText("scaled deploy/web to 3") || !tt.HasText("dial tcp: i/o timeout") {
+		t.Fatalf("notifications modal missing recorded notices; texts %q", tt.Texts())
+	}
+	if err := tt.Click("Clear all"); err != nil {
+		t.Fatalf("click Clear all: %v", err)
+	}
+	tt.Frame()
+	if len(s.notices) != 0 || !tt.HasText("No notifications yet.") {
+		t.Fatalf("Clear all did not clear notices: len=%d texts=%q", len(s.notices), tt.Texts())
+	}
+}
+
+func TestHotbarCatalogTopAndRowTrailingMenuAndDetailI18N(t *testing.T) {
+	s, _ := testState(t)
+	tt := ui.NewTester(s.View, 1440, 900)
+	tt.Frame()
+
+	cat, ok := tt.Find("⊞")
+	if !ok {
+		t.Fatalf("missing Hotbar catalog button; texts %q", tt.Texts())
+	}
+	tile, ok := tt.Find("PR")
+	if !ok {
+		t.Fatalf("missing Hotbar PR tile; texts %q", tt.Texts())
+	}
+	if cat.Y >= tile.Y {
+		t.Fatalf("expected Hotbar ⊞ (y=%.1f) pinned above cluster tile (y=%.1f)", cat.Y, tile.Y)
+	}
+
+	if err := tt.Click("Row actions"); err != nil {
+		t.Fatalf("click Row actions: %v", err)
+	}
+	menu := tt.Menu()
+	for _, want := range []string{"Open", "Logs", "Delete…"} {
+		if !slices.Contains(menu, want) {
+			t.Fatalf("row action menu missing %q: %v", want, menu)
+		}
+	}
+	if err := tt.ChooseMenuItem("Open"); err != nil {
+		t.Fatalf("choose Open from row actions menu: %v", err)
+	}
+	tt.Frame()
+	if !s.detailOpen || s.detail == nil {
+		t.Fatal("Open from trailing row actions menu did not open detail drawer")
+	}
+
+	// Switch to Simplified Chinese and verify detail sections & localized labels.
+	s.setLanguage(langZH)
+	tt.Frame()
+	for _, want := range []string{"概览", "指标", "事件", "创建时间", "容器", "状态条件", "标签"} {
+		if !tt.HasText(want) {
+			t.Fatalf("expected localized detail label %q in Simplified Chinese; texts %q", want, tt.Texts())
+		}
 	}
 }

@@ -72,9 +72,13 @@ func TestDetailEventsTabFiltersObjectEvents(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Key(0, ui.KeyEnter)
-	if err := tt.Click("Events"); err != nil {
-		t.Fatal(err)
+	metricsTab, ok := tt.Find("Metrics")
+	if !ok {
+		t.Fatalf("detail Metrics tab missing; texts %q", tt.Texts())
 	}
+	// Click the Events tab immediately to the right of Metrics in the detail drawer
+	// (distinct from the top-level Events entry in the Navigator sidebar).
+	tt.ClickAt(metricsTab.X+metricsTab.W+32, metricsTab.Y+metricsTab.H/2)
 	tt.Frame()
 	if !tt.HasText("BackOff") || !tt.HasText("Back-off restarting failed container") || !tt.HasText("×3") {
 		t.Errorf("detail Events tab missing matching event; texts %q", tt.Texts())

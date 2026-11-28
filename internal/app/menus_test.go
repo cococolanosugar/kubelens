@@ -178,9 +178,9 @@ func TestTabMenuClosesTheOtherTabs(t *testing.T) {
 	}
 }
 
-// TestCatalogMenuPinsAKind checks the sidebar's menu: a kind can be opened and
-// pinned to the hotbar from the catalog.
-func TestCatalogMenuPinsAKind(t *testing.T) {
+// TestCatalogMenuOpensAKind checks the sidebar's catalog menu: a kind can be
+// opened from its right-click menu.
+func TestCatalogMenuOpensAKind(t *testing.T) {
 	s, _ := testState(t)
 	expandCatalog(s)
 	tt := ui.NewTester(s.View, 1440, 900)
@@ -188,13 +188,12 @@ func TestCatalogMenuPinsAKind(t *testing.T) {
 	if err := tt.RightClick("Deployments"); err != nil {
 		t.Fatal(err)
 	}
-	if err := tt.ChooseMenuItem("Pin to the hotbar"); err != nil {
+	if err := tt.ChooseMenuItem("Open"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	pins := s.currentPins()
-	if !slices.Contains(pins, Pin{Kind: kube.KindDeployments}) {
-		t.Errorf("hotbar %v, want a pinned Deployments", pins)
+	if s.kind != kube.KindDeployments {
+		t.Errorf("active kind = %q, want Deployments", s.kind)
 	}
 }
 

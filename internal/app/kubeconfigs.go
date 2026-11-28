@@ -72,7 +72,7 @@ func (s *State) setKubeconfigs(paths []string) {
 			break
 		}
 	}
-	s.ensurePins()
+	s.ensureHotbar()
 	s.connect(s.active)
 }
 

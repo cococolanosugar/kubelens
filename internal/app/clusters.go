@@ -10,106 +10,106 @@ import (
 	"github.com/xushc/kubelens/internal/kube"
 )
 
-// clusterListMaxHeight bounds the sidebar's CLUSTERS list so a kubeconfig
-// with dozens of contexts scrolls in place instead of pushing the Catalog and
-// Hotbar off the bottom of the window.
-const clusterListMaxHeight float32 = 208
-
-// clusterSearchThreshold is how many contexts a kubeconfig must hold before
-// the sidebar shows an inline search box under CLUSTERS.
-const clusterSearchThreshold = 4
-
-// clustersSidebar draws the Lens-style cluster switcher at the top of the left
-// sidebar: collapsible header with quick actions (reload, add kubeconfig,
-// manage all), an inline filter for larger kubeconfigs, and a bounded list of
-// cluster cards with monogram avatars, server hosts, tooltips and context menus.
+// clustersSidebar draws the compact active-cluster header at the top of the
+// Catalog column. All pinned clusters live in the leftmost Hotbar rail, and the
+// full searchable cluster list opens in the Clusters & Kubeconfigs modal.
 func (s *State) clustersSidebar(c *ui.Context) {
 	t := c.Theme()
-	ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(4).Padding(10, 10, 4, 12).Children(func() {
-		toggle := ui.Row(c).Grow(1).AlignItems(ui.Center).Gap(5).
-			Tooltip("Show or fold the cluster list").
-			OnClick(func() { s.clustersFolded = !s.clustersFolded })
-		toggle.Children(func() {
-			chevron := "▼"
-			if s.clustersFolded {
-				chevron = "▶"
-			}
-			ui.Text(c, chevron).FontSize(8).TextColor(t.TextMuted)
-			ui.Text(c, "CLUSTERS").FontSize(10).Bold().LetterSpacing(0.9).TextColor(t.TextMuted)
-			switch {
-			case s.clustersFolded && s.active != "":
-				ui.Text(c, "· "+s.active).FontSize(10).TextColor(t.TextMuted).SingleLine().Grow(1)
-			case len(s.contexts) > 1:
-				ui.Text(c, fmt.Sprintf("(%d)", len(s.contexts))).FontSize(10).TextColor(t.TextMuted.Alpha(0.75))
-			}
-		})
-		if ui.Button(c, "↻").Width(22).Tooltip("Reload kubeconfig contexts").Clicked() {
-			s.reloadContexts()
-		}
-		if ui.Button(c, "+").Width(22).Tooltip("Add a kubeconfig file…").Clicked() {
-			if s.pickPaths != nil {
-				s.browseKubeconfig()
-			} else {
-				s.openClusters()
-			}
-		}
-		if ui.Button(c, "⋯").Width(22).Tooltip("Manage clusters & kubeconfigs…").Clicked() {
-			s.openClusters()
-		}
-	})
-
 	if s.contextErr != "" {
-		ui.Column(c).Gap(6).Padding(4, 14, 10, 14).Children(func() {
+		ui.Column(c).Gap(6).Padding(10, 12).Children(func() {
+			ui.Text(c, "CLUSTERS").FontSize(10).Bold().LetterSpacing(0.9).TextColor(t.TextMuted)
 			ui.Text(c, s.contextErr).FontSize(11).TextColor(t.Danger)
 			s.clusterEmptyActions(c)
 		})
 		return
 	}
 	if len(s.contexts) == 0 {
-		ui.Column(c).Gap(6).Padding(4, 14, 10, 14).Children(func() {
+		ui.Column(c).Gap(6).Padding(10, 12).Children(func() {
+			ui.Text(c, "CLUSTERS").FontSize(10).Bold().LetterSpacing(0.9).TextColor(t.TextMuted)
 			ui.Text(c, "No contexts in kubeconfig").FontSize(11).TextColor(t.TextMuted)
 			s.clusterEmptyActions(c)
 		})
 		return
 	}
-	if s.clustersFolded {
-		return
-	}
 
-	if len(s.contexts) > clusterSearchThreshold {
-		ui.Row(c).Padding(2, 12, 6, 12).Children(func() {
-			ui.SearchField(c, &s.clusterQuery).Label("Filter clusters").FillWidth()
-		})
-	} else if s.clusterQuery != "" {
-		s.clusterQuery = ""
+	idx, known := s.contextIndex(s.active)
+	var ctx kube.Context
+	if known {
+		ctx = s.contexts[idx]
+	} else {
+		ctx = kube.Context{Name: s.active}
+		idx = -1
 	}
+	health := s.contextHealth(ctx.Name)
+	dot := s.contextDotColor(t, ctx.Name, health)
+	avatarBg, avatarFg := clusterAvatarColors(t, ctx.Name)
 
-	if s.clusterQuery != s.lastClusterQuery {
-		s.lastClusterQuery = s.clusterQuery
-		s.syncContextIndex()
-	}
-
-	shown := s.filteredContextIndices(s.clusterQuery)
-	if len(shown) == 0 {
-		ui.Row(c).Gap(6).AlignItems(ui.Center).Padding(4, 14, 8, 14).Children(func() {
-			ui.Text(c, "No matching clusters").FontSize(11).TextColor(t.TextMuted).Grow(1)
-			if ui.Button(c, "Clear").Clicked() {
-				s.clusterQuery = ""
-				s.lastClusterQuery = ""
-				s.syncContextIndex()
+	ui.Column(c).Gap(5).Padding(6, 8, 6, 10).Children(func() {
+		ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
+			ui.MenuButton(c, s.tr("Switch cluster"), func(m *ui.Menu) { s.clusterSwitchMenu(m) }).
+				Grow(1).Tooltip(s.tr("Switch to another kubeconfig context"))
+			searchBtn := ui.Row(c).Width(24).Height(24).Radius(5).AlignItems(ui.Center).Justify(ui.Center).
+				Border(1, t.Border).Background(t.Background).Label("Search resources").
+				Tooltip(s.tr("Filter resources")).
+				Children(func() {
+					ui.Icon(c, iconSearch).Size(12, 12).TextColor(t.Text)
+				})
+			if searchBtn.Clicked() {
+				s.catalogSearchOpen = !s.catalogSearchOpen
+				if !s.catalogSearchOpen {
+					s.catalogQuery = ""
+				}
+			}
+			if ui.Button(c, "↻").Width(24).Tooltip(s.tr("Reload kubeconfig contexts")).Clicked() {
+				s.reloadContexts()
+			}
+			if ui.Button(c, "⋯").Width(24).Tooltip(s.tr("Manage clusters & kubeconfigs…")).Clicked() {
+				s.openClusters()
 			}
 		})
-		return
-	}
-
-	s.selectionMark = t.Accent
-	ui.Scroll(c).MaxHeight(clusterListMaxHeight).FillWidth().Children(func() {
-		ui.Column(c).Gap(1).FillWidth().Children(func() {
-			for _, idx := range shown {
-				s.contextRow(c, idx)
+		if s.catalogSearchOpen {
+			ui.SearchField(c, &s.catalogQuery).FillWidth().Label(s.tr("Filter resources")).Placeholder(s.tr("Filter resources…"))
+		}
+		card := ui.Row(c).Gap(7).Padding(4, 6).Radius(6).Background(subtleSurface(t)).AlignItems(ui.Center).Children(func() {
+			ui.Row(c).Width(22).Height(22).Radius(5).AlignItems(ui.Center).Justify(ui.Center).
+				Background(avatarBg).Shrink(0).Children(func() {
+				ui.Text(c, clusterMonogram(ctx.Name)).FontSize(9.5).Bold().TextColor(avatarFg)
+			})
+			col := ui.Column(c).Gap(0).Grow(1)
+			col.Children(func() {
+				ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
+					ui.Text(c, "●").FontSize(6.5).TextColor(dot)
+					ui.Text(c, shortContextLabel(ctx.Name)).FontSize(12.5).Bold().Grow(1).SingleLine()
+				})
+				if sub, subColor := s.contextSubline(t, ctx, health); sub != "" {
+					ui.Text(c, sub).FontSize(10).TextColor(subColor).SingleLine()
+				}
+			})
+			col.Tooltip(s.contextTooltip(ctx, health))
+			if idx >= 0 {
+				col.ContextMenu(func(m *ui.Menu) { s.contextMenu(m, idx) })
 			}
 		})
+		_ = card
 	})
+}
+
+func (s *State) clusterSwitchMenu(m *ui.Menu) {
+	for i, ctx := range s.contexts {
+		at := i
+		name := ctx.Name
+		s.checkItem(m, name, name == s.active, false, func(*ui.Context) {
+			s.requestSwitchContext(at)
+		})
+	}
+	m.Separator()
+	if !s.isClusterPinned(s.active) && s.active != "" {
+		active := s.active
+		s.menuItem(m, "Pin "+active+" to Hotbar", false, 0, 0, func(*ui.Context) {
+			s.pinCluster(active)
+		})
+	}
+	s.menuItem(m, "Manage clusters & kubeconfigs…", false, 0, 0, func(*ui.Context) { s.openClusters() })
 }
 
 // clusterEmptyActions gives the user a direct way out when kubeconfig loading
@@ -130,57 +130,6 @@ func (s *State) clusterEmptyActions(c *ui.Context) {
 			s.openSettings()
 		}
 	})
-}
-
-// contextRow renders one cluster item in the sidebar with a monogram avatar,
-// status indicator, server subline, hover tooltip and right-click menu.
-func (s *State) contextRow(c *ui.Context, i int) {
-	t := c.Theme()
-	ctx := s.contexts[i]
-	active := ctx.Name == s.active
-	health := s.contextHealth(ctx.Name)
-	dot := s.contextDotColor(t, ctx.Name, health)
-	avatarBg, avatarFg := clusterAvatarColors(t, ctx.Name)
-
-	row := ui.Row(c).FillWidth().AlignItems(ui.Center)
-	if active {
-		row = row.Background(selectedSurface(t))
-	}
-	row.Children(func() {
-		bar := ui.Box(c).Width(2).Height(28).Radius(1)
-		if active {
-			bar.Background(s.selectionMark)
-		}
-		ui.Row(c).Gap(8).AlignItems(ui.Center).Padding(5, 10, 5, 10).Grow(1).Children(func() {
-			ui.Row(c).Width(24).Height(24).Radius(5).AlignItems(ui.Center).Justify(ui.Center).
-				Background(avatarBg).Shrink(0).Children(func() {
-				ui.Text(c, clusterMonogram(ctx.Name)).FontSize(9.5).Bold().TextColor(avatarFg)
-			})
-			ui.Column(c).Gap(1).Grow(1).Children(func() {
-				ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, "●").FontSize(7).TextColor(dot)
-					name := ui.Text(c, ctx.Name).FontSize(12.5).Grow(1).SingleLine()
-					if active {
-						name.TextColor(s.selectionMark).Bold()
-					} else {
-						name.TextColor(t.Text)
-					}
-					if ctx.Current && !active {
-						ui.Text(c, "default").FontSize(9).TextColor(t.TextMuted).
-							Padding(0, 4).Radius(3).Background(subtleSurface(t))
-					}
-				})
-				if sub, subColor := s.contextSubline(t, ctx, health); sub != "" {
-					ui.Text(c, sub).FontSize(10).TextColor(subColor).SingleLine()
-				}
-			})
-		})
-	})
-	row.Tooltip(s.contextTooltip(ctx, health))
-	row.ContextMenu(func(m *ui.Menu) { s.contextMenu(m, i) })
-	if row.Clicked() {
-		s.requestSwitchContext(i)
-	}
 }
 
 // contextMenu builds the right-click menu for a cluster in the sidebar.
@@ -212,7 +161,7 @@ func (s *State) contextMenu(m *ui.Menu, i int) {
 
 // openClusters opens the Clusters & Kubeconfigs manager modal.
 func (s *State) openClusters() {
-	if s.modalOpen || s.creating || s.editing || s.diffOpen || s.applyBusy || s.upgradeOpen || s.historyOpen {
+	if s.modalOpen || s.editing || s.diffOpen || s.applyBusy || s.upgradeOpen || s.historyOpen {
 		s.status = "finish the change this window shows first"
 		return
 	}
@@ -333,6 +282,19 @@ func (s *State) clusterManagerCard(c *ui.Context, i int) {
 			}
 		})
 		ui.Row(c).Gap(6).Shrink(0).Children(func() {
+			if s.isClusterPinned(ctx.Name) {
+				pinBtn := ui.Button(c, "Pinned").Tooltip("Remove cluster from Hotbar")
+				if len(s.hotbar) <= 1 {
+					pinBtn.Disabled(true)
+				}
+				if pinBtn.Clicked() {
+					s.unpinCluster(ctx.Name)
+				}
+			} else {
+				if ui.Button(c, "Pin").Tooltip("Pin cluster to left Hotbar").Clicked() {
+					s.pinCluster(ctx.Name)
+				}
+			}
 			if active && !s.disconnected && s.phase != phaseNoContext {
 				if ui.Button(c, "Reconnect").Clicked() {
 					s.closeClusters()

@@ -97,58 +97,82 @@ func (s *State) rowMenu(m *ui.Menu, row int) {
 	}
 	live := s.phase == phaseLive
 	kind := s.kindShown().Name
-	s.menuItem(m, "Open", !live, 0, ui.KeyEnter, func(c *ui.Context) { s.openRow(row) })
+	s.menuItem(m, s.tr("Open"), !live, 0, ui.KeyEnter, func(c *ui.Context) { s.openRow(row) })
 	m.Separator()
-	s.menuItem(m, "Edit YAML…", !live, 0, 0, func(c *ui.Context) {
+	s.menuItem(m, s.tr("Edit YAML…"), !live, 0, 0, func(c *ui.Context) {
 		s.openRow(row)
 		s.startEdit()
 	})
 	if s.kind == kube.KindPods {
-		s.menuItem(m, "Logs", !live, ui.Ctrl|ui.Shift, ui.KeyL, func(c *ui.Context) {
+		s.menuItem(m, s.tr("Logs"), !live, ui.Ctrl|ui.Shift, ui.KeyL, func(c *ui.Context) {
 			s.chooseRow(row)
 			s.openLogsSelected()
 		})
-		s.menuItem(m, "Terminal", !live, 0, 0, func(c *ui.Context) {
+		s.menuItem(m, s.tr("Terminal"), !live, 0, 0, func(c *ui.Context) {
 			s.chooseRow(row)
 			s.openTerminalSelected()
 		})
-		s.menuItem(m, "Attach", !live, 0, 0, func(c *ui.Context) {
+		s.menuItem(m, s.tr("Attach"), !live, 0, 0, func(c *ui.Context) {
 			s.chooseRow(row)
 			s.openAttachSelected()
 		})
-		s.menuItem(m, "Port forward…", !live, 0, 0, func(c *ui.Context) {
+		s.menuItem(m, s.tr("Port forward…"), !live, 0, 0, func(c *ui.Context) {
 			s.chooseRow(row)
 			s.openForwardSelected()
+		})
+		s.menuItem(m, s.tr("Debug…"), !live, 0, 0, func(c *ui.Context) {
+			s.openRow(row)
+			s.askDebug()
+		})
+		s.menuItem(m, s.tr("Evict…"), !live, 0, 0, func(c *ui.Context) {
+			s.openRow(row)
+			s.askEvict()
 		})
 	}
 	if s.kind == kube.KindServices {
 		// A service has no pod to forward to directly: the dock finds a ready
 		// pod behind it and resolves the service port onto that pod.
-		s.menuItem(m, "Port forward…", !live, 0, 0, func(c *ui.Context) {
+		s.menuItem(m, s.tr("Port forward…"), !live, 0, 0, func(c *ui.Context) {
 			s.chooseRow(row)
 			s.openForwardSelected()
 		})
 	}
+	if kube.CanWorkloadLogs(kind) {
+		s.menuItem(m, s.tr("Workload logs"), !live, 0, 0, func(c *ui.Context) {
+			s.chooseRow(row)
+			s.openWorkloadLogsSelected()
+		})
+	}
 	if kube.CanScale(kind) {
-		s.menuItem(m, "Scale…", !live, 0, 0, func(c *ui.Context) {
+		s.menuItem(m, s.tr("Scale…"), !live, 0, 0, func(c *ui.Context) {
 			s.openRow(row)
 			s.askScale()
 		})
 	}
 	if kube.CanTrigger(kind) {
-		s.menuItem(m, "Trigger now…", !live, 0, 0, func(c *ui.Context) {
+		s.menuItem(m, s.tr("Trigger now…"), !live, 0, 0, func(c *ui.Context) {
 			s.openRow(row)
 			s.askTrigger()
 		})
 	}
+	if kube.CanSuspend(kind) {
+		label := "Suspend…"
+		if s.shown[row].Value(model.KeySuspend) == "true" || s.shown[row].Status == "Suspended" {
+			label = "Resume…"
+		}
+		s.menuItem(m, s.tr(label), !live, 0, 0, func(c *ui.Context) {
+			s.openRow(row)
+			s.askSuspend()
+		})
+	}
 	if kube.CanRestart(kind) {
-		s.menuItem(m, "Restart…", !live, 0, 0, func(c *ui.Context) {
+		s.menuItem(m, s.tr("Restart…"), !live, 0, 0, func(c *ui.Context) {
 			s.openRow(row)
 			s.askRestart()
 		})
 	}
 	if kube.CanRollback(kind) {
-		s.menuItem(m, "Rollout history…", !live, 0, 0, func(c *ui.Context) {
+		s.menuItem(m, s.tr("Rollout history…"), !live, 0, 0, func(c *ui.Context) {
 			s.openRow(row)
 			s.openRollout()
 		})
@@ -158,7 +182,7 @@ func (s *State) rowMenu(m *ui.Menu, row int) {
 		if s.shown[row].Paused {
 			label = "Resume rollout…"
 		}
-		s.menuItem(m, label, !live, 0, 0, func(c *ui.Context) {
+		s.menuItem(m, s.tr(label), !live, 0, 0, func(c *ui.Context) {
 			s.openRow(row)
 			s.askPause()
 		})
@@ -168,24 +192,27 @@ func (s *State) rowMenu(m *ui.Menu, row int) {
 		if nodeIsCordoned(s.shown[row].Status) {
 			label = "Uncordon…"
 		}
-		s.menuItem(m, label, !live, 0, 0, func(c *ui.Context) {
+		s.menuItem(m, s.tr(label), !live, 0, 0, func(c *ui.Context) {
 			s.openRow(row)
 			s.askCordon()
 		})
-		s.menuItem(m, "Drain…", !live, 0, 0, func(c *ui.Context) {
+		s.menuItem(m, s.tr("Node shell"), !live, 0, 0, func(c *ui.Context) {
+			s.openNodeShell(s.shown[row].Name)
+		})
+		s.menuItem(m, s.tr("Drain…"), !live, 0, 0, func(c *ui.Context) {
 			s.openRow(row)
 			s.askDrain()
 		})
 	}
-	m.Submenu("Copy", func(m *ui.Menu) {
+	m.Submenu(s.tr("Copy"), func(m *ui.Menu) {
 		// The name and the namespace of the row are in hand without reading
 		// the object again; its YAML is not.
 		r := s.shown[row]
-		s.menuItem(m, "Name", false, 0, 0, func(c *ui.Context) {
+		s.menuItem(m, s.tr("Name"), false, 0, 0, func(c *ui.Context) {
 			c.WriteClipboard(r.Name)
 			s.status = "copied " + r.Name
 		})
-		s.menuItem(m, "Namespace", r.Namespace == "", 0, 0, func(c *ui.Context) {
+		s.menuItem(m, s.tr("Namespace"), r.Namespace == "", 0, 0, func(c *ui.Context) {
 			c.WriteClipboard(r.Namespace)
 			s.status = "copied " + r.Namespace
 		})
@@ -199,7 +226,7 @@ func (s *State) rowMenu(m *ui.Menu, row int) {
 		})
 	})
 	m.Separator()
-	deleteItem := m.Item("Delete…")
+	deleteItem := m.Item(s.tr("Delete…"))
 	deleteItem.Danger()
 	if !live {
 		deleteItem.Disabled(true)
@@ -345,39 +372,11 @@ func (s *State) closeOtherViews(i int) {
 
 // ── The catalog ──────────────────────────────────────────────────────────
 
-// kindMenu is the menu of a kind in the catalog: opening it, and pinning it to
-// the hotbar in the namespace its tab would watch.
+// kindMenu is the menu of a kind in the catalog: opening it in the active namespace.
 func (s *State) kindMenu(m *ui.Menu, group *kindGroup, j int) {
 	if j < 0 || j >= len(group.kinds) {
 		return
 	}
 	kind := group.kinds[j].Name
 	s.menuItem(m, "Open", false, 0, 0, func(c *ui.Context) { s.openView(kind, s.nsValue) })
-	s.menuItem(m, "Pin to the hotbar", false, 0, 0, func(c *ui.Context) { s.pinKind(kind) })
-}
-
-// pinKind pins a kind in the namespace the filter shows, as the + of the hotbar
-// does for the kind shown.
-func (s *State) pinKind(kind string) {
-	s.ensurePins()
-	pin := Pin{Kind: kind, Namespace: s.ns}
-	pins := s.currentPins()
-	if slicesContains(pins, pin) {
-		s.status = "already pinned"
-		return
-	}
-	s.pins[s.active] = append(append([]Pin{}, pins...), pin)
-	s.status = "pinned " + pinLabel(pin)
-	s.persist()
-}
-
-// slicesContains reports whether pins hold pin, without pulling slices in for
-// one comparison.
-func slicesContains(pins []Pin, pin Pin) bool {
-	for _, p := range pins {
-		if p == pin {
-			return true
-		}
-	}
-	return false
 }

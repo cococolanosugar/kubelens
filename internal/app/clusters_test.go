@@ -52,11 +52,15 @@ func TestManyClustersBoundTheSidebarSoCatalogAndHotbarStayVisible(t *testing.T) 
 	expandCatalog(s)
 
 	tt := ui.NewTester(s.View, 1440, 900)
-	if !tt.HasText("WORKLOADS") || !tt.HasText("Deployments") || !tt.HasText("HOTBAR") {
+	if !tt.HasText("cluster-00") || !tt.HasText("WORKLOADS") || !tt.HasText("Deployments") || !tt.HasText("+") {
 		t.Fatalf("many contexts pushed catalog/hotbar off screen; texts %q", tt.Texts())
 	}
-	// With >4 contexts, the inline cluster filter appears and narrows the list.
-	s.clusterQuery = "cluster-19"
+	if len(s.hotbar) != hotbarDefaultCap {
+		t.Fatalf("hotbar seeded %d clusters, want %d", len(s.hotbar), hotbarDefaultCap)
+	}
+	// Searching all 25 clusters happens inside the Clusters & Kubeconfigs modal.
+	s.openClusters()
+	s.clustersQuery = "cluster-19"
 	tt.Frame()
 	if !tt.HasText("cluster-19") {
 		t.Fatalf("filtered cluster-19 not shown; texts %q", tt.Texts())
@@ -66,19 +70,32 @@ func TestManyClustersBoundTheSidebarSoCatalogAndHotbarStayVisible(t *testing.T) 
 	}
 }
 
-func TestClustersFoldAndShowActiveHint(t *testing.T) {
+func TestActiveClusterHeaderAndSwitchMenu(t *testing.T) {
 	s, _ := testState(t)
 	tt := ui.NewTester(s.View, 1440, 900)
-	if !tt.HasText("dev") || !tt.HasText("prod") {
-		t.Fatalf("clusters not shown initially; texts %q", tt.Texts())
+	if !tt.HasText("prod") || !tt.HasText("prod.example.com") {
+		t.Fatalf("active cluster header missing; texts %q", tt.Texts())
 	}
-	s.clustersFolded = true
-	tt.Frame()
-	if !tt.HasText("CLUSTERS") || !tt.HasText("· prod") {
-		t.Fatalf("folded clusters header missing active hint; texts %q", tt.Texts())
+	sw, ok := tt.Find("Switch cluster")
+	if !ok {
+		t.Fatalf("switch cluster button missing; texts %q", tt.Texts())
 	}
-	if tt.HasText("dev") {
-		t.Errorf("folded cluster list still shows inactive context dev")
+	sub, ok := tt.Find("prod.example.com")
+	if !ok {
+		t.Fatalf("active cluster subline missing; texts %q", tt.Texts())
+	}
+	if sw.Y >= sub.Y {
+		t.Fatalf("Switch cluster (y=%.1f) should appear above active cluster info (y=%.1f)", sw.Y, sub.Y)
+	}
+	if err := tt.Click("Switch cluster"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.ChooseMenuItem("dev"); err != nil {
+		t.Fatal(err)
+	}
+	waitLive(t, s)
+	if s.active != "dev" {
+		t.Errorf("active = %q after switching via header menu, want dev", s.active)
 	}
 }
 
@@ -120,7 +137,7 @@ func TestSwitchingClusterWithActiveTerminalAsksFirst(t *testing.T) {
 	s.dockOpen = true
 	tt := ui.NewTester(s.View, 1440, 900)
 
-	if err := tt.Click("dev"); err != nil {
+	if err := tt.Click("DE"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
@@ -138,7 +155,7 @@ func TestSwitchingClusterWithActiveTerminalAsksFirst(t *testing.T) {
 		t.Fatalf("cancel did not preserve prod: active=%q modal=%v", s.active, s.modalOpen)
 	}
 	// Try again and confirm.
-	if err := tt.Click("dev"); err != nil {
+	if err := tt.Click("DE"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()

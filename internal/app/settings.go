@@ -23,6 +23,11 @@ func (s *State) useSettings(cfg store.Config) {
 	if cfg.FollowSystem != nil {
 		s.followSystem = *cfg.FollowSystem
 	}
+	s.lang = languageNamed(cfg.Language)
+	s.sidebarCollapsed = cfg.SidebarCollapsed
+	if len(cfg.PortForwards) > 0 {
+		s.savedForwards = append([]store.SavedForward(nil), cfg.PortForwards...)
+	}
 	// The kubeconfig files come first: every context below is read from them.
 	// A list the window kept makes it read what it read last run, rather than
 	// whatever the environment named.
@@ -34,23 +39,8 @@ func (s *State) useSettings(cfg store.Config) {
 			s.reload(s.loader)
 		}
 	}
-	if len(cfg.Pins) > 0 {
-		pins := make(map[string][]Pin, len(cfg.Pins))
-		for ctx, list := range cfg.Pins {
-			out := make([]Pin, 0, len(list))
-			for _, pin := range list {
-				if pin.Kind == "" {
-					continue
-				}
-				out = append(out, Pin{Kind: pin.Kind, Namespace: pin.Namespace})
-			}
-			if len(out) > 0 {
-				pins[ctx] = out
-			}
-		}
-		if len(pins) > 0 {
-			s.pins = pins
-		}
+	if len(cfg.HotbarClusters) > 0 {
+		s.hotbar = append([]string(nil), cfg.HotbarClusters...)
 	}
 	if len(cfg.HiddenColumns) > 0 {
 		hidden := make(map[string]map[string]bool, len(cfg.HiddenColumns))
@@ -112,8 +102,8 @@ func (s *State) useSettings(cfg store.Config) {
 			}
 		}
 	}
-	// The hotbar of that context, or its first pin, so it is never empty.
-	s.ensurePins()
+	// Ensure the leftmost Cluster Hotbar holds valid clusters from kubeconfig.
+	s.ensureHotbar()
 	// The namespace the window was left on, in the tab it opens with. A
 	// namespace the cluster no longer has is dropped when it lists.
 	if ns := s.savedNS[s.active]; ns != "" {
@@ -141,19 +131,23 @@ func (s *State) useSettings(cfg store.Config) {
 // settings is what the window hands the store after a change worth keeping.
 func (s *State) settings() store.Config {
 	cfg := store.Config{
-		Version:        store.Version,
-		LastContext:    s.active,
-		PrometheusURL:  s.prometheus,
-		MetricsWindow:  windowAt(s.metricsWindowIdx).label,
-		HelmBin:        s.helmPath,
-		Onboarded:      s.onboarded,
-		Kubeconfigs:    append([]string(nil), s.kubeconfigs...),
-		RecentCommands: append([]string(nil), s.recentCommands...),
-		Split:          s.split,
-		SplitPct:       s.splitPct,
-		Theme:          string(s.themeChoice),
-		DarkTheme:      string(s.darkChoice),
-		FollowSystem:   &s.followSystem,
+		Version:          store.Version,
+		LastContext:      s.active,
+		PrometheusURL:    s.prometheus,
+		MetricsWindow:    windowAt(s.metricsWindowIdx).label,
+		HelmBin:          s.helmPath,
+		Onboarded:        s.onboarded,
+		Kubeconfigs:      append([]string(nil), s.kubeconfigs...),
+		RecentCommands:   append([]string(nil), s.recentCommands...),
+		Split:            s.split,
+		SplitPct:         s.splitPct,
+		Theme:            string(s.themeChoice),
+		DarkTheme:        string(s.darkChoice),
+		FollowSystem:     &s.followSystem,
+		SidebarCollapsed: s.sidebarCollapsed,
+	}
+	if s.lang != "" && s.lang != langEN {
+		cfg.Language = string(s.lang)
 	}
 	if len(s.expanded) > 0 {
 		names := make([]string, 0, len(s.expanded))
@@ -165,21 +159,11 @@ func (s *State) settings() store.Config {
 		sort.Strings(names)
 		cfg.ExpandedGroups = names
 	}
-	if len(s.pins) > 0 {
-		pins := make(map[string][]store.Pin, len(s.pins))
-		for ctx, list := range s.pins {
-			if len(list) == 0 {
-				continue
-			}
-			out := make([]store.Pin, 0, len(list))
-			for _, pin := range list {
-				out = append(out, store.Pin{Kind: pin.Kind, Namespace: pin.Namespace})
-			}
-			pins[ctx] = out
-		}
-		if len(pins) > 0 {
-			cfg.Pins = pins
-		}
+	if len(s.hotbar) > 0 {
+		cfg.HotbarClusters = append([]string(nil), s.hotbar...)
+	}
+	if len(s.savedForwards) > 0 {
+		cfg.PortForwards = append([]store.SavedForward(nil), s.savedForwards...)
 	}
 	if len(s.savedNS) > 0 {
 		cfg.Namespaces = maps.Clone(s.savedNS)

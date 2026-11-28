@@ -42,11 +42,72 @@ func (s *State) openView(kind, nsValue string) {
 	if !s.mayLeaveView() {
 		return
 	}
+	prevKind, prevNS := s.kind, s.nsValue
 	v := newView(kind)
 	v.nsValue, v.nsApplied = nsValue, nsValue
 	s.views = append(s.views, v)
 	s.showView(len(s.views) - 1)
+	s.recordNav(prevKind, prevNS)
 	s.status = "opened " + s.tabLabel(v)
+}
+
+const maxNavHistory = 50
+
+func (s *State) recordNav(prevKind, prevNS string) {
+	if s.navigating || prevKind == "" || (prevKind == s.kind && prevNS == s.nsValue) {
+		return
+	}
+	entry := navEntry{kind: prevKind, nsValue: prevNS}
+	if n := len(s.navBack); n > 0 && s.navBack[n-1] == entry {
+		return
+	}
+	s.navBack = append(s.navBack, entry)
+	if len(s.navBack) > maxNavHistory {
+		s.navBack = append([]navEntry(nil), s.navBack[len(s.navBack)-maxNavHistory:]...)
+	}
+	s.navForward = nil
+}
+
+func (s *State) canGoBack() bool {
+	return len(s.navBack) > 0
+}
+
+func (s *State) canGoForward() bool {
+	return len(s.navForward) > 0
+}
+
+func (s *State) goBack() {
+	if len(s.navBack) == 0 || !s.mayLeaveView() {
+		return
+	}
+	target := s.navBack[len(s.navBack)-1]
+	s.navBack = s.navBack[:len(s.navBack)-1]
+	if s.kind != "" {
+		s.navForward = append(s.navForward, navEntry{kind: s.kind, nsValue: s.nsValue})
+	}
+	s.navigating = true
+	s.openView(target.kind, target.nsValue)
+	s.navigating = false
+}
+
+func (s *State) goForward() {
+	if len(s.navForward) == 0 || !s.mayLeaveView() {
+		return
+	}
+	target := s.navForward[len(s.navForward)-1]
+	s.navForward = s.navForward[:len(s.navForward)-1]
+	if s.kind != "" {
+		s.navBack = append(s.navBack, navEntry{kind: s.kind, nsValue: s.nsValue})
+	}
+	s.navigating = true
+	s.openView(target.kind, target.nsValue)
+	s.navigating = false
+}
+
+func (s *State) toggleSidebar() {
+	s.sidebarCollapsed = !s.sidebarCollapsed
+	s.persist()
+	s.requestFrame()
 }
 
 // findTab is the index of the tab showing kind in nsValue, -1 when none is.
@@ -68,7 +129,9 @@ func (s *State) selectView(i int) {
 	if !s.mayLeaveView() {
 		return
 	}
+	prevKind, prevNS := s.kind, s.nsValue
 	s.showView(i)
+	s.recordNav(prevKind, prevNS)
 }
 
 // showTab makes tab i the one the window shows. It asks nothing: its callers
@@ -131,7 +194,7 @@ func (s *State) closeView(i int) {
 // user is confirming, checking or writing belongs to the tab it began in, so the
 // window stays there until it is done.
 func (s *State) mayLeaveView() bool {
-	if s.modalOpen || s.creating || s.editing || s.diffOpen || s.applyBusy || s.upgradeOpen || s.historyOpen {
+	if s.modalOpen || s.editing || s.diffOpen || s.applyBusy || s.upgradeOpen || s.historyOpen {
 		s.status = "finish the change this tab shows first"
 		return false
 	}
@@ -145,13 +208,16 @@ func (s *State) pointWatch() {
 	s.nsApplied = s.nsValue
 	s.nsMultiApplied = s.nsMultiVer
 	s.ns = s.effectiveWatchNamespace()
-	// A Helm tab reads its releases through helm rather than watching the
-	// cluster, so the watch of the tab left behind stays where it was, warm.
+	// Helm Releases and Charts read via helm CLI rather than watching the cluster.
 	if s.kind == kindHelm {
 		s.loadHelm(false)
 		return
 	}
-	if s.kind == kindClusterOverview || s.kind == kindClusterMetrics {
+	if s.kind == kindHelmCharts {
+		s.loadRepos(false)
+		return
+	}
+	if isNonWatchKind(s.kind) {
 		return
 	}
 	if s.src == nil {
@@ -186,7 +252,11 @@ func (s *State) tabLabel(v *viewState) string {
 	if kind, ok := s.kindInfo(v.kind); ok && kind.ClusterScoped {
 		return v.kind + " · cluster"
 	}
-	return v.kind + " · " + pinNamespaceLabel(watchedNamespace(v.nsValue))
+	ns := watchedNamespace(v.nsValue)
+	if ns == "" {
+		ns = "all namespaces"
+	}
+	return v.kind + " · " + ns
 }
 
 // tabSummary tells what a tab holds, for its tooltip: how many objects it shows
@@ -197,12 +267,6 @@ func tabSummary(v *viewState) string {
 	}
 	return strconv.Itoa(len(v.shown)) + " of " + strconv.Itoa(len(v.rows)) + " shown"
 }
-
-// pinDrag and tabDragIndex are what the window's own drags carry: a pin dragged
-// over the hotbar, and a tab dragged over a strip. Each has its own type, so
-// the engine matches a drop to a source by the value it carries: a tab dragged
-// over the sidebar is never taken for a pin.
-type pinDrag int
 
 // tabDragIndex is a tab being dragged: the pane it belongs to, and its place in
 // that pane's strip. The pane travels with the index because a tab may be let go

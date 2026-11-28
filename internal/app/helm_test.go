@@ -408,7 +408,7 @@ func TestHelmTabListsTheReleases(t *testing.T) {
 	if got := fake.listedNamespaces(); len(got) != 1 || got[0] != "" {
 		t.Errorf("helm was asked for namespaces %q, want every namespace once", got)
 	}
-	if got, want := s.tabLabel(s.viewState), "Helm · all namespaces"; got != want {
+	if got, want := s.tabLabel(s.viewState), "Releases · all namespaces"; got != want {
 		t.Errorf("tab label = %q, want %q", got, want)
 	}
 	// The releases are not the watch's rows: a frame must not write another

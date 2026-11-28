@@ -30,15 +30,6 @@ func TestArrangedWindowShot(t *testing.T) {
 	s.Start()
 	waitForPods(t, s, 5)
 
-	// Three pins, then the order a person dragged them into: the one pinned
-	// first goes last, the last one first.
-	s.nsValue = "kube-system"
-	s.flush()
-	s.pinCurrent()
-	s.nsValue = "default"
-	s.flush()
-	s.pinCurrent()
-	s.dragPinTo(2, 0)
 	// The tabs: services opened last, then dragged to the front, and the pods
 	// tab comes forward so the rows show under the arranged strip.
 	s.nsValue = allNamespaces
@@ -48,7 +39,7 @@ func TestArrangedWindowShot(t *testing.T) {
 	s.moveTab(2, 0)
 	s.selectView(1)
 	waitForPods(t, s, 5)
-	s.status = "moved the pins and the tabs by dragging them"
+	s.status = "moved the tabs by dragging them"
 
 	frame := ui.Render(s.View, 1440, 900, 1)
 	if err := os.MkdirAll(filepath.Dir(out), 0o755); err != nil {

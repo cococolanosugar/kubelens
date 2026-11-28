@@ -30,6 +30,7 @@ func (s *State) View(c *ui.Context) {
 	}
 	defer s.recoverFrame()
 	s.flush()
+	s.syncNoticeHistory()
 	// What a context menu chose runs here, between the frame that built the menu
 	// and the one this is: a menu item that closed a tab or opened a dialog asks
 	// for this frame rather than moving what the last one walked.
@@ -55,7 +56,7 @@ func (s *State) View(c *ui.Context) {
 		// The sidebar and the table, which the dock takes the bottom of; the
 		// dock alone while it takes the window.
 		body := func() {
-			ui.Row(c).Fill().Children(func() {
+			ui.Row(c).FillWidth().Grow(1).Children(func() {
 				s.sidebar(c)
 				ui.Box(c).Width(1).FillHeight().Background(t.Border)
 				if s.split {
@@ -85,6 +86,8 @@ func (s *State) View(c *ui.Context) {
 				SplitReset(67)
 		default:
 			body()
+			ui.Divider(c)
+			s.dockCollapsedTray(c)
 		}
 		ui.Divider(c)
 		s.statusBar(c)
@@ -97,29 +100,118 @@ func (s *State) View(c *ui.Context) {
 	s.dialogs(c)
 }
 
-// titleBar is the top row: the app name, the cluster it shows and a shortcut
-// hint.
+// titleBar is the top row: the app mark/name on the left and quick actions
+// (command palette hint, Settings) on the right.
 func (s *State) titleBar(c *ui.Context) {
 	t := c.Theme()
-	ui.Row(c).Padding(10, 16).Gap(10).AlignItems(ui.Center).Background(t.Surface).Children(func() {
+	ui.Row(c).Padding(8, 14).Gap(8).AlignItems(ui.Center).Background(t.Surface).Children(func() {
 		// The mark: a small rounded square of the accent, so the window has a
 		// face rather than a line of text.
 		ui.Box(c).Size(14, 14).Radius(4).Background(t.Accent)
 		ui.Text(c, "Kubelens").Bold().FontSize(14)
-		ui.Text(c, "·").FontSize(12).TextColor(t.Border)
-		// The context is where the keyboard's work happens: it sits with the
-		// name, muted, and the server follows it only once one answers.
-		ui.Text(c, s.clusterName()).FontSize(12).TextColor(t.Text).SingleLine()
-		if server := s.clusterServer(); server != "" {
-			ui.Text(c, server).FontSize(11).TextColor(t.TextMuted).SingleLine()
+		ui.Box(c).Width(6)
+		if s.iconControlButton(c, iconClusters, "Clusters catalog", s.tr("Manage clusters & kubeconfigs…"), true, s.clustersOpen) {
+			s.openClusters()
+		}
+		if s.iconControlButton(c, iconSidebar, "Toggle sidebar", s.tr("Toggle sidebar")+" (Ctrl+B)", true, s.sidebarCollapsed) {
+			s.toggleSidebar()
+		}
+		if s.iconControlButton(c, iconBack, "Go back", s.tr("Go back")+" (Alt+Left)", s.canGoBack(), false) {
+			s.goBack()
+		}
+		if s.iconControlButton(c, iconForward, "Go forward", s.tr("Go forward")+" (Alt+Right)", s.canGoForward(), false) {
+			s.goForward()
 		}
 		ui.Spacer(c)
-		ui.Text(c, "Ctrl+K").FontSize(10).TextColor(t.TextMuted).Padding(0, 6)
-		if ui.Button(c, "Settings").Tooltip("Where the metrics read from, where this window keeps its state, and the keys (Ctrl+,)").
+		paletteBtn := ui.Row(c).Width(240).Padding(4, 10).Gap(6).Radius(6).
+			Border(1, t.Border).Background(t.Background).AlignItems(ui.Center).
+			Label("Quick jump").
+			Tooltip(s.tr("Search or run…") + " (Ctrl+K)").
+			Children(func() {
+				ui.Icon(c, iconSearch).Size(12, 12).TextColor(t.TextMuted)
+				ui.Text(c, s.tr("Search or run…")).FontSize(11.5).TextColor(t.TextMuted).Grow(1).SingleLine()
+				ui.Text(c, "Ctrl+K").FontSize(10).TextColor(t.TextMuted)
+			})
+		if paletteBtn.Clicked() {
+			s.openPalette()
+		}
+		ui.Spacer(c)
+		ui.MenuButton(c, languageShortLabel(s.currentLang()), func(m *ui.Menu) {
+			s.languageMenu(m)
+		}).Tooltip("Language: English / 简体中文 / 繁體中文")
+		bellBtn := ui.Row(c).Width(26).Height(26).Radius(5).AlignItems(ui.Center).Justify(ui.Center).
+			Border(1, t.Border).Background(t.Background).Label("Notifications").
+			Tooltip(s.tr("Notifications")).
+			Children(func() {
+				ui.Icon(c, iconBell).Size(13, 13).TextColor(t.Text)
+				if s.unreadNotices > 0 {
+					ui.Box(c).Size(6, 6).Radius(3).Background(t.Accent)
+				}
+			})
+		if bellBtn.Clicked() {
+			s.noticesOpen = !s.noticesOpen
+			s.unreadNotices = 0
+		}
+		if ui.Button(c, s.tr("Settings")).Tooltip("Where the metrics read from, where this window keeps its state, and the keys (Ctrl+,)").
 			Clicked() {
 			s.openSettings()
 		}
 	})
+}
+
+const maxNotices = 50
+
+func (s *State) syncNoticeHistory() {
+	if s.status != "" && s.status != s.lastNoticedStatus {
+		s.lastNoticedStatus = s.status
+		level := "info"
+		lower := strings.ToLower(s.status)
+		if strings.Contains(lower, "fail") || strings.Contains(lower, "error") || strings.Contains(lower, "refused") {
+			level = "error"
+		} else if strings.Contains(lower, "warn") || strings.Contains(lower, "cannot") {
+			level = "warn"
+		}
+		s.pushNotice(level, s.status)
+	}
+	if s.connErr != "" && s.connErr != s.lastNoticedConnErr {
+		s.lastNoticedConnErr = s.connErr
+		s.pushNotice("error", s.connErr)
+	}
+}
+
+func (s *State) pushNotice(level, text string) {
+	if text == "" {
+		return
+	}
+	if len(s.notices) > 0 && s.notices[0].text == text && s.notices[0].level == level {
+		return
+	}
+	s.notices = append([]noticeItem{{at: time.Now(), level: level, text: text}}, s.notices...)
+	if len(s.notices) > maxNotices {
+		s.notices = s.notices[:maxNotices]
+	}
+	if !s.noticesOpen {
+		s.unreadNotices++
+	}
+}
+
+func (s *State) iconControlButton(c *ui.Context, icon *ui.SVG, label, tip string, enabled, active bool) bool {
+	t := c.Theme()
+	bg := t.Background
+	iconColor := t.Text
+	if active {
+		bg = selectedSurface(t)
+		iconColor = t.Accent
+	}
+	if !enabled {
+		iconColor = t.TextMuted.Alpha(0.35)
+	}
+	btn := ui.Row(c).Width(26).Height(26).Radius(5).AlignItems(ui.Center).Justify(ui.Center).
+		Border(1, t.Border).Background(bg).Label(label).Tooltip(tip).
+		Children(func() {
+			ui.Icon(c, icon).Size(13, 13).TextColor(iconColor)
+		})
+	return enabled && btn.Clicked()
 }
 
 // clusterName is the active context alone, for the title bar's own line.
@@ -160,40 +252,162 @@ func (s *State) clusterLine() string {
 	return s.active
 }
 
-// sidebar lists the kubeconfig contexts and the kinds the window can show.
-// sidebarWidth is the room the catalog keeps down the left edge. A split pane
-// measures itself against what is left of the window (noteTableWidth).
-const sidebarWidth float32 = 240
+// sidebarWidth is the combined width of the leftmost Cluster Hotbar rail,
+// its divider, and the Catalog sidebar. A split pane measures itself against what
+// is left of the window (noteTableWidth).
+const sidebarWidth float32 = hotbarRailWidth + 1 + catalogWidth
+
+func (s *State) activeSidebarWidth() float32 {
+	if s.sidebarCollapsed {
+		return hotbarRailWidth
+	}
+	return sidebarWidth
+}
 
 func (s *State) sidebar(c *ui.Context) {
 	t := c.Theme()
-	ui.Column(c).Width(sidebarWidth).Shrink(0).FillHeight().Background(t.Surface).Children(func() {
-		s.clustersSidebar(c)
-		ui.Divider(c)
-		// The catalog scrolls: a cluster that installs a few operators adds a
-		// heading and several kinds for each, and the hotbar under it has to
-		// stay reachable.
-		ui.Scroll(c).Grow(1).Children(func() {
-			s.catalog(c)
+	ui.Row(c).Width(s.activeSidebarWidth()).Shrink(0).FillHeight().Children(func() {
+		s.hotbarRail(c)
+		if s.sidebarCollapsed {
+			return
+		}
+		ui.Box(c).Width(1).FillHeight().Background(t.Border)
+		ui.Column(c).Width(catalogWidth).Shrink(0).FillHeight().Background(t.Surface).Children(func() {
+			s.clustersSidebar(c)
+			ui.Divider(c)
+			// The catalog scrolls: a cluster that installs a few operators adds
+			// headings and kinds for each while keeping the top cluster header
+			// pinned in view.
+			ui.Scroll(c).Grow(1).Children(func() {
+				s.catalog(c)
+			})
 		})
-		ui.Divider(c)
-		s.hotbar(c)
 	})
 }
 
-// catalog lists the kinds the window browses, under headings that fold: the
-// window opens with every group folded, so the sidebar is a list of groups
-// rather than of every kind a cluster with a few operators has. A heading a
-// person opened stays open across runs (settings.go), and one left folded
-// still says which of its kinds the window shows.
+// catalog lists the cluster navigation items in Lens 2024 order: direct
+// top-level items (Overview, Cluster metrics, Nodes at top; Namespaces, Events
+// below Storage), collapsible sections (Workloads, Config, Network, Storage,
+// Helm, Access Control), and discovered CRD API groups under Custom Resources.
 func (s *State) catalog(c *ui.Context) {
 	t := c.Theme()
+	q := strings.ToLower(strings.TrimSpace(s.catalogQuery))
+	if q != "" {
+		s.filteredCatalog(c, q)
+		return
+	}
+	focusGroup := 0
+	for i := range s.groups {
+		for _, k := range s.groups[i].kinds {
+			if k.Name == s.kind {
+				focusGroup = i
+				break
+			}
+		}
+	}
+	var dynamicIndices []int
+	for i := range s.groups {
+		if s.groups[i].dynamic {
+			dynamicIndices = append(dynamicIndices, i)
+			continue
+		}
+		s.renderCatalogGroup(c, i, focusGroup, 12)
+	}
+	if len(dynamicIndices) == 0 {
+		return
+	}
+	open := s.groupOpen("Custom Resources") || s.catalogWalk
+	title := "CUSTOM RESOURCES"
+	header := ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(6).
+		Padding(9, 12, 3, 12).
+		Label(title).
+		OnClick(func() { s.toggleGroup("Custom Resources") })
+	header.Children(func() {
+		chevron := "▶"
+		if open {
+			chevron = "▼"
+		}
+		ui.Text(c, chevron).FontSize(8).TextColor(t.TextMuted)
+		ui.Icon(c, catalogGroupIcon("Custom Resources")).Size(13, 13).TextColor(t.TextMuted)
+		ui.Text(c, s.trGroup(title)).FontSize(10).Bold().LetterSpacing(0.9).TextColor(t.TextMuted)
+	})
+	if !open {
+		return
+	}
+	for _, i := range dynamicIndices {
+		s.renderCatalogGroup(c, i, focusGroup, 20)
+	}
+}
+
+func (s *State) filteredCatalog(c *ui.Context, q string) {
+	t := c.Theme()
+	shown := 0
 	for i := range s.groups {
 		group := &s.groups[i]
+		groupMatch := !group.direct && strings.Contains(strings.ToLower(group.name), q)
+		var matched []int
+		for j, k := range group.kinds {
+			if groupMatch || strings.Contains(strings.ToLower(k.DisplayName()), q) ||
+				strings.Contains(strings.ToLower(k.Name), q) {
+				matched = append(matched, j)
+			}
+		}
+		if len(matched) == 0 {
+			continue
+		}
+		shown++
+		if !group.direct {
+			title := strings.ToUpper(group.name)
+			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(6).Padding(9, 12, 3, 12).Children(func() {
+				ui.Text(c, "▼").FontSize(8).TextColor(t.TextMuted)
+				ui.Icon(c, catalogGroupIcon(group.name)).Size(13, 13).TextColor(t.TextMuted)
+				ui.Text(c, s.trGroup(title)).FontSize(10).Bold().LetterSpacing(0.9).TextColor(t.TextMuted)
+			})
+		}
+		for _, j := range matched {
+			kind := group.kinds[j]
+			pad := float32(12)
+			if !group.direct {
+				pad = 22
+			}
+			chosen := kind.Name == s.kind
+			row := ui.Row(c).FillWidth().Height(t.Space(8)).AlignItems(ui.Center)
+			if chosen {
+				row = row.Background(selectedSurface(t))
+			}
+			row.Children(func() {
+				if chosen {
+					ui.Box(c).Width(2).FillHeight().Background(t.Accent)
+				}
+				if icon := catalogKindIcon(kind); icon != nil {
+					ui.Box(c).Padding(0, 0, 0, pad).Children(func() {
+						ui.Icon(c, icon).Size(14, 14).TextColor(t.TextMuted)
+					})
+					pad = 8
+				}
+				text := ui.Text(c, s.trKind(kind.DisplayName())).FontSize(13).Padding(0, 12, 0, pad).SingleLine()
+				if chosen {
+					text.Bold().TextColor(t.Accent)
+				}
+			})
+			if row.Clicked() {
+				s.openView(kind.Name, s.nsValue)
+			}
+		}
+	}
+	if shown == 0 {
+		ui.Text(c, s.tr("No matching resources")).FontSize(11.5).TextColor(t.TextMuted).Padding(12, 14)
+	}
+}
+
+func (s *State) renderCatalogGroup(c *ui.Context, i, focusGroup int, indent float32) {
+	t := c.Theme()
+	group := &s.groups[i]
+	if !group.direct {
 		open := s.groupOpen(group.name) || s.catalogWalk
 		title := strings.ToUpper(group.name)
 		header := ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(6).
-			Padding(9, 12, 3, 12).
+			Padding(9, 12, 3, indent).
 			Label(title).
 			OnClick(func() { s.toggleGroup(group.name) })
 		header.Children(func() {
@@ -202,33 +416,31 @@ func (s *State) catalog(c *ui.Context) {
 				chevron = "▼"
 			}
 			ui.Text(c, chevron).FontSize(8).TextColor(t.TextMuted)
-			shown := title
-			// A folded group names the kind the window shows, so a way to a
-			// kind from the hotbar, the palette or a tab never leaves the
-			// sidebar silent about where the person is.
-			if !open && groupHolds(group, s.kind) {
-				shown += " · " + s.kind
-			}
-			ui.Text(c, shown).FontSize(10).Bold().LetterSpacing(0.9).TextColor(t.TextMuted)
+			ui.Icon(c, catalogGroupIcon(group.name)).Size(13, 13).TextColor(t.TextMuted)
+			ui.Text(c, s.trGroup(title)).FontSize(10).Bold().LetterSpacing(0.9).TextColor(t.TextMuted)
 		})
 		if !open {
-			continue
+			return
 		}
-		list := ui.List(c, &group.list, len(group.kinds), func(j int) { s.kindRow(c, group, j) })
-		if i == 0 && s.focusCatalog {
-			// Ctrl+T put the keyboard here: an arrow or a click then opens
-			// the kind it lands on in a tab of its own.
-			list.Focus()
-			s.focusCatalog = false
-		}
-		// A click on a row leaves the click to the list, which writes the
-		// choice into idx; the view opens the kind it chose in a tab of its own
-		// here, as the catalog does.
-		if group.idx != group.last {
-			group.last = group.idx
-			s.catalogWalk = false
-			s.openView(group.kinds[group.idx].Name, s.nsValue)
-		}
+	}
+	rowPad := indent
+	if !group.direct {
+		rowPad = indent + 10
+	}
+	list := ui.List(c, &group.list, len(group.kinds), func(j int) { s.kindRow(c, group, j, rowPad) })
+	if i == focusGroup && s.focusCatalog {
+		// Ctrl+T put the keyboard here: an arrow or a click then opens
+		// the kind it lands on in a tab of its own.
+		list.Focus()
+		s.focusCatalog = false
+	}
+	// A click on a row leaves the click to the list, which writes the
+	// choice into idx; the view opens the kind it chose in a tab of its own
+	// here, as the catalog does.
+	if group.idx != group.last {
+		group.last = group.idx
+		s.catalogWalk = false
+		s.openView(group.kinds[group.idx].Name, s.nsValue)
 	}
 }
 
@@ -247,25 +459,15 @@ func (s *State) toggleGroup(name string) {
 	s.persist()
 }
 
-// groupHolds reports whether a group lists a kind, by its plural name.
-func groupHolds(group *kindGroup, kind string) bool {
-	for _, k := range group.kinds {
-		if k.Name == kind {
-			return true
-		}
-	}
-	return false
-}
-
 // kindRow shows one kind of the catalog, the chosen one in a heavier weight.
-func (s *State) kindRow(c *ui.Context, group *kindGroup, j int) {
+func (s *State) kindRow(c *ui.Context, group *kindGroup, j int, leftPad float32) {
 	if j < 0 || j >= len(group.kinds) {
 		return
 	}
 	kind := group.kinds[j]
 	chosen := kind.Name == s.kind
 	t := c.Theme()
-	row := ui.Row(c).FillWidth().AlignItems(ui.Center)
+	row := ui.Row(c).FillWidth().Height(t.Space(8)).AlignItems(ui.Center)
 	if chosen {
 		row = row.Background(selectedSurface(t))
 	}
@@ -273,86 +475,24 @@ func (s *State) kindRow(c *ui.Context, group *kindGroup, j int) {
 		if chosen {
 			ui.Box(c).Width(2).FillHeight().Background(t.Accent)
 		}
-		text := ui.Text(c, kind.Name).FontSize(13).Padding(5, 22).SingleLine()
+		pad := leftPad
+		if icon := catalogKindIcon(kind); icon != nil {
+			iconColor := t.TextMuted
+			if chosen {
+				iconColor = t.Accent
+			}
+			ui.Box(c).Padding(0, 0, 0, leftPad).Children(func() {
+				ui.Icon(c, icon).Size(14, 14).TextColor(iconColor)
+			})
+			pad = 8
+		}
+		text := ui.Text(c, s.trKind(kind.DisplayName())).FontSize(13).Padding(0, 12, 0, pad).SingleLine()
 		if chosen {
 			text.Bold().TextColor(t.Accent)
 		}
-		// The kind's own menu: opening it, and pinning it to the hotbar in the
-		// namespace the filter shows.
+		// The kind's own menu: opening it in a tab.
 		text.ContextMenu(func(m *ui.Menu) { s.kindMenu(m, group, j) })
 	})
-}
-
-// hotbar is the list of pinned shortcuts under the kinds: a kind in a
-// namespace, which the filter follows. The plus pins the namespace the filter
-// shows now.
-func (s *State) hotbar(c *ui.Context) {
-	t := c.Theme()
-	ui.Row(c).Padding(10, 14, 4, 8).Gap(6).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, "HOTBAR").FontSize(10).Bold().TextColor(t.TextMuted).Grow(1)
-		if ui.Button(c, "+").Width(22).Tooltip("Pin the namespace shown now").Clicked() {
-			s.pinCurrent()
-		}
-	})
-	pins := s.currentPins()
-	if len(pins) == 0 {
-		ui.Text(c, "Nothing pinned yet").FontSize(11).TextColor(t.TextMuted.Alpha(0.7)).Padding(2, 14)
-		return
-	}
-	// The pins are rows of their own rather than a list's: a list takes the
-	// press for its rows and a row of a list cannot start a drag, and dragging
-	// a pin over another is how the hotbar is arranged. They are few, so the
-	// keyboard walks the catalog, and Alt and the arrows move a pin.
-	ui.Column(c).Gap(0).Children(func() {
-		for i := range pins {
-			s.pinRow(c, i)
-		}
-	})
-	// The room under the last pin takes a pin dragged past every one of them:
-	// dragging a pin to the bottom of the hotbar moves it last.
-	tail := ui.Row(c).Height(8).FillWidth().Tooltip("Drag a pin here to move it last")
-	if _, ok := ui.DragOver[pinDrag](tail); ok {
-		tail.DrawOver(func(p *ui.Painter, r ui.Rect) {
-			p.Fill(ui.Rect{X: r.X, Y: r.Y, W: r.W, H: 2}, t.Accent, 1)
-		})
-	}
-	if from, ok := ui.Drop[pinDrag](tail); ok {
-		s.dragPinTo(int(from), len(pins))
-	}
-}
-
-// pinRow shows one pin: its color, its kind, its namespace and a way to drop
-// it. The row reports its click with RowClicked; the ✕ takes its own.
-func (s *State) pinRow(c *ui.Context, i int) {
-	t := c.Theme()
-	pins := s.currentPins()
-	if i < 0 || i >= len(pins) {
-		return
-	}
-	pin := pins[i]
-	row := ui.Row(c).Gap(8).AlignItems(ui.Center).Padding(4, 14).Children(func() {
-		ui.Box(c).Width(3).Height(14).Radius(2).Background(pinColor(t, i))
-		ui.Text(c, pin.Kind).FontSize(12).SingleLine()
-		ui.Text(c, pinNamespaceLabel(pin.Namespace)).FontSize(11).TextColor(t.TextMuted).SingleLine().Grow(1)
-		if ui.Text(c, "×").FontSize(11).TextColor(t.TextMuted.Alpha(0.6)).
-			Tooltip("Unpin").Clicked() {
-			s.removePin(i)
-		}
-	})
-	if row.RowClicked() {
-		s.applyPin(i)
-	}
-	// A pin is dragged over another to move it: it lands where it is let go.
-	// Over a pin it goes before that one; below the last one, it goes last.
-	if from, ok := ui.DragOver[pinDrag](row); ok && int(from) != i && int(from) != i+1 {
-		row.DrawOver(func(p *ui.Painter, r ui.Rect) {
-			p.Fill(ui.Rect{X: r.X, Y: r.Y, W: r.W, H: 2}, t.Accent, 1)
-		})
-	}
-	if from, ok := ui.Drop[pinDrag](row); ok {
-		s.dragPinTo(int(from), i)
-	}
-	row.Drag(pinDrag(i))
 }
 
 // main is the tab strip over the filter bar and the body of the chosen kind. The
@@ -361,10 +501,20 @@ func (s *State) main(c *ui.Context) {
 	ui.Column(c).Grow(1).FillHeight().Children(func() {
 		s.viewTabBar(c)
 		ui.Divider(c)
-		s.filterBar(c)
-		ui.Divider(c)
+		if !s.hidesFilterBar() {
+			s.filterBar(c)
+			ui.Divider(c)
+		}
 		s.body(c)
 	})
+}
+
+func (s *State) hidesFilterBar() bool {
+	switch s.kind {
+	case kindClusterOverview, kindWorkloadsOverview, kindClusterMetrics, kindHelmCharts, kindPortForwards:
+		return true
+	}
+	return false
 }
 
 // filterBar is the namespace choice, the name filter and the count.
@@ -372,9 +522,31 @@ func (s *State) filterBar(c *ui.Context) {
 	t := c.Theme()
 	if s.kind == kindClusterOverview {
 		ui.Row(c).Padding(8, 12).Gap(10).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, "cluster-wide").FontSize(12).TextColor(t.TextMuted)
+			ui.Text(c, s.tr("cluster-wide")).FontSize(12).TextColor(t.TextMuted)
 			ui.Spacer(c)
-			ui.Text(c, "live summary from cluster watches").FontSize(11).TextColor(t.TextMuted)
+			ui.Text(c, s.tr("live summary from cluster watches")).FontSize(11).TextColor(t.TextMuted)
+		})
+		return
+	}
+	if s.kind == kindWorkloadsOverview {
+		ui.Row(c).Padding(8, 12).Gap(10).AlignItems(ui.Center).Children(func() {
+			if s.phase == phaseLive && len(s.nsOptions) > 1 {
+				ui.MenuButton(c, s.namespaceDropdownLabel(), func(m *ui.Menu) {
+					s.namespaceMenu(m)
+				}).Width(190).Tooltip(s.namespaceTooltip())
+			} else {
+				ui.Text(c, s.namespaceLabel()).FontSize(12).TextColor(t.TextMuted)
+			}
+			ui.Spacer(c)
+			ui.Text(c, s.tr("workloads status summary")).FontSize(11).TextColor(t.TextMuted)
+		})
+		return
+	}
+	if s.kind == kindHelmCharts {
+		ui.Row(c).Padding(8, 12).Gap(10).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, s.tr("helm repositories")).FontSize(12).TextColor(t.TextMuted)
+			ui.Spacer(c)
+			ui.Text(c, s.tr("search & install charts")).FontSize(11).TextColor(t.TextMuted)
 		})
 		return
 	}
@@ -382,9 +554,9 @@ func (s *State) filterBar(c *ui.Context) {
 		// The cluster page has no rows to filter, no columns to choose and
 		// nothing to create: its bar says what it is and leaves the rest alone.
 		ui.Row(c).Padding(8, 12).Gap(10).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, "cluster-wide").FontSize(12).TextColor(t.TextMuted)
+			ui.Text(c, s.tr("cluster-wide")).FontSize(12).TextColor(t.TextMuted)
 			ui.Spacer(c)
-			ui.Text(c, "the cluster's own numbers, from Prometheus").FontSize(11).TextColor(t.TextMuted)
+			ui.Text(c, s.tr("the cluster's own numbers, from Prometheus")).FontSize(11).TextColor(t.TextMuted)
 		})
 		return
 	}
@@ -397,34 +569,36 @@ func (s *State) filterBar(c *ui.Context) {
 		s.compactFilterBar(c)
 		return
 	}
-	ui.Row(c).Padding(8, 12).Gap(10).AlignItems(ui.Center).Children(func() {
+	ui.Row(c).Padding(8, 12).Gap(8).AlignItems(ui.Center).Children(func() {
+		ui.Text(c, s.trKind(s.kindTitle())).FontSize(14).Bold().SingleLine()
 		switch {
 		case s.clusterScoped():
-			ui.Text(c, "cluster-wide").FontSize(12).TextColor(t.TextMuted)
+			ui.Text(c, "cluster-wide").FontSize(11.5).TextColor(t.TextMuted).
+				Padding(2, 7).Radius(4).Background(subtleSurface(t))
 		case s.phase == phaseLive && len(s.nsOptions) > 1:
 			ui.MenuButton(c, s.namespaceDropdownLabel(), func(m *ui.Menu) {
 				s.namespaceMenu(m)
-			}).Width(190).Tooltip(s.namespaceTooltip())
+			}).Width(170).Tooltip(s.namespaceTooltip())
 		default:
 			ui.Text(c, s.namespaceLabel()).FontSize(12).TextColor(t.TextMuted)
 		}
 		if s.kind == kube.KindEvents && s.phase == phaseLive {
 			// The events page filters by type and reason before it searches:
 			// what just went wrong is a Warning long before it is a name.
-			if ui.Select(c, &s.eventType, eventTypeOptions).Width(120).Label("Type").Changed() {
+			if ui.Select(c, &s.eventType, eventTypeOptions).Width(115).Label("Type").Changed() {
 				s.status = "events: " + strings.ToLower(s.eventType)
 			}
 			if len(s.reasonOptions) > 1 {
-				if ui.Select(c, &s.eventReason, s.reasonOptions).Width(170).Label("Reason").Changed() {
+				if ui.Select(c, &s.eventReason, s.reasonOptions).Width(160).Label("Reason").Changed() {
 					s.status = "events: " + strings.ToLower(s.eventReason)
 				}
 			}
 		} else if s.phase == phaseLive && len(s.statusOptions) > 2 {
-			if ui.Select(c, &s.statusFilter, s.statusOptions).Width(135).Label("Status").Changed() {
+			if ui.Select(c, &s.statusFilter, s.statusOptions).Width(130).Label("Status").Changed() {
 				s.status = "status: " + strings.ToLower(s.statusFilter)
 			}
 		}
-		filter := ui.SearchField(c, &s.query).Width(220).Label("Filter " + strings.ToLower(s.kind)).
+		filter := ui.SearchField(c, &s.query).Width(185).Label("Filter " + strings.ToLower(s.kind)).
 			Tooltip("Filter by name, namespace, status, or labels (e.g. app=web, l:tier=api, s:Running)")
 		if s.focusFilter {
 			// Ctrl+F put the keyboard in the filter of the tab shown.
@@ -439,38 +613,38 @@ func (s *State) filterBar(c *ui.Context) {
 			if s.kind == kindHelm && s.phase == phaseLive && s.helmErr == "" {
 				// helm has no watch: this is how the table learns of a release
 				// changed outside the window.
-				if ui.Button(c, "Refresh").Tooltip("Read the releases with helm again").Clicked() {
+				if ui.Button(c, s.tr("Refresh")).Tooltip("Read the releases with helm again").Clicked() {
 					s.loadHelm(true)
 				}
-				if ui.Button(c, "Install").Tooltip("Install a release from a chart repository").Clicked() {
+				if ui.Button(c, s.tr("Install")).Tooltip("Install a release from a chart repository").Clicked() {
 					s.openInstall()
 				}
-				if ui.Button(c, "Repos").Tooltip("The chart repositories helm knows").Clicked() {
+				if ui.Button(c, s.tr("Repos")).Tooltip("The chart repositories helm knows").Clicked() {
 					s.openRepos()
 				}
 			}
 			s.columnsMenu(c)
 			if s.phase == phaseLive && s.kind != kindHelm {
-				if ui.Button(c, "Create").Tooltip("Make a new object from a template").Clicked() {
+				if s.iconActionButton(c, iconCreate, "Create", "Make a new object from a template") {
 					s.openCreate()
 				}
 			}
 			if s.kind == kube.KindPods && s.phase == phaseLive {
-				if ui.Button(c, "Logs").Tooltip("Read the chosen pod's logs (Ctrl+Shift+L)").Clicked() {
+				if s.iconActionButton(c, iconLogs, "Logs", "Read the chosen pod's logs (Ctrl+Shift+L)") {
 					s.openLogsSelected()
 				}
-				if ui.Button(c, "Terminal").Tooltip("Run a command in the chosen pod").Clicked() {
+				if s.iconActionButton(c, iconTerminal, "Terminal", "Run a command in the chosen pod") {
 					s.openTerminalSelected()
 				}
-				if ui.Button(c, "Attach").Tooltip("Follow the program the chosen pod's container already runs").Clicked() {
+				if s.iconActionButton(c, iconForwardNet, "Attach", "Follow the program the chosen pod's container already runs") {
 					s.openAttachSelected()
 				}
-				if ui.Button(c, "Forward").Tooltip("Forward a port of the chosen pod to this machine").Clicked() {
+				if s.iconActionButton(c, iconForwardNet, "Forward", "Forward a port of the chosen pod to this machine") {
 					s.openForwardSelected()
 				}
 			}
 			if s.kind == kube.KindServices && s.phase == phaseLive {
-				if ui.Button(c, "Forward").Tooltip("Forward a port of the chosen service through one of its pods").Clicked() {
+				if s.iconActionButton(c, iconForwardNet, "Forward", "Forward a port of the chosen service through one of its pods") {
 					s.openForwardSelected()
 				}
 			}
@@ -491,6 +665,19 @@ func (s *State) filterBar(c *ui.Context) {
 	})
 }
 
+func (s *State) iconActionButton(c *ui.Context, icon *ui.SVG, label, tip string) bool {
+	t := c.Theme()
+	text := s.tr(label)
+	btn := ui.Row(c).Height(26).Padding(0, 9).Gap(5).Radius(5).
+		Border(1, t.Border).Background(t.Surface).AlignItems(ui.Center).
+		Label(text).Tooltip(tip).
+		Children(func() {
+			ui.Icon(c, icon).Size(12, 12).TextColor(t.TextMuted)
+			ui.Text(c, text).FontSize(12).SingleLine()
+		})
+	return btn.Clicked()
+}
+
 // filterBarCompactWidth is the widest table that still gets the full filter bar:
 // past it the buttons of the bar would run off the pane.
 const filterBarCompactWidth = 1000
@@ -502,7 +689,7 @@ func (s *State) filterBarNarrow(c *ui.Context) bool {
 	width := s.tableWidth
 	if width <= 0 {
 		w, _ := c.Size()
-		w -= sidebarWidth + 1
+		w -= s.activeSidebarWidth() + 1
 		if s.detailOpen {
 			w -= s.drawer + 1
 		}
@@ -571,13 +758,31 @@ func (s *State) paneMoreMenu(m *ui.Menu) {
 	}
 }
 
+// kindTitle returns the human-readable title of the active resource kind.
+func (s *State) kindTitle() string {
+	if info, ok := s.kindInfo(s.kind); ok {
+		return info.DisplayName()
+	}
+	return s.kind
+}
+
 // columnsMenu lists the kind's columns with a check mark, which hides or shows
 // the column. The name stays: a table of unnamed rows says nothing.
 func (s *State) columnsMenu(c *ui.Context) {
 	if s.phase != phaseLive {
 		return
 	}
-	ui.MenuButton(c, "Columns", func(m *ui.Menu) { s.columnItems(m) })
+	t := c.Theme()
+	label := s.tr("Columns")
+	btn := ui.Row(c).Height(26).Padding(0, 9).Gap(5).Radius(5).
+		Border(1, t.Border).Background(t.Surface).AlignItems(ui.Center).
+		Label(label).Tooltip("Choose visible table columns").
+		Children(func() {
+			ui.Icon(c, iconColumns).Size(12, 12).TextColor(t.TextMuted)
+			ui.Text(c, label).FontSize(12).SingleLine()
+			ui.Text(c, "▾").FontSize(10).TextColor(t.TextMuted)
+		})
+	btn.Menu(func(m *ui.Menu) { s.columnItems(m) })
 }
 
 // columnItems fills a menu with the kind's columns, each a check mark that
@@ -623,8 +828,14 @@ func (s *State) body(c *ui.Context) {
 		// The Helm tab's rows come from helm rather than from a watch, so it
 		// says what helm answered instead of what the watch synced.
 		s.helmBody(c)
+	case s.kind == kindHelmCharts:
+		s.helmChartsBody(c)
 	case s.kind == kindClusterOverview:
 		s.clusterOverviewBody(c)
+	case s.kind == kindWorkloadsOverview:
+		s.workloadsOverviewBody(c)
+	case s.kind == kindPortForwards:
+		s.portForwardsBody(c)
 	case s.kind == kindClusterMetrics:
 		// The cluster page is asked rather than watched: it draws its own
 		// charts instead of a table.
@@ -748,6 +959,26 @@ func (s *State) table(c *ui.Context) {
 // row fills with the accent, and text the table colors itself stays readable
 // there.
 func (s *State) cell(c *ui.Context, row int, key string) {
+	cols := s.tableColumns
+	isLast := len(cols) > 0 && key == cols[len(cols)-1].ID
+	if !isLast {
+		s.cellContent(c, row, key)
+		return
+	}
+	t := c.Theme()
+	ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(4).Children(func() {
+		s.cellContent(c, row, key)
+		ui.Spacer(c)
+		ui.Text(c, "⋯").FontSize(12).TextColor(t.TextMuted).Padding(0, 4).
+			Label("Row actions").Tooltip(s.tr("Row actions")).
+			Menu(func(m *ui.Menu) {
+				s.chooseRow(row)
+				s.rowMenu(m, row)
+			})
+	})
+}
+
+func (s *State) cellContent(c *ui.Context, row int, key string) {
 	value := s.shown[row].Value(key)
 	switch key {
 	case model.KeyStatus:
@@ -773,6 +1004,18 @@ func (s *State) cell(c *ui.Context, row int, key string) {
 			}
 			ui.Text(c, value).FontSize(12).FontWeight(550).SingleLine()
 		})
+	case model.KeyCPU:
+		if u, ok := s.liveUsageForRow(s.shown[row], s.kind); ok {
+			ui.Text(c, formatCPUUsageCompact(u.CPUMillis)).FontSize(12).SingleLine()
+			return
+		}
+		ui.Text(c, "—").FontSize(12).TextColor(c.Theme().TextMuted).SingleLine()
+	case model.KeyMemory:
+		if u, ok := s.liveUsageForRow(s.shown[row], s.kind); ok {
+			ui.Text(c, formatMemUsageCompact(u.MemBytes)).FontSize(12).SingleLine()
+			return
+		}
+		ui.Text(c, "—").FontSize(12).TextColor(c.Theme().TextMuted).SingleLine()
 	default:
 		ui.Text(c, value).FontSize(12).SingleLine()
 	}
@@ -815,24 +1058,21 @@ func (s *State) connectError(c *ui.Context) {
 // statusBar is the thin line at the bottom: connection state and counts.
 func (s *State) statusBar(c *ui.Context) {
 	t := c.Theme()
-	ui.Row(c).Padding(5, 12).Gap(8).AlignItems(ui.Center).Background(t.Surface).Children(func() {
+	ui.Row(c).Padding(4, 12).Gap(8).AlignItems(ui.Center).Background(t.Surface).Children(func() {
 		// The connection state is a badge: a dot and its word on a pill, so that
 		// live, syncing and offline read at a glance along the bottom edge.
 		ui.Row(c).Gap(6).AlignItems(ui.Center).Padding(2, 8).Radius(999).
 			Background(subtleSurface(t)).Children(func() {
 			ui.Text(c, "●").FontSize(7).TextColor(phaseColor(t, s.phase))
-			ui.Text(c, s.phaseName()).FontSize(10).TextColor(t.Text).SingleLine()
+			ui.Text(c, s.tr(s.phaseName())).FontSize(10).TextColor(t.Text).SingleLine()
 		})
-		line := s.contextName() + " · " + s.kind
+		line := s.contextName() + " · " + s.trKind(s.kind)
 		if s.phase == phaseLive {
-			line += fmt.Sprintf(" · %d %s", len(s.rows), strings.ToLower(s.kind))
+			line += fmt.Sprintf(" · %d %s", len(s.rows), strings.ToLower(s.trKind(s.kind)))
 		}
 		ui.Text(c, line).FontSize(11).TextColor(t.TextMuted).SingleLine()
 		ui.Spacer(c)
 		ui.Text(c, s.status).FontSize(11).TextColor(t.TextMuted).SingleLine()
-		if ui.Button(c, "Terminal").Tooltip("Open a local shell in the bottom dock").Clicked() {
-			s.openLocalTerminal()
-		}
 	})
 }
 
@@ -903,16 +1143,16 @@ func (s *State) detailPanel(c *ui.Context) {
 		// The metrics page is the third: the first two keep their places, so a
 		// test and a habit that point at YAML point at the same page. Object
 		// events sit at the end for Kubernetes objects.
-		tabs := []string{"Overview", "YAML"}
+		tabs := []string{s.tr("Overview"), "YAML"}
 		hasMetrics := false
 		if _, _, _, ok := s.metricsFor(); ok {
-			tabs = append(tabs, "Metrics")
+			tabs = append(tabs, s.tr("Metrics"))
 			hasMetrics = true
 		}
 		eventsTab := -1
 		if s.detailAllowsEvents() {
 			eventsTab = len(tabs)
-			tabs = append(tabs, "Events")
+			tabs = append(tabs, s.tr("Events"))
 		}
 		ui.Tabs(c, &s.detailTab, tabs...)
 		ui.Divider(c)
@@ -942,51 +1182,57 @@ func (s *State) overview(c *ui.Context) {
 	ui.Scroll(c).Grow(1).Children(func() {
 		ui.Column(c).Padding(12, 14, 14, 14).Gap(6).Children(func() {
 			fields := append([]model.Label{}, detail.Fields...)
-			fields = append(fields, model.Label{Name: "Created", Value: detail.Created.Format("2006-01-02 15:04:05")})
+			if u, ok := s.liveUsageForRow(model.Row{Namespace: detail.Namespace, Name: detail.Name}, s.kind); ok {
+				fields = append(fields,
+					model.Label{Name: s.tr("Live CPU"), Value: formatCPUUsageCompact(u.CPUMillis)},
+					model.Label{Name: s.tr("Live Memory"), Value: formatMemUsageCompact(u.MemBytes)},
+				)
+			}
+			fields = append(fields, model.Label{Name: s.tr("Created"), Value: detail.Created.Format("2006-01-02 15:04:05")})
 			s.fields(c, fields)
 
 			s.detailNodeCapacity(c, detail)
 
 			if len(detail.Links) > 0 {
-				s.section(c, "RELATED")
+				s.section(c, s.tr("RELATED"))
 				s.detailLinks(c, detail.Links)
 			}
 
 			s.detailRelatedPodsSection(c, detail)
 
 			if len(detail.SecretData) > 0 {
-				s.section(c, "DATA")
+				s.section(c, s.tr("DATA"))
 				s.secretDataCards(c, detail)
 			}
 
 			if len(detail.ConfigData) > 0 {
-				s.section(c, "DATA")
+				s.section(c, s.tr("DATA"))
 				s.configDataCards(c, detail.ConfigData)
 			}
 
 			if len(detail.Ports) > 0 {
-				s.section(c, "PORTS")
+				s.section(c, s.tr("PORTS"))
 				for _, port := range detail.Ports {
 					s.detailPortRow(c, detail, port)
 				}
 			}
 
 			if len(detail.Containers) > 0 {
-				s.section(c, "CONTAINERS")
+				s.section(c, s.tr("CONTAINERS"))
 				for _, container := range detail.Containers {
 					s.containerCard(c, detail.Namespace, container)
 				}
 			}
 
 			if len(detail.Volumes) > 0 {
-				s.section(c, "VOLUMES")
+				s.section(c, s.tr("VOLUMES"))
 				for _, vol := range detail.Volumes {
 					s.detailVolumeRow(c, detail.Namespace, vol)
 				}
 			}
 
 			if len(detail.Conditions) > 0 {
-				s.section(c, "CONDITIONS")
+				s.section(c, s.tr("CONDITIONS"))
 				for _, condition := range detail.Conditions {
 					ui.Row(c).Gap(8).AlignItems(ui.Center).Padding(1, 0).Children(func() {
 						ui.Text(c, "●").FontSize(8).TextColor(conditionColor(t, condition.Status))
@@ -1000,7 +1246,7 @@ func (s *State) overview(c *ui.Context) {
 			}
 
 			if len(detail.Labels) > 0 {
-				s.section(c, "LABELS")
+				s.section(c, s.tr("LABELS"))
 				for _, label := range detail.Labels {
 					ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 						ui.Text(c, label.Name).Font("monospace").FontSize(10.5).TextColor(t.TextMuted).SingleLine()
@@ -1178,12 +1424,6 @@ func (s *State) section(c *ui.Context, title string) {
 	t := c.Theme()
 	ui.Text(c, title).FontSize(10).Bold().LetterSpacing(0.8).TextColor(t.TextMuted).
 		Padding(12, 0, 2, 0)
-}
-
-// pinColor colors a hotbar row from the theme, cycling as pins come.
-func pinColor(t *ui.Theme, i int) ui.Color {
-	palette := []ui.Color{t.Accent, t.Success, t.Warning, t.Danger, t.TextMuted}
-	return palette[i%len(palette)]
 }
 
 // phaseColor colors the connection dot: green while live, amber while it

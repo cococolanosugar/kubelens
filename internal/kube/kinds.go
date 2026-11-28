@@ -25,8 +25,11 @@ import (
 // Kind is one resource kind the window can show: how its watch is built, how a
 // table row reads it, and how the detail panel describes it.
 type Kind struct {
-	// Name is the kind as the sidebar lists it: "Pods", "Deployments".
+	// Name is the unique kind identifier: "Pods", "Deployments", "Workloads overview".
 	Name string
+	// Label optionally overrides Name in the sidebar navigation tree (for example
+	// showing "Overview" inside Workloads while keeping Name globally unique).
+	Label string
 	// KindName is the kind as the API names it: "Pod", "Deployment". An event
 	// names what it is about by this, so its page can open that object.
 	KindName string
@@ -55,59 +58,70 @@ type Kind struct {
 	Columns []Column
 }
 
-// Sidebar headings, in the order the catalog shows them.
+// DisplayName returns the sidebar label for this kind, defaulting to Name.
+func (k Kind) DisplayName() string {
+	if k.Label != "" {
+		return k.Label
+	}
+	return k.Name
+}
+
+// Sidebar headings, in Lens top-to-bottom catalog order.
 const (
+	GroupCluster   = "Cluster"
 	GroupWorkloads = "Workloads"
 	GroupConfig    = "Config"
 	GroupNetwork   = "Network"
 	GroupStorage   = "Storage"
-	GroupAccess    = "Access"
-	GroupCluster   = "Cluster"
+	GroupAccess    = "Access Control"
 )
 
-// Kind names, as the sidebar shows them.
+// Kind names, as the sidebar shows them (aligned with Lens 2024).
 const (
-	KindPods                = "Pods"
-	KindDeployments         = "Deployments"
-	KindStatefulSets        = "StatefulSets"
-	KindDaemonSets          = "DaemonSets"
-	KindReplicaSets         = "ReplicaSets"
-	KindJobs                = "Jobs"
-	KindCronJobs            = "CronJobs"
-	KindConfigMaps          = "ConfigMaps"
-	KindSecrets             = "Secrets"
-	KindHPAs                = "HPAs"
-	KindPDBs                = "PodDisruptionBudgets"
-	KindResourceQuotas      = "ResourceQuotas"
-	KindLimitRanges         = "LimitRanges"
-	KindServices            = "Services"
-	KindIngresses           = "Ingresses"
-	KindEndpoints           = "Endpoints"
-	KindEndpointSlices      = "EndpointSlices"
-	KindNetworkPolicies     = "NetworkPolicies"
-	KindPVCs                = "PersistentVolumeClaims"
-	KindPVs                 = "PersistentVolumes"
-	KindStorageClasses      = "StorageClasses"
-	KindServiceAccounts     = "ServiceAccounts"
-	KindRoles               = "Roles"
-	KindRoleBindings        = "RoleBindings"
-	KindClusterRoles        = "ClusterRoles"
-	KindClusterRoleBindings = "ClusterRoleBindings"
 	KindNodes               = "Nodes"
 	KindNamespaces          = "Namespaces"
 	KindEvents              = "Events"
+	KindPods                = "Pods"
+	KindDeployments         = "Deployments"
+	KindDaemonSets          = "Daemon Sets"
+	KindStatefulSets        = "Stateful Sets"
+	KindReplicaSets         = "Replica Sets"
+	KindJobs                = "Jobs"
+	KindCronJobs            = "Cron Jobs"
+	KindConfigMaps          = "ConfigMaps"
+	KindSecrets             = "Secrets"
+	KindResourceQuotas      = "Resource Quotas"
+	KindLimitRanges         = "Limit Ranges"
+	KindHPAs                = "Horizontal Pod Autoscalers"
+	KindPDBs                = "Pod Disruption Budgets"
+	KindServices            = "Services"
+	KindEndpoints           = "Endpoints"
+	KindEndpointSlices      = "Endpoint Slices"
+	KindIngresses           = "Ingresses"
+	KindNetworkPolicies     = "Network Policies"
+	KindPVCs                = "Persistent Volume Claims"
+	KindPVs                 = "Persistent Volumes"
+	KindStorageClasses      = "Storage Classes"
+	KindServiceAccounts     = "Service Accounts"
+	KindClusterRoles        = "Cluster Roles"
+	KindRoles               = "Roles"
+	KindClusterRoleBindings = "Cluster Role Bindings"
+	KindRoleBindings        = "Role Bindings"
 )
 
-// kinds are every resource kind the window browses, in sidebar order.
+// kinds are every resource kind the window browses, in Lens 2024 sidebar order.
 var kinds = []Kind{
+	{Name: KindNodes, KindName: "Node", Group: GroupCluster, ClusterScoped: true, Object: &corev1.Node{}, Resource: corev1.SchemeGroupVersion.WithResource("nodes"),
+		Watch: watchNodes, Row: nodeRow, Detail: nodeDetail},
+
 	{Name: KindPods, KindName: "Pod", Group: GroupWorkloads, Object: &corev1.Pod{}, Resource: corev1.SchemeGroupVersion.WithResource("pods"),
 		Watch: watchPods, Row: podRow, Detail: podDetail},
 	{Name: KindDeployments, KindName: "Deployment", Group: GroupWorkloads, Object: &appsv1.Deployment{}, Resource: appsv1.SchemeGroupVersion.WithResource("deployments"),
 		Watch: watchDeployments, Row: deploymentRow, Detail: deploymentDetail},
-	{Name: KindStatefulSets, KindName: "StatefulSet", Group: GroupWorkloads, Object: &appsv1.StatefulSet{}, Resource: appsv1.SchemeGroupVersion.WithResource("statefulsets"),
-		Watch: watchStatefulSets, Row: statefulSetRow, Detail: statefulSetDetail},
 	{Name: KindDaemonSets, KindName: "DaemonSet", Group: GroupWorkloads, Object: &appsv1.DaemonSet{}, Resource: appsv1.SchemeGroupVersion.WithResource("daemonsets"),
 		Watch: watchDaemonSets, Row: daemonSetRow, Detail: daemonSetDetail},
+	{Name: KindStatefulSets, KindName: "StatefulSet", Group: GroupWorkloads, Object: &appsv1.StatefulSet{}, Resource: appsv1.SchemeGroupVersion.WithResource("statefulsets"),
+		Watch: watchStatefulSets, Row: statefulSetRow, Detail: statefulSetDetail},
 	{Name: KindReplicaSets, KindName: "ReplicaSet", Group: GroupWorkloads, Object: &appsv1.ReplicaSet{}, Resource: appsv1.SchemeGroupVersion.WithResource("replicasets"),
 		Watch: watchReplicaSets, Row: replicaSetRow, Detail: replicaSetDetail},
 	{Name: KindJobs, KindName: "Job", Group: GroupWorkloads, Object: &batchv1.Job{}, Resource: batchv1.SchemeGroupVersion.WithResource("jobs"),
@@ -119,14 +133,14 @@ var kinds = []Kind{
 		Watch: watchConfigMaps, Row: configMapRow, Detail: configMapDetail},
 	{Name: KindSecrets, KindName: "Secret", Group: GroupConfig, Object: &corev1.Secret{}, Resource: corev1.SchemeGroupVersion.WithResource("secrets"),
 		Watch: watchSecrets, Row: secretRow, Detail: secretDetail},
-	{Name: KindHPAs, KindName: "HorizontalPodAutoscaler", Group: GroupConfig, Object: hpaObject(), Resource: hpaGVR,
-		Watch: watchHPAs, Row: hpaRow, Detail: hpaDetail},
-	{Name: KindPDBs, KindName: "PodDisruptionBudget", Group: GroupConfig, Object: pdbObject(), Resource: pdbGVR,
-		Watch: watchPDBs, Row: pdbRow, Detail: pdbDetail},
 	{Name: KindResourceQuotas, KindName: "ResourceQuota", Group: GroupConfig, Object: &corev1.ResourceQuota{}, Resource: corev1.SchemeGroupVersion.WithResource("resourcequotas"),
 		Watch: watchResourceQuotas, Row: resourceQuotaRow, Detail: resourceQuotaDetail},
 	{Name: KindLimitRanges, KindName: "LimitRange", Group: GroupConfig, Object: &corev1.LimitRange{}, Resource: corev1.SchemeGroupVersion.WithResource("limitranges"),
 		Watch: watchLimitRanges, Row: limitRangeRow, Detail: limitRangeDetail},
+	{Name: KindHPAs, KindName: "HorizontalPodAutoscaler", Group: GroupConfig, Object: hpaObject(), Resource: hpaGVR,
+		Watch: watchHPAs, Row: hpaRow, Detail: hpaDetail},
+	{Name: KindPDBs, KindName: "PodDisruptionBudget", Group: GroupConfig, Object: pdbObject(), Resource: pdbGVR,
+		Watch: watchPDBs, Row: pdbRow, Detail: pdbDetail},
 
 	{Name: KindServices, KindName: "Service", Group: GroupNetwork, Object: &corev1.Service{}, Resource: corev1.SchemeGroupVersion.WithResource("services"),
 		Watch: watchServices, Row: serviceRow, Detail: serviceDetail},
@@ -146,23 +160,21 @@ var kinds = []Kind{
 	{Name: KindStorageClasses, KindName: "StorageClass", Group: GroupStorage, ClusterScoped: true, Object: storageClassObject(), Resource: storageClassGVR,
 		Watch: watchStorageClasses, Row: storageClassRow, Detail: storageClassDetail},
 
-	{Name: KindServiceAccounts, KindName: "ServiceAccount", Group: GroupAccess, Object: &corev1.ServiceAccount{}, Resource: corev1.SchemeGroupVersion.WithResource("serviceaccounts"),
-		Watch: watchServiceAccounts, Row: serviceAccountRow, Detail: serviceAccountDetail},
-	{Name: KindRoles, KindName: "Role", Group: GroupAccess, Object: roleObject(), Resource: roleGVR,
-		Watch: watchRoles, Row: roleRow, Detail: roleDetail},
-	{Name: KindRoleBindings, KindName: "RoleBinding", Group: GroupAccess, Object: roleBindingObject(), Resource: roleBindingGVR,
-		Watch: watchRoleBindings, Row: roleBindingRow, Detail: roleBindingDetail},
-	{Name: KindClusterRoles, KindName: "ClusterRole", Group: GroupAccess, ClusterScoped: true, Object: clusterRoleObject(), Resource: clusterRoleGVR,
-		Watch: watchClusterRoles, Row: clusterRoleRow, Detail: clusterRoleDetail},
-	{Name: KindClusterRoleBindings, KindName: "ClusterRoleBinding", Group: GroupAccess, ClusterScoped: true, Object: clusterRoleBindingObject(), Resource: clusterRoleBindingGVR,
-		Watch: watchClusterRoleBindings, Row: clusterRoleBindingRow, Detail: clusterRoleBindingDetail},
-
-	{Name: KindNodes, KindName: "Node", Group: GroupCluster, ClusterScoped: true, Object: &corev1.Node{}, Resource: corev1.SchemeGroupVersion.WithResource("nodes"),
-		Watch: watchNodes, Row: nodeRow, Detail: nodeDetail},
 	{Name: KindNamespaces, KindName: "Namespace", Group: GroupCluster, ClusterScoped: true, Object: &corev1.Namespace{}, Resource: corev1.SchemeGroupVersion.WithResource("namespaces"),
 		Watch: watchNamespaces, Row: namespaceRow, Detail: namespaceDetail},
 	{Name: KindEvents, KindName: "Event", Group: GroupCluster, Object: &corev1.Event{}, Resource: corev1.SchemeGroupVersion.WithResource("events"),
 		Watch: watchEvents, Row: eventRow, Detail: eventDetail},
+
+	{Name: KindServiceAccounts, KindName: "ServiceAccount", Group: GroupAccess, Object: &corev1.ServiceAccount{}, Resource: corev1.SchemeGroupVersion.WithResource("serviceaccounts"),
+		Watch: watchServiceAccounts, Row: serviceAccountRow, Detail: serviceAccountDetail},
+	{Name: KindClusterRoles, KindName: "ClusterRole", Group: GroupAccess, ClusterScoped: true, Object: clusterRoleObject(), Resource: clusterRoleGVR,
+		Watch: watchClusterRoles, Row: clusterRoleRow, Detail: clusterRoleDetail},
+	{Name: KindRoles, KindName: "Role", Group: GroupAccess, Object: roleObject(), Resource: roleGVR,
+		Watch: watchRoles, Row: roleRow, Detail: roleDetail},
+	{Name: KindClusterRoleBindings, KindName: "ClusterRoleBinding", Group: GroupAccess, ClusterScoped: true, Object: clusterRoleBindingObject(), Resource: clusterRoleBindingGVR,
+		Watch: watchClusterRoleBindings, Row: clusterRoleBindingRow, Detail: clusterRoleBindingDetail},
+	{Name: KindRoleBindings, KindName: "RoleBinding", Group: GroupAccess, Object: roleBindingObject(), Resource: roleBindingGVR,
+		Watch: watchRoleBindings, Row: roleBindingRow, Detail: roleBindingDetail},
 }
 
 // Kinds lists every kind the window browses, in sidebar order.

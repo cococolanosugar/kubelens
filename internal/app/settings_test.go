@@ -33,14 +33,14 @@ func keepSettings(s *State) *[]store.Config {
 	return kept
 }
 
-// The window a person runs twice finds its hotbar, its hidden columns and its
-// namespace where it left them.
+// The window a person runs twice finds its cluster hotbar, its hidden columns
+// and its namespace where it left them.
 func TestHotbarColumnsAndNamespaceSurviveARestart(t *testing.T) {
 	s := settingsState(t)
 	kept := keepSettings(s)
 	s.nsValue = "kube-system"
 	s.watchNamespace(true)
-	s.pinCurrent()
+	s.dragHotbarCluster(1, 0)
 	s.toggleColumn(model.KeyNode)
 
 	if len(*kept) == 0 {
@@ -53,8 +53,8 @@ func TestHotbarColumnsAndNamespaceSurviveARestart(t *testing.T) {
 	if ns := last.Namespaces["prod"]; ns != "kube-system" {
 		t.Errorf("namespace = %q, want kube-system", ns)
 	}
-	if pins := last.Pins["prod"]; len(pins) != 2 || pins[1] != (store.Pin{Kind: kube.KindPods, Namespace: "kube-system"}) {
-		t.Errorf("pins = %+v, want the default and the pinned namespace", pins)
+	if len(last.HotbarClusters) != 2 || last.HotbarClusters[0] != "dev" || last.HotbarClusters[1] != "prod" {
+		t.Errorf("hotbarClusters = %v, want [dev prod]", last.HotbarClusters)
 	}
 	if keys := last.HiddenColumns[kube.KindPods]; len(keys) != 1 || keys[0] != model.KeyNode {
 		t.Errorf("hidden columns = %v, want [node]", keys)
@@ -63,8 +63,8 @@ func TestHotbarColumnsAndNamespaceSurviveARestart(t *testing.T) {
 	// The next run reads that file.
 	next := settingsState(t)
 	next.useSettings(last)
-	if got, want := len(next.currentPins()), 2; got != want {
-		t.Errorf("%d pins after the restart, want %d", got, want)
+	if len(next.hotbar) != 2 || next.hotbar[0] != "dev" || next.hotbar[1] != "prod" {
+		t.Errorf("hotbar %v after the restart, want [dev prod]", next.hotbar)
 	}
 	if !next.hiddenFor(kube.KindPods)[model.KeyNode] {
 		t.Error("the Node column is shown again after the restart")
@@ -126,25 +126,19 @@ func TestLeavingAContextOnEveryNamespaceClearsIt(t *testing.T) {
 	}
 }
 
-// The hotbar of every context is kept, not only the one shown: switching back
-// and forth must not lose the pins of the cluster left behind.
+// The hotbar order is preserved across settings loads, including inactive
+// clusters.
 func TestTheHotbarOfAnotherContextIsKept(t *testing.T) {
 	s := settingsState(t)
 	kept := keepSettings(s)
-	s.useSettings(store.Config{Pins: map[string][]store.Pin{
-		"dev": {{Kind: kube.KindDeployments, Namespace: "zadig"}},
-	}})
+	s.useSettings(store.Config{HotbarClusters: []string{"dev", "prod"}})
 	s.toggleColumn(model.KeyNode)
 	if len(*kept) == 0 {
 		t.Fatal("the window kept nothing")
 	}
 	last := (*kept)[len(*kept)-1]
-	dev := last.Pins["dev"]
-	if len(dev) != 1 || dev[0] != (store.Pin{Kind: kube.KindDeployments, Namespace: "zadig"}) {
-		t.Errorf("dev's pins = %+v, want the one the file had", dev)
-	}
-	if len(last.Pins["prod"]) == 0 {
-		t.Error("prod has no pins, want the default one")
+	if len(last.HotbarClusters) != 2 || last.HotbarClusters[0] != "dev" || last.HotbarClusters[1] != "prod" {
+		t.Errorf("hotbarClusters = %v, want [dev prod]", last.HotbarClusters)
 	}
 }
 
@@ -156,8 +150,8 @@ func TestEmptySettingsLeaveTheDefaults(t *testing.T) {
 	if s.prometheus != "" {
 		t.Errorf("prometheus %q, want none", s.prometheus)
 	}
-	if pins := s.currentPins(); len(pins) != 1 || pins[0].Kind != kube.KindPods {
-		t.Errorf("pins = %+v, want the default one", pins)
+	if len(s.hotbar) != 2 || s.hotbar[0] != "prod" || s.hotbar[1] != "dev" {
+		t.Errorf("hotbar = %v, want [prod dev]", s.hotbar)
 	}
 	s.persist()
 	if len(*kept) != 1 {
@@ -165,17 +159,16 @@ func TestEmptySettingsLeaveTheDefaults(t *testing.T) {
 	}
 }
 
-// A half-written file, or one a person edited, cannot leave a pin with no kind
-// or a column list with no columns: they are dropped as it is read.
+// Unknown or duplicate cluster names in hotbarClusters and empty column lists
+// are dropped when settings are loaded.
 func TestJunkInTheSettingsIsDropped(t *testing.T) {
 	s := settingsState(t)
 	s.useSettings(store.Config{
-		Pins:          map[string][]store.Pin{"prod": {{Namespace: "zadig"}, {Kind: kube.KindPods}}},
-		HiddenColumns: map[string][]string{"Pods": {}},
+		HotbarClusters: []string{"gone-cluster", "dev", "dev"},
+		HiddenColumns:  map[string][]string{"Pods": {}},
 	})
-	pins := s.currentPins()
-	if len(pins) != 1 || pins[0].Kind != kube.KindPods {
-		t.Errorf("pins = %+v, want the one with a kind", pins)
+	if len(s.hotbar) != 1 || s.hotbar[0] != "dev" {
+		t.Errorf("hotbar = %v, want [dev]", s.hotbar)
 	}
 	if s.hiddenFor(kube.KindPods)[model.KeyNode] {
 		t.Error("a column is hidden that the file did not hide")
@@ -188,11 +181,11 @@ func TestAWindowWithoutAStoreKeepsWorking(t *testing.T) {
 	s := settingsState(t)
 	s.nsValue = "zadig"
 	s.watchNamespace(true)
-	s.pinCurrent()
+	s.unpinCluster("dev")
 	s.toggleColumn(model.KeyNode)
 	s.persist()
-	if got := len(s.currentPins()); got != 2 {
-		t.Errorf("%d pins, want 2", got)
+	if len(s.hotbar) != 1 || s.hotbar[0] != "prod" {
+		t.Errorf("hotbar = %v, want [prod]", s.hotbar)
 	}
 	if !s.hiddenFor(kube.KindPods)[model.KeyNode] {
 		t.Error("the column is not hidden in memory")
@@ -247,7 +240,69 @@ func TestTheWindowRemembersThroughItsFile(t *testing.T) {
 	if !second.hiddenFor(kube.KindPods)[model.KeyNode] {
 		t.Error("the Node column is shown again after the restart")
 	}
-	if pins := second.currentPins(); len(pins) != 1 || pins[0].Kind != kube.KindPods {
-		t.Errorf("pins = %+v after the restart, want the default one", pins)
+	if len(second.hotbar) != 2 || second.hotbar[0] != "prod" || second.hotbar[1] != "dev" {
+		t.Errorf("hotbar = %v after the restart, want [prod dev]", second.hotbar)
+	}
+}
+
+func TestLanguagePersistsAcrossRestartAndResetsToEnglish(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("APPDATA", dir)
+	t.Setenv("XDG_CONFIG_HOME", dir)
+
+	s := settingsState(t)
+	s.loadSettings()
+	if s.currentLang() != langEN {
+		t.Fatalf("initial lang = %q, want %q", s.currentLang(), langEN)
+	}
+	s.setLanguage(langZH)
+	s.Close()
+
+	reloaded := settingsState(t)
+	reloaded.loadSettings()
+	if reloaded.currentLang() != langZH {
+		reloaded.Close()
+		t.Fatalf("reloaded lang = %q, want %q", reloaded.currentLang(), langZH)
+	}
+
+	reloaded.setLanguage(langTW)
+	reloaded.Close()
+
+	third := settingsState(t)
+	third.loadSettings()
+	defer third.Close()
+	if third.currentLang() != langTW {
+		t.Fatalf("third lang = %q, want %q", third.currentLang(), langTW)
+	}
+
+	third.resetSettings()
+	if third.currentLang() != langEN {
+		t.Fatalf("after resetSettings lang = %q, want %q", third.currentLang(), langEN)
+	}
+}
+
+func TestSidebarCollapsePersistsAcrossRestartAndResets(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("APPDATA", dir)
+	t.Setenv("XDG_CONFIG_HOME", dir)
+
+	s := settingsState(t)
+	s.loadSettings()
+	if s.sidebarCollapsed {
+		t.Fatal("initial sidebarCollapsed = true, want false")
+	}
+	s.toggleSidebar()
+	s.Close()
+
+	reloaded := settingsState(t)
+	reloaded.loadSettings()
+	defer reloaded.Close()
+	if !reloaded.sidebarCollapsed {
+		t.Fatal("reloaded sidebarCollapsed = false, want true")
+	}
+
+	reloaded.resetSettings()
+	if reloaded.sidebarCollapsed {
+		t.Fatal("after resetSettings sidebarCollapsed = true, want false")
 	}
 }

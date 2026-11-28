@@ -306,8 +306,17 @@ func templateFor(kind string) (createTemplate, bool) {
 	return createTemplate{}, false
 }
 
-// openCreate shows the create dialog on the kind the table shows, when the
-// window can make it.
+// createTab hosts the Create resource YAML editor inside the bottom Dock so
+// users can inspect resource tables and details while composing manifests.
+type createTab struct{}
+
+func (t *createTab) tabLabel() string { return "Create resource" }
+
+func (t *createTab) draw(c *ui.Context, s *State) { s.createDockView(c) }
+
+func (t *createTab) stop() {}
+
+// openCreate opens or focuses the Create resource tab inside the bottom Dock.
 func (s *State) openCreate() {
 	kind := s.kind
 	if _, ok := templateFor(kind); !ok {
@@ -324,6 +333,21 @@ func (s *State) openCreate() {
 	// freshness check and the merge are for edits of an object that is there.
 	s.editBase, s.checkLive = nil, nil
 	s.resetCreateYAML()
+
+	idx := -1
+	for i, tab := range s.tabs {
+		if _, ok := tab.(*createTab); ok {
+			idx = i
+			break
+		}
+	}
+	if idx < 0 {
+		s.tabs = append(s.tabs, &createTab{})
+		idx = len(s.tabs) - 1
+	}
+	s.tab = idx
+	s.dockOpen = true
+	s.status = "create resource in bottom dock"
 }
 
 // resetCreateYAML writes the template for what the form says, replacing what
@@ -350,47 +374,48 @@ func (s *State) resetCreateYAML() {
 	s.createDirty = false
 }
 
-// createDialog is the form: what to make, what to call it and where, over the
-// YAML that will be written.
-func (s *State) createDialog(c *ui.Context) {
+// createDockView draws the template toolbar and full-height YAML editor inside
+// the bottom Dock tab.
+func (s *State) createDockView(c *ui.Context) {
 	t := c.Theme()
-	ui.Text(c, "New "+s.createTitle()).Bold()
 	names := make([]string, 0, len(createTemplates))
 	for _, template := range createTemplates {
 		names = append(names, template.Kind)
 	}
-	ui.Row(c).Gap(10).AlignItems(ui.End).Children(func() {
-		before := s.createKind
-		ui.Select(c, &s.createKind, names).Width(180).Label("Kind")
-		if s.createKind != before {
-			// Another kind is another object: the template follows it.
-			s.resetCreateYAML()
+	ui.Column(c).Fill().Padding(8, 12).Gap(8).Children(func() {
+		ui.Row(c).Gap(8).AlignItems(ui.End).Children(func() {
+			ui.Text(c, "New "+s.createTitle()).FontSize(12.5).Bold().Padding(0, 4, 6, 0)
+			before := s.createKind
+			ui.Select(c, &s.createKind, names).Width(185).Label(s.tr("Select Template"))
+			if s.createKind != before {
+				// Another kind is another object: the template follows it.
+				s.resetCreateYAML()
+			}
+			ui.TextInput(c, &s.createName).Width(170).Label(s.tr("Name")).Placeholder("a name of its own")
+			if !s.createTemplateScoped() {
+				ui.TextInput(c, &s.createNS).Width(140).Label(s.tr("Namespace")).Placeholder("default")
+			}
+			if ui.Button(c, s.tr("Use the form")).Tooltip("Write the template again from these fields").Clicked() {
+				s.resetCreateYAML()
+			}
+			ui.Spacer(c)
+			preview := ui.PrimaryButton(c, s.tr("Preview"))
+			if strings.TrimSpace(s.createName) == "" && !s.createDirty {
+				preview.Disabled(true)
+			}
+			if preview.Tooltip("Check the object with the cluster, then review it").Clicked() {
+				s.previewCreate()
+			}
+			if ui.Button(c, s.tr("Close")).Clicked() {
+				s.closeCreate()
+			}
+		})
+		if s.createErr != "" {
+			ui.Text(c, s.createErr).FontSize(11).TextColor(t.Danger)
 		}
-		ui.TextInput(c, &s.createName).Width(220).Label("Name").Placeholder("a name of its own")
-		if !s.createTemplateScoped() {
-			ui.TextInput(c, &s.createNS).Width(180).Label("Namespace").Placeholder("default")
-		}
-		if ui.Button(c, "Use the form").Tooltip("Write the template again from these fields").Clicked() {
-			s.resetCreateYAML()
-		}
-	})
-	changed := editor.View(c, &s.createEdit).Width(900).Height(380).FillWidth()
-	if changed.Changed() {
-		s.createDirty = true
-	}
-	if s.createErr != "" {
-		ui.Text(c, s.createErr).FontSize(11).TextColor(t.Danger).MaxWidth(900)
-	}
-	ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
-		if ui.Button(c, "Cancel").Clicked() {
-			s.closeCreate()
-		}
-		preview := ui.PrimaryButton(c, "Preview")
-		if strings.TrimSpace(s.createName) == "" && !s.createDirty {
-			preview.Disabled(true)
-		}
-		if preview.Tooltip("Check the object with the cluster, then review it").Clicked() {
-			s.previewCreate()
+		changed := editor.View(c, &s.createEdit).Grow(1).FillWidth()
+		if changed.Changed() {
+			s.createDirty = true
 		}
 	})
 }
@@ -425,9 +450,14 @@ func (s *State) createResource() (schema.GroupVersionResource, bool) {
 	return kube.KindResource(s.createKind)
 }
 
-// closeCreate drops the dialog without writing.
+// closeCreate closes the Create resource dock tab without writing.
 func (s *State) closeCreate() {
 	s.creating, s.createErr = false, ""
+	for i := len(s.tabs) - 1; i >= 0; i-- {
+		if _, ok := s.tabs[i].(*createTab); ok {
+			s.closeTab(i)
+		}
+	}
 }
 
 // previewCreate checks the object the form built, as an edit is checked: the

@@ -158,7 +158,7 @@ func TestDetailsBelongToTheirTab(t *testing.T) {
 func TestATabWaitsForAChangeItStarted(t *testing.T) {
 	s := openKinds(t, kube.KindDeployments)
 	s.selectView(0)
-	s.creating = true
+	s.editing = true
 	s.selectView(1)
 
 	if s.tabIdx != 0 || s.kind != kube.KindPods {

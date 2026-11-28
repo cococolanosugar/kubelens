@@ -38,8 +38,10 @@ type Config struct {
 	// Namespaces maps a context to the namespace filter it was left on. A
 	// context missing here was left on every namespace.
 	Namespaces map[string]string `json:"namespaces,omitempty"`
-	// Pins maps a context to its hotbar, in the order it shows them.
+	// Pins maps a context to its legacy resource hotbar, kept for backwards JSON compatibility.
 	Pins map[string][]Pin `json:"pins,omitempty"`
+	// HotbarClusters lists context names pinned to the left Cluster Hotbar rail, in display order.
+	HotbarClusters []string `json:"hotbarClusters,omitempty"`
 	// HiddenColumns maps a kind to the keys of the columns it hides, sorted.
 	HiddenColumns map[string][]string `json:"hiddenColumns,omitempty"`
 	// PrometheusURL is where the metrics read from, empty for none.
@@ -63,6 +65,10 @@ type Config struct {
 	// FollowSystem picks the dark or the light preset from the system's
 	// appearance while it is true. A file without it follows the system.
 	FollowSystem *bool `json:"followSystem,omitempty"`
+	// Language is the UI language ("en", "zh-CN", "zh-TW"); empty defaults to English.
+	Language string `json:"language,omitempty"`
+	// SidebarCollapsed remembers whether the resource catalog sidebar is collapsed.
+	SidebarCollapsed bool `json:"sidebarCollapsed,omitempty"`
 	// Kubeconfigs are the kubeconfig files the window reads, in the order it
 	// reads them, as kubectl reads KUBECONFIG: empty means the default of the
 	// machine.
@@ -82,6 +88,18 @@ type Config struct {
 	// heading it does not name starts folded: the catalog is long, and a
 	// window that showed every kind of every group spent the sidebar on it.
 	ExpandedGroups []string `json:"expandedGroups,omitempty"`
+	// PortForwards stores saved port-forward rules per cluster context so
+	// users can restart common forwards in one click from Network -> Port Forwarding.
+	PortForwards []SavedForward `json:"portForwards,omitempty"`
+}
+
+// SavedForward describes a persisted port-forwarding rule.
+type SavedForward struct {
+	Context   string `json:"context"`
+	Namespace string `json:"namespace"`
+	Target    string `json:"target"` // pod name or "svc/<service>"
+	Remote    string `json:"remote"`
+	Local     int    `json:"local,omitempty"`
 }
 
 // Pane is what one pane of a split window shows: a kind, empty for none yet,

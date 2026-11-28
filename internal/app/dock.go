@@ -31,16 +31,21 @@ func (s *State) dockView(c *ui.Context) {
 			for i, tab := range s.tabs {
 				s.dockTabRow(c, i, tab)
 			}
-			if ui.Button(c, "+ Shell").Tooltip("Open a local shell terminal tab").Clicked() {
+			if ui.Button(c, s.tr("+ Shell")).Tooltip("Open a local shell terminal tab").Clicked() {
 				s.openLocalTerminal()
+			}
+			if s.phase == phaseLive {
+				if ui.Button(c, s.tr("+ Create")).Tooltip("Open Create resource YAML editor in dock").Clicked() {
+					s.openCreate()
+				}
 			}
 			ui.Spacer(c)
 			// The dock takes the window, or folds away; the tabs stay either
 			// way, as the log page asks for 折叠/全屏.
-			if ui.Button(c, dockFullLabel(s.dockFull)).Tooltip(dockFullTip(s.dockFull)).Clicked() {
+			if ui.Button(c, s.tr(dockFullLabel(s.dockFull))).Tooltip(dockFullTip(s.dockFull)).Clicked() {
 				s.dockFull = !s.dockFull
 			}
-			if ui.Button(c, "Hide").Tooltip("Hide the dock; the tabs stay (Ctrl+J)").Clicked() {
+			if ui.Button(c, s.tr("Hide")).Tooltip("Hide the dock; the tabs stay (Ctrl+J)").Clicked() {
 				s.dockOpen = false
 			}
 		})
@@ -160,6 +165,9 @@ func (s *State) closeTab(i int) {
 	if i < 0 || i >= len(s.tabs) {
 		return
 	}
+	if _, ok := s.tabs[i].(*createTab); ok {
+		s.creating, s.createErr = false, ""
+	}
 	s.tabs[i].stop()
 	s.tabs = append(s.tabs[:i:i], s.tabs[i+1:]...)
 	if s.tab >= len(s.tabs) {
@@ -198,3 +206,31 @@ func (s *State) toggleDock() {
 // dockOpenable reports whether the dock has anything to show, which decides
 // whether the window lays out a dock at all.
 func (s *State) dockOpenable() bool { return s.dockOpen && len(s.tabs) > 0 }
+
+// dockCollapsedTray renders a persistent Lens-style compact dock bar at the bottom
+// of the workspace when the dock is collapsed or empty, giving one-click access to
+// open a local shell, create a resource, or restore minimized dock tabs.
+func (s *State) dockCollapsedTray(c *ui.Context) {
+	t := c.Theme()
+	ui.Row(c).Padding(3, 10).Gap(6).AlignItems(ui.Center).Background(t.Surface).Children(func() {
+		for i, tab := range s.tabs {
+			s.dockTabRow(c, i, tab)
+		}
+		if ui.Button(c, s.tr("+ Shell")).Tooltip("Open a local shell terminal tab").Clicked() {
+			s.openLocalTerminal()
+		}
+		if s.phase == phaseLive {
+			if ui.Button(c, s.tr("+ Create")).Tooltip("Open Create resource YAML editor in dock").Clicked() {
+				s.openCreate()
+			}
+		}
+		ui.Spacer(c)
+		if len(s.tabs) > 0 {
+			if ui.Button(c, s.tr("Expand")).Tooltip(s.tr("Expand dock") + " (Ctrl+J)").Clicked() {
+				s.dockOpen = true
+			}
+		} else {
+			ui.Text(c, s.tr("Dock")+" · Ctrl+J").FontSize(10.5).TextColor(t.TextMuted)
+		}
+	})
+}

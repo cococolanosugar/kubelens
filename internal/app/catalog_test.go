@@ -22,6 +22,7 @@ func expandCatalog(s *State) {
 	for i := range s.groups {
 		s.expanded[s.groups[i].name] = true
 	}
+	s.expanded["Custom Resources"] = true
 }
 
 func TestCatalogStartsFolded(t *testing.T) {
@@ -81,15 +82,15 @@ func TestCatalogHeadingsSurviveARestart(t *testing.T) {
 	}
 }
 
-func TestAFoldedGroupNamesTheKindItShows(t *testing.T) {
+func TestAFoldedGroupKeepsOnlyItsHeading(t *testing.T) {
 	s, _ := testActionState(t)
-	// A way to a kind from the hotbar, the palette or a tab: the group stays
-	// folded as the person left it, and its heading says where the window is.
 	s.openView(kube.KindDeployments, "")
 	tt := ui.NewTester(s.View, 1440, 900)
-	want := "WORKLOADS · " + kube.KindDeployments
-	if !tt.HasText(want) {
-		t.Fatalf("the folded heading does not name its kind; texts %q", tt.Texts())
+	if !tt.HasText("WORKLOADS") {
+		t.Fatalf("folded heading WORKLOADS missing; texts %q", tt.Texts())
+	}
+	if tt.HasText("WORKLOADS · " + kube.KindDeployments) {
+		t.Errorf("folded heading still appends child kind; texts %q", tt.Texts())
 	}
 	if s.groupOpen("Workloads") {
 		t.Errorf("showing a kind unfolded its group")
@@ -121,7 +122,14 @@ func TestCtrlTOpensTheGroupsForTheWalk(t *testing.T) {
 func TestTheCatalogHeadsEveryGroupOnce(t *testing.T) {
 	s, _ := testActionState(t)
 	heads := map[string]int{}
+	var directKinds []string
 	for _, group := range s.groups {
+		if group.direct {
+			for _, k := range group.kinds {
+				directKinds = append(directKinds, k.Name)
+			}
+			continue
+		}
 		heads[group.name]++
 	}
 	for name, n := range heads {
@@ -129,22 +137,9 @@ func TestTheCatalogHeadsEveryGroupOnce(t *testing.T) {
 			t.Errorf("the catalog heads %q %d times, want once", name, n)
 		}
 	}
-	cluster := -1
-	for i, group := range s.groups {
-		if group.name == kube.GroupCluster {
-			cluster = i
-		}
-	}
-	if cluster < 0 {
-		t.Fatalf("the catalog has no %q heading: %v", kube.GroupCluster, heads)
-	}
-	var kinds []string
-	for _, kind := range s.groups[cluster].kinds {
-		kinds = append(kinds, kind.Name)
-	}
-	for _, want := range []string{kube.KindNodes, kube.KindEvents, kindClusterMetrics} {
-		if !slices.Contains(kinds, want) {
-			t.Errorf("the %q heading lists %v, without %q", kube.GroupCluster, kinds, want)
+	for _, want := range []string{kindClusterOverview, kindClusterMetrics, kube.KindNodes, kube.KindNamespaces, kube.KindEvents} {
+		if !slices.Contains(directKinds, want) {
+			t.Errorf("direct top-level items %v missing %q", directKinds, want)
 		}
 	}
 }
@@ -160,5 +155,115 @@ func TestAnOpenedGroupKeepsTheChosenKind(t *testing.T) {
 	}
 	if got := s.kind; got != kube.KindDeployments {
 		t.Errorf("the window shows %q, want %q", got, kube.KindDeployments)
+	}
+}
+
+func TestCatalogMatchesLensOrderAndNames(t *testing.T) {
+	s, _ := testActionState(t)
+	type wantEntry struct {
+		name   string
+		direct bool
+		kinds  []string
+	}
+	wantOrder := []wantEntry{
+		{
+			name:   kube.GroupCluster,
+			direct: true,
+			kinds:  []string{kindClusterOverview, kindClusterMetrics, kube.KindNodes},
+		},
+		{
+			name: kube.GroupWorkloads,
+			kinds: []string{
+				kindWorkloadsOverview, kube.KindPods, kube.KindDeployments, "Daemon Sets",
+				"Stateful Sets", "Replica Sets", kube.KindJobs, "Cron Jobs",
+			},
+		},
+		{
+			name: kube.GroupConfig,
+			kinds: []string{
+				kube.KindConfigMaps, kube.KindSecrets, "Resource Quotas",
+				"Limit Ranges", "Horizontal Pod Autoscalers", "Pod Disruption Budgets",
+			},
+		},
+		{
+			name: kube.GroupNetwork,
+			kinds: []string{
+				kube.KindServices, kube.KindEndpoints, "Endpoint Slices",
+				kube.KindIngresses, "Network Policies", kindPortForwards,
+			},
+		},
+		{
+			name: kube.GroupStorage,
+			kinds: []string{
+				"Persistent Volume Claims", "Persistent Volumes", "Storage Classes",
+			},
+		},
+		{
+			name:   kube.GroupCluster,
+			direct: true,
+			kinds:  []string{kube.KindNamespaces, kube.KindEvents},
+		},
+		{
+			name:  "Helm",
+			kinds: []string{kindHelmCharts, kindHelm},
+		},
+		{
+			name: kube.GroupAccess,
+			kinds: []string{
+				"Service Accounts", "Cluster Roles", kube.KindRoles,
+				"Cluster Role Bindings", "Role Bindings",
+			},
+		},
+	}
+	if len(s.groups) != len(wantOrder) {
+		t.Fatalf("groups count = %d, want %d: %+v", len(s.groups), len(wantOrder), s.groups)
+	}
+	for i, w := range wantOrder {
+		g := s.groups[i]
+		if g.name != w.name || g.direct != w.direct {
+			t.Errorf("group[%d] = (name=%q direct=%v), want (name=%q direct=%v)", i, g.name, g.direct, w.name, w.direct)
+		}
+		got := make([]string, 0, len(g.kinds))
+		for _, k := range g.kinds {
+			got = append(got, k.Name)
+		}
+		if !slices.Equal(got, w.kinds) {
+			t.Errorf("group[%d] %q kinds = %v, want %v", i, g.name, got, w.kinds)
+		}
+	}
+}
+
+func TestCatalogSearchFiltersKindsAndClears(t *testing.T) {
+	s, _ := testActionState(t)
+	tt := ui.NewTester(s.View, 1440, 900)
+
+	if err := tt.Click("Search resources"); err != nil {
+		t.Fatal(err)
+	}
+	if !s.catalogSearchOpen {
+		t.Fatal("clicking search icon did not open catalog search")
+	}
+	s.catalogQuery = "deploy"
+	tt.Frame()
+	if !tt.HasText("Deployments") {
+		t.Fatalf("filtered catalog missing Deployments; texts %q", tt.Texts())
+	}
+	if tt.HasText("ConfigMaps") || tt.HasText("Persistent Volumes") {
+		t.Errorf("filtered catalog leaked unmatched items; texts %q", tt.Texts())
+	}
+
+	if err := tt.Click("Deployments"); err != nil {
+		t.Fatal(err)
+	}
+	if s.kind != kube.KindDeployments {
+		t.Errorf("clicking filtered Deployments opened %q, want Deployments", s.kind)
+	}
+
+	// Clicking toggle again collapses search and clears query.
+	if err := tt.Click("Search resources"); err != nil {
+		t.Fatal(err)
+	}
+	if s.catalogSearchOpen || s.catalogQuery != "" {
+		t.Errorf("second click did not clear search: open=%v query=%q", s.catalogSearchOpen, s.catalogQuery)
 	}
 }

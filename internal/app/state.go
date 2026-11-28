@@ -93,6 +93,17 @@ type dialResult struct {
 	err error
 }
 
+type navEntry struct {
+	kind    string
+	nsValue string
+}
+
+type noticeItem struct {
+	at    time.Time
+	level string
+	text  string
+}
+
 // discoveredKinds is what a cluster answered when asked which resource kinds of
 // its own it serves.
 type discoveredKinds struct {
@@ -184,6 +195,22 @@ type State struct {
 	// a whole window (columnBudget).
 	tableWidth float32
 
+	// UI language code ("en", "zh-CN", "zh-TW"); empty defaults to English.
+	lang langCode
+
+	// Navigation sidebar collapse state and browser-like view history.
+	sidebarCollapsed bool
+	navBack          []navEntry
+	navForward       []navEntry
+	navigating       bool
+
+	// Notification Center history fed from status updates and connection errors.
+	notices            []noticeItem
+	unreadNotices      int
+	noticesOpen        bool
+	lastNoticedStatus  string
+	lastNoticedConnErr string
+
 	// The resource kinds the sidebar catalogs, from the shipped table and what
 	// the cluster defines.
 	kinds  []kube.Kind
@@ -194,8 +221,13 @@ type State struct {
 	// kind the cluster has (settings.go keeps them).
 	expanded map[string]bool
 
-	// Hotbar pins, by context: each is a kind in a namespace.
-	pins map[string][]Pin
+	// Cluster Hotbar: ordered context names pinned to the leftmost vertical rail.
+	hotbar []string
+
+	// Sidebar catalog search box state.
+	catalogSearchOpen bool
+	catalogQuery      string
+	chartsQuery       string
 
 	// Columns the column menu hid, by kind and key, and the count of the
 	// changes to them: the table's column list is cached against it.
@@ -383,6 +415,14 @@ type State struct {
 	// The cluster page: what it answered, and the channel it comes back on.
 	cluster        clusterMetrics
 	clusterAsk     chan clusterAnswer
+	liveMetrics    model.ClusterMetricsSnapshot
+	liveAsk        chan liveMetricsAnswer
+	liveAsked      time.Time
+	liveBusy       bool
+	savedForwards  []store.SavedForward
+	pfDraftTarget  string
+	pfDraftRemote  string
+	pfDraftLocal   string
 	secretRevealed map[string]bool
 
 	status string
@@ -423,6 +463,10 @@ type State struct {
 	dockOpen bool
 	dockFull bool
 	dockPct  float32
+
+	// Cluster Overview dashboard filters (node scope & primary time-series metric).
+	overviewScope  string
+	overviewMetric int
 
 	// openings carries the streams the background opened back to the main
 	// thread, as results carries the dialled connections; execs carries the
@@ -517,18 +561,17 @@ type State struct {
 }
 
 // kindGroup is one heading of the sidebar's catalog, with the kinds under it.
+// direct marks top-level items (e.g. Overview, Nodes, Namespaces, Events) shown
+// directly without a collapsible heading; dynamic marks CRD API groups grouped
+// under Custom Resources at the bottom.
 type kindGroup struct {
-	name  string
-	kinds []kube.Kind
-	idx   int // the chosen kind of the group, -1 for none
-	last  int // the choice last acted on
-	list  ui.ListState
-}
-
-// Pin is one hotbar shortcut: a kind in a namespace, empty for every namespace.
-type Pin struct {
-	Kind      string
-	Namespace string
+	name    string
+	direct  bool
+	dynamic bool
+	kinds   []kube.Kind
+	idx     int // the chosen kind of the group, -1 for none
+	last    int // the choice last acted on
+	list    ui.ListState
 }
 
 // New reads the kubeconfig and the settings of the last run, and returns the
@@ -591,6 +634,7 @@ func newState(load func() ([]kube.Context, string, error), dial Fetcher) *State 
 		applies:        make(chan applyOutcome, 4),
 		metricAsk:      make(chan metricAnswer, 2),
 		clusterAsk:     make(chan clusterAnswer, 2),
+		liveAsk:        make(chan liveMetricsAnswer, 2),
 		promTests:      make(chan promTest, 2),
 		promDiscs:      make(chan promDiscovery, 2),
 		updateChecks:   make(chan updateCheckResult, 2),
@@ -601,7 +645,6 @@ func newState(load func() ([]kube.Context, string, error), dial Fetcher) *State 
 		rolloutAnswers: make(chan rolloutAnswer, 4),
 		dialogAnswers:  make(chan dialogAnswer, 4),
 		dockPct:        67,
-		pins:           map[string][]Pin{},
 		hidden:         map[string]map[string]bool{},
 		savedNS:        map[string]string{},
 		clusterStatus:  map[string]clusterHealth{},
@@ -631,27 +674,73 @@ func (s *State) initKinds() {
 	s.setKind(kube.KindPods)
 }
 
-// shippedKinds is the catalog Kubelens itself knows, before the kinds the cluster
-// defines: the ten resources it ships, and the Helm releases helm reads.
+// shippedKinds is the catalog Kubelens itself knows, in Lens 2024 sidebar order,
+// before dynamic CRD kinds are discovered from the cluster.
 func shippedKinds() []kube.Kind {
-	return append(kube.Kinds(), helmKind(), clusterOverviewKind(), clusterMetricsKind())
+	all := kube.Kinds()
+	out := make([]kube.Kind, 0, len(all)+6)
+	out = append(out, clusterOverviewKind(), clusterMetricsKind())
+	insertedWorkloads := false
+	insertedHelm := false
+	insertedPortForwards := false
+	for _, k := range all {
+		if !insertedWorkloads && k.Group == kube.GroupWorkloads {
+			out = append(out, workloadsOverviewKind())
+			insertedWorkloads = true
+		}
+		if !insertedPortForwards && k.Group == kube.GroupStorage {
+			out = append(out, portForwardsKind())
+			insertedPortForwards = true
+		}
+		if !insertedHelm && k.Group == kube.GroupAccess {
+			out = append(out, helmChartsKind(), helmKind())
+			insertedHelm = true
+		}
+		out = append(out, k)
+	}
+	if !insertedPortForwards {
+		out = append(out, portForwardsKind())
+	}
+	if !insertedHelm {
+		out = append(out, helmChartsKind(), helmKind())
+	}
+	return out
 }
 
-// kindGroups lists the catalog: the kinds under their heading, in sidebar
-// order. Each group's list chooses from its own kinds. A kind joins the heading
-// its group names, wherever that heading came: the catalog appends kinds of its
-// own after the cluster's (the Helm releases, then the cluster's own page), and
-// two headings of one name would read as two different groups.
+func isNonWatchKind(name string) bool {
+	switch name {
+	case kindHelm, kindHelmCharts, kindClusterOverview, kindWorkloadsOverview, kindClusterMetrics, kindPortForwards:
+		return true
+	default:
+		return false
+	}
+}
+
+// kindGroups lists the catalog in Lens 2024 sidebar order: contiguous
+// top-level direct cluster items (Overview/Nodes at the top, Namespaces/Events
+// below Storage) appear without collapsible headings, while collapsible headings
+// merge by group name so each heading appears once.
 func kindGroups(kinds []kube.Kind) []kindGroup {
-	groups := make([]kindGroup, 0, 3)
-	at := make(map[string]int, 4)
+	groups := make([]kindGroup, 0, 10)
+	at := make(map[string]int, 8)
 	for _, kind := range kinds {
+		if kind.Group == kube.GroupCluster {
+			if n := len(groups); n > 0 && groups[n-1].direct {
+				groups[n-1].kinds = append(groups[n-1].kinds, kind)
+				continue
+			}
+			groups = append(groups, kindGroup{name: kind.Group, direct: true, idx: -1, last: -1, kinds: []kube.Kind{kind}})
+			continue
+		}
 		if i, ok := at[kind.Group]; ok {
 			groups[i].kinds = append(groups[i].kinds, kind)
+			if kind.Dynamic {
+				groups[i].dynamic = true
+			}
 			continue
 		}
 		at[kind.Group] = len(groups)
-		groups = append(groups, kindGroup{name: kind.Group, idx: -1, last: -1, kinds: []kube.Kind{kind}})
+		groups = append(groups, kindGroup{name: kind.Group, dynamic: kind.Dynamic, idx: -1, last: -1, kinds: []kube.Kind{kind}})
 	}
 	for i := range groups {
 		groups[i].list.Selected = &groups[i].idx
@@ -669,6 +758,7 @@ func (s *State) setKind(name string) {
 	if !ok {
 		return
 	}
+	s.recordNav(s.kind, s.nsValue)
 	s.kind = name
 	s.markKindChosen(name)
 	s.closeDetail()
@@ -676,10 +766,14 @@ func (s *State) setKind(name string) {
 	s.rowIdx, s.lastRowIdx, s.selectedID = -1, -1, ""
 	s.sortOrder = s.defaultSort()
 	s.status = "showing " + name
-	// The Helm releases are read and the cluster pages are asked: neither is
-	// watched, so there is no kind to point the connection at.
-	if s.src != nil && name != kindHelm && name != kindClusterMetrics && name != kindClusterOverview {
+	// The Helm pages and overview/metrics pages are read on demand rather than
+	// watched, so there is no kind to point the watch connection at.
+	if s.src != nil && !isNonWatchKind(name) {
 		s.src.SetKind(kind.Name)
+	}
+	if name == kindHelmCharts {
+		s.loadRepos(false)
+		s.takeOnlyRepo()
 	}
 }
 
@@ -758,7 +852,7 @@ func (s *State) reload(load func() ([]kube.Context, string, error)) {
 		return
 	}
 	s.status = fmt.Sprintf("%d contexts · not connected yet", len(contexts))
-	s.ensurePins()
+	s.ensureHotbar()
 }
 
 // Start connects to the active context. The window shows "connecting" while
@@ -803,6 +897,7 @@ func (s *State) connect(name string) {
 		s.src = nil
 	}
 	s.disconnected = false
+	s.navBack, s.navForward = nil, nil
 	s.phase, s.connErr = phaseConnecting, ""
 	s.connectingAt = time.Now()
 	if s.clusterStatus != nil {
@@ -813,6 +908,7 @@ func (s *State) connect(name string) {
 	// is what its own page answered.
 	s.forgetMetrics()
 	s.cluster = clusterMetrics{}
+	s.liveMetrics, s.liveAsked, s.liveBusy = model.ClusterMetricsSnapshot{}, time.Time{}, false
 	s.promAutoLabel, s.promAutoGen, s.promDiscovering = "", 0, false
 	if strings.TrimSpace(s.prometheus) == "" {
 		s.prom = nil
@@ -905,7 +1001,7 @@ func (s *State) applyDial(r dialResult) {
 	// namespace would ask this cluster for objects it cannot list.
 	dropped := s.dropForeignNamespaces()
 	// The fresh connection watches pods until it is told otherwise.
-	if s.kind != kube.KindPods && s.kind != kindHelm && s.kind != kindClusterMetrics && s.kind != kindClusterOverview {
+	if s.kind != kube.KindPods && !isNonWatchKind(s.kind) {
 		r.src.SetKind(s.kind)
 	}
 	// helm answers for the context the window just opened, not for the one the
@@ -1078,9 +1174,10 @@ func (s *State) flush() {
 	s.flushUpdates()
 	s.flushHelm()
 	s.flushRollout()
-	// The Helm releases come from helm rather than from the watch: taking the
-	// watch's rows here would write another kind's objects into their table.
-	if s.src != nil && s.kind != kindHelm && s.kind != kindClusterMetrics && s.kind != kindClusterOverview {
+	s.flushLiveMetrics()
+	// Non-watch pages (Helm, Overview, Metrics, Port Forwarding) read via their
+	// own sources rather than the informer watch.
+	if s.src != nil && !isNonWatchKind(s.kind) {
 		if rows, changed := s.src.Take(); changed {
 			s.rows, s.rowsDirty = rows, true
 			// A split pane showing the same kind and namespace reads what the
@@ -1099,6 +1196,7 @@ func (s *State) flush() {
 	s.resolvePending()
 	s.tickMetrics()
 	s.tickClusterMetrics()
+	s.tickLiveMetrics()
 }
 
 // refresh applies the filter and the sort, when either or the rows changed.
@@ -1323,7 +1421,7 @@ func (s *State) activate(i int) {
 	}
 	if name := s.contexts[i].Name; name != s.active || s.disconnected {
 		s.active = name
-		s.ensurePins()
+		s.ensureHotbar()
 		// The context the window looks at is what the next run opens.
 		s.persist()
 		s.connect(name)
@@ -1511,180 +1609,6 @@ func (s *State) closeDetail() {
 	s.secretRevealed = nil
 	s.detailEventsFor = ""
 	s.forgetMetrics()
-}
-
-// ── The hotbar ───────────────────────────────────────────────────────────
-
-// currentPins are the hotbar's shortcuts for the active context.
-func (s *State) currentPins() []Pin { return s.pins[s.active] }
-
-// ensurePins gives a context its first pin, so the hotbar is never empty.
-func (s *State) ensurePins() {
-	if s.pins == nil {
-		s.pins = map[string][]Pin{}
-	}
-	if _, ok := s.pins[s.active]; !ok {
-		s.pins[s.active] = []Pin{{Kind: "Pods"}}
-	}
-}
-
-// pinCurrent pins the kind in the namespace the filter shows. The hotbar lives
-// in memory until the store lands, so it starts over with the window.
-func (s *State) pinCurrent() {
-	s.ensurePins()
-	pin := Pin{Kind: s.kind, Namespace: s.ns}
-	pins := s.currentPins()
-	if slices.Contains(pins, pin) {
-		s.status = "already pinned"
-		return
-	}
-	s.pins[s.active] = append(slices.Clone(pins), pin)
-	s.status = "pinned " + pinLabel(pin)
-	s.persist()
-}
-
-// applyPin shows a pin's kind and namespace, in the tab that shows them or in a
-// new one.
-func (s *State) applyPin(i int) {
-	pins := s.currentPins()
-	if i < 0 || i >= len(pins) {
-		return
-	}
-	pin := pins[i]
-	s.openView(pin.Kind, pinNamespaceValue(pin.Namespace))
-	s.status = "hotbar: " + pinLabel(pin)
-}
-
-// pinNamespaceValue is the namespace filter a pin's namespace means.
-func pinNamespaceValue(ns string) string {
-	if ns == "" {
-		return allNamespaces
-	}
-	return ns
-}
-
-// removePin drops a pin from the hotbar.
-func (s *State) removePin(i int) {
-	pins := s.currentPins()
-	if i < 0 || i >= len(pins) {
-		return
-	}
-	s.pins[s.active] = append(slices.Clone(pins[:i]), pins[i+1:]...)
-	s.status = "unpinned " + pinLabel(pins[i])
-	s.persist()
-}
-
-// movePins puts the dragged pins where the drop landed, in the order they had,
-// and keeps that order: the hotbar is the person's own arrangement. to is the
-// index of the pin the drop was let go on, in the list as it was, or the
-// number of pins for a drop past the last one: the dropped pins go before it.
-func (s *State) movePins(rows []int, to int) {
-	pins := s.currentPins()
-	n := len(pins)
-	if n == 0 || len(rows) == 0 {
-		return
-	}
-	moved := make([]Pin, 0, len(rows))
-	taken := make(map[int]bool, len(rows))
-	for _, row := range rows {
-		if row < 0 || row >= n || taken[row] {
-			continue
-		}
-		taken[row] = true
-		moved = append(moved, pins[row])
-	}
-	if len(moved) == 0 {
-		return
-	}
-	rest := make([]Pin, 0, n-len(moved))
-	at := 0
-	for i, pin := range pins {
-		if i == to {
-			at = len(rest)
-		}
-		if !taken[i] {
-			rest = append(rest, pin)
-		}
-	}
-	if to >= n {
-		at = len(rest)
-	}
-	order := make([]Pin, 0, n)
-	order = append(order, rest[:at]...)
-	order = append(order, moved...)
-	order = append(order, rest[at:]...)
-	s.pins[s.active] = order
-	if len(moved) == 1 {
-		s.status = "moved " + pinLabel(moved[0]) + " to " + strconv.Itoa(at+1)
-	} else {
-		s.status = "moved " + strconv.Itoa(len(moved)) + " pins"
-	}
-	s.persist()
-	s.requestFrame()
-}
-
-// dragPinTo moves the pin a person dragged onto another one. A pin let go on
-// another goes before it; let go past the last one, it goes last. A drop that
-// changes nothing says nothing.
-func (s *State) dragPinTo(from, to int) {
-	if from < 0 || from == to || from+1 == to {
-		return
-	}
-	s.movePins([]int{from}, to)
-}
-
-// moveShownPin moves the pin of the tab shown one place up or down, so that the
-// order can be arranged without a pointer. It says why nothing moved when the
-// tab has no pin or the pin is already at that end.
-func (s *State) moveShownPin(delta int) {
-	pins := s.currentPins()
-	want := Pin{Kind: s.kind, Namespace: s.ns}
-	from := -1
-	for i, pin := range pins {
-		if pin == want {
-			from = i
-			break
-		}
-	}
-	if from < 0 {
-		s.status = "the tab shown is not pinned: the hotbar's + pins it"
-		return
-	}
-	to := from + delta
-	if to < 0 || to >= len(pins) {
-		if delta < 0 {
-			s.status = "already the first pin"
-		} else {
-			s.status = "already the last pin"
-		}
-		return
-	}
-	// A single pin moves past its neighbour: the same block move the drag
-	// makes, with the place that neighbour had.
-	block := []Pin{pins[from]}
-	rest := make([]Pin, 0, len(pins)-1)
-	rest = append(rest, pins[:from]...)
-	rest = append(rest, pins[from+1:]...)
-	pinsCopy := append(make([]Pin, 0, len(pins)), rest[:to]...)
-	pinsCopy = append(pinsCopy, block...)
-	pinsCopy = append(pinsCopy, rest[to:]...)
-	s.pins[s.active] = pinsCopy
-	s.status = "moved " + pinLabel(want) + " to " + strconv.Itoa(to+1)
-	s.persist()
-	s.requestFrame()
-}
-
-// pinLabel names a pin as the status line says it.
-func pinLabel(pin Pin) string {
-	return pin.Kind + " · " + pinNamespaceLabel(pin.Namespace)
-}
-
-// pinNamespaceLabel names a pin's namespace, empty for every namespace.
-func pinNamespaceLabel(ns string) string {
-	if ns == "" {
-		return "all namespaces"
-	}
-	return ns
 }
 
 // ── The columns ──────────────────────────────────────────────────────────
@@ -1939,6 +1863,19 @@ var columnsByKind = map[string][]columnDef{
 // its own kinds, or the ones the cluster declares for its kinds.
 func (s *State) columnDefs() []columnDef {
 	if defs, ok := columnsByKind[s.kind]; ok {
+		if s.liveMetrics.Available && (s.kind == kube.KindPods || s.kind == kube.KindNodes) {
+			out := make([]columnDef, 0, len(defs)+2)
+			for _, d := range defs {
+				if d.Key == model.KeyAge {
+					out = append(out,
+						columnDef{Key: model.KeyCPU, Title: "CPU", Width: 76, Align: ui.End, Priority: 2},
+						columnDef{Key: model.KeyMemory, Title: "Memory", Width: 84, Align: ui.End, Priority: 2},
+					)
+				}
+				out = append(out, d)
+			}
+			return out
+		}
 		return defs
 	}
 	return s.dynamicColumns()

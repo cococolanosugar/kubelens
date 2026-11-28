@@ -9,6 +9,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/xushc/kubelens/internal/kube"
+	"github.com/xushc/kubelens/internal/metrics"
 	"github.com/xushc/kubelens/internal/model"
 )
 
@@ -18,12 +19,12 @@ func TestCatalogContainsLensCoreGroups(t *testing.T) {
 	for _, g := range s.groups {
 		groups = append(groups, g.name)
 	}
-	for _, want := range []string{kube.GroupWorkloads, kube.GroupConfig, kube.GroupNetwork, kube.GroupStorage, kube.GroupAccess, kube.GroupCluster} {
+	for _, want := range []string{kube.GroupWorkloads, kube.GroupConfig, kube.GroupNetwork, kube.GroupStorage, "Helm", kube.GroupAccess} {
 		if !slices.Contains(groups, want) {
 			t.Errorf("catalog missing group %q: %v", want, groups)
 		}
 	}
-	for _, kind := range []string{kube.KindConfigMaps, kube.KindSecrets, kube.KindReplicaSets, kube.KindPVCs, kube.KindServiceAccounts, kube.KindNamespaces, kindClusterOverview} {
+	for _, kind := range []string{kube.KindNodes, kube.KindConfigMaps, kube.KindSecrets, kube.KindReplicaSets, kube.KindPVCs, kube.KindServiceAccounts, kube.KindNamespaces, kube.KindEvents, kindClusterOverview} {
 		if _, ok := s.kindInfo(kind); !ok {
 			t.Errorf("kind %q missing from catalog", kind)
 		}
@@ -190,4 +191,87 @@ func TestClusterOverviewAndDetailVisualShot(t *testing.T) {
 	}
 	s.themeChoice = themePaper
 	shot(t, base+"-detail-paper.png", s)
+}
+
+func TestOverviewRendersDonutsPrometheusHistogramAndNodeScope(t *testing.T) {
+	prom := newClusterPrometheus(t)
+	s, d := testState(t)
+	s.prometheus = prom.server.URL
+	s.prom = metrics.New(prom.server.URL)
+	src := d.last()
+	now := time.Now()
+	src.byKind = map[string][]model.Row{
+		kube.KindNodes: {
+			model.NewRowOf("", "cp-1", "Ready", now, map[string]string{model.KeyRoles: "control-plane"}),
+			model.NewRowOf("", "worker-1", "Ready", now, map[string]string{model.KeyRoles: "worker"}),
+			model.NewRowOf("", "worker-2", "Ready", now, map[string]string{model.KeyRoles: "worker"}),
+		},
+		kube.KindPods: {
+			model.NewRowOf("default", "api-1", "Running", now, nil),
+		},
+	}
+
+	s.openView(kindClusterOverview, allNamespaces)
+	waitState(t, s, "overview prometheus samples", func() bool { return len(s.cluster.cpu) > 0 && !s.cluster.busy })
+	tt := ui.NewTester(s.View, 1440, 900)
+	for _, want := range []string{"CPU usage history", "CPU", "Memory", "Pods", "Usage", "peak 2.00", "2.000 cores", "1.000 cores", "0"} {
+		if !tt.HasText(want) {
+			t.Errorf("overview missing %q; texts %q", want, tt.Texts())
+		}
+	}
+
+	s.overviewScope = "Worker nodes"
+	tt.Frame()
+	if !tt.HasText("2 / 2") {
+		t.Errorf("Worker nodes scope did not filter to 2 nodes; texts %q", tt.Texts())
+	}
+}
+
+func TestWorkloadsOverviewSummarizesControllersAndNavigates(t *testing.T) {
+	s, d := testState(t)
+	src := d.last()
+	now := time.Now()
+	src.byKind = map[string][]model.Row{
+		kube.KindPods:        {model.NewRowOf("default", "web-1", "Running", now, nil)},
+		kube.KindDeployments: {model.NewRowOf("default", "web", "Available", now, nil)},
+		kube.KindDaemonSets:  {model.NewRowOf("kube-system", "proxy", "Ready", now, nil)},
+	}
+
+	s.openView(kindWorkloadsOverview, allNamespaces)
+	tt := ui.NewTester(s.View, 1440, 900)
+	for _, want := range []string{"Workloads overview", "Pods", "Deployments", "Daemon Sets", "1 / 1 available"} {
+		if !tt.HasText(want) {
+			t.Errorf("workloads overview missing %q; texts %q", want, tt.Texts())
+		}
+	}
+	if err := tt.Click("1 / 1 available"); err != nil {
+		t.Fatal(err)
+	}
+	if s.kind != kube.KindDeployments {
+		t.Errorf("clicking Deployments card opened %q, want Deployments", s.kind)
+	}
+}
+
+func TestOverviewWithoutPrometheusUsesCompactBannerAndFullWidthDonuts(t *testing.T) {
+	s, _ := testState(t)
+	s.prometheus, s.settingsProm, s.prom = "", "", nil
+	s.openView(kindClusterOverview, allNamespaces)
+
+	tt := ui.NewTester(s.View, 1440, 900)
+	for _, want := range []string{"Prometheus not configured", "Configure Prometheus", "CPU", "Memory", "Pods"} {
+		if !tt.HasText(want) {
+			t.Fatalf("overview missing %q; texts %q", want, tt.Texts())
+		}
+	}
+	if tt.HasText("CPU usage history") {
+		t.Error("expected full empty histogram card to be hidden when Prometheus is unconfigured")
+	}
+	// Clicking Configure Prometheus opens Settings.
+	if err := tt.Click("Configure Prometheus"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if !s.settingsOpen {
+		t.Error("Configure Prometheus button did not open Settings")
+	}
 }
